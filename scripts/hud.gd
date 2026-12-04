@@ -16,6 +16,8 @@ var clock_lbl: Label
 var phase_lbl: Label
 var nightwarn_lbl: Label
 var save_lbl: Label
+var save_box: HBoxContainer
+var phase_icon: TextureRect
 var menu_continue: Button
 var menu_save_info: Label
 var menu_new_note: Label
@@ -90,6 +92,7 @@ func _ready() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = th
+	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(root)
 	_build_hud()
 	_build_menu()
@@ -164,7 +167,11 @@ func _window(parent: Control, title: String, min_size: Vector2, closable: bool =
 	t.name = "Title"
 	head.add_child(t)
 	if closable:
-		head.add_child(_button("✕", func(): close_panel(), 18))
+		var xb := _button("✕", func(): close_panel(), 18)
+		if Icons.has("ui_close"):
+			xb.text = ""
+			Icons.set_button(xb, "ui_close", 26)
+		head.add_child(xb)
 	return vb
 
 # ================= HUD =================
@@ -221,6 +228,12 @@ func _build_hud() -> void:
 	ch.add_child(clock_lbl)
 	phase_lbl = _label("☀", 20, C_ACC)
 	ch.add_child(phase_lbl)
+	phase_icon = TextureRect.new()
+	phase_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	phase_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	phase_icon.custom_minimum_size = Vector2(30, 30)
+	phase_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ch.add_child(phase_icon)
 
 	minimap = Control.new()
 	minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -237,12 +250,17 @@ func _build_hud() -> void:
 	nightwarn_lbl.position = Vector2(-300, 52)
 	nightwarn_lbl.size = Vector2(600, 30)
 	hud_root.add_child(nightwarn_lbl)
-	save_lbl = _label("", 16, C_DIM, true)
-	save_lbl.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	save_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	save_lbl.position = Vector2(-260, -110)
-	save_lbl.size = Vector2(240, 24)
-	hud_root.add_child(save_lbl)
+	save_box = HBoxContainer.new()
+	save_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	save_box.position = Vector2(-110, 86)
+	save_box.size = Vector2(220, 30)
+	save_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	save_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	save_box.visible = false
+	hud_root.add_child(save_box)
+	save_box.add_child(Icons.rect("ui_save", 26))
+	save_lbl = _label("Игра сохранена", 16, C_DIM, true)
+	save_box.add_child(save_lbl)
 
 	compass = Control.new()
 	compass.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -261,9 +279,10 @@ func _build_hud() -> void:
 	var sv := VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 5)
 	stats.add_child(sv)
-	for def in [["hp", "Здоровье", Color(0.85, 0.2, 0.2)], ["food", "Сытость", Color(0.9, 0.6, 0.2)], ["water", "Жажда", Color(0.25, 0.6, 0.95)], ["stamina", "Выносливость", Color(0.9, 0.85, 0.3)]]:
+	for def in [["hp", "Здоровье", Color(0.85, 0.2, 0.2), "ui_health"], ["food", "Сытость", Color(0.9, 0.6, 0.2), "ui_food"], ["water", "Жажда", Color(0.25, 0.6, 0.95), "ui_thirst"], ["stamina", "Выносливость", Color(0.9, 0.85, 0.3), "ui_stamina"]]:
 		var row := HBoxContainer.new()
 		sv.add_child(row)
+		row.add_child(Icons.rect(def[3], 22, def[2]))
 		var l := _label(def[1], 14, C_DIM)
 		l.custom_minimum_size = Vector2(96, 0)
 		row.add_child(l)
@@ -288,9 +307,14 @@ func _build_hud() -> void:
 	right.alignment = BoxContainer.ALIGNMENT_END
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_root.add_child(right)
-	scrap_lbl = _label("⚙ 0", 24, C_ACC, true)
+	var srow := HBoxContainer.new()
+	srow.alignment = BoxContainer.ALIGNMENT_END
+	srow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(srow)
+	srow.add_child(Icons.rect("scrap", 34, C_ACC))
+	scrap_lbl = _label("0", 24, C_ACC, true)
 	scrap_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	right.add_child(scrap_lbl)
+	srow.add_child(scrap_lbl)
 	wname_lbl = _label("", 20, C_TEXT, true)
 	wname_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(wname_lbl)
@@ -345,12 +369,15 @@ func _draw_minimap() -> void:
 		if q.x < -10 or q.y < -10 or q.x > sz.x + 10 or q.y > sz.y + 10:
 			continue
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
-		minimap.draw_circle(q, 9, Color(0, 0, 0, 0.55))
-		minimap.draw_string(font, q + Vector2(-7, 6), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 14, 15, ic[1])
+		minimap.draw_circle(q, 11, Color(0, 0, 0, 0.45))
+		if not Icons.draw_at(minimap, "map_" + String(m["type"]), q, 24.0):
+			minimap.draw_string(font, q + Vector2(-7, 6), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 14, 15, ic[1])
 	_draw_arrow(minimap, sz / 2.0, game.player.yaw, 8.0)
 	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.45, 0.38, 0.28), false, 2.0)
 
 func _draw_arrow(c: Control, at: Vector2, yaw: float, s: float) -> void:
+	if Icons.draw_at(c, "map_player", at, s * 3.0, -yaw):
+		return
 	var f := Vector2(-sin(yaw), -cos(yaw))
 	var r := Vector2(-f.y, f.x)
 	var pts := PackedVector2Array([at + f * s * 1.4, at - f * s * 0.8 + r * s * 0.9, at - f * s * 0.3, at - f * s * 0.8 - r * s * 0.9])
@@ -381,9 +408,18 @@ func message(text: String, kind: String = "info") -> void:
 	match kind:
 		"good": col = C_GOOD
 		"warn": col = C_WARN
-	var l := _label(text, 18, col, true)
+	var l := RichTextLabel.new()
+	l.bbcode_enabled = true
+	l.fit_content = true
+	l.scroll_active = false
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(600, 0)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("normal_font_size", 18)
+	l.add_theme_color_override("default_color", col)
+	l.add_theme_constant_override("outline_size", 4)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.text = Icons.rich(text, 22)
 	l.set_meta("t", 6.0)
 	msg_box.add_child(l)
 	while msg_box.get_child_count() > 6:
@@ -417,13 +453,20 @@ func update_hotbar() -> void:
 		var active: bool = wid == p.weapon
 		pc.add_theme_stylebox_override("panel", _sb(Color(0.3, 0.24, 0.14, 0.9) if active else Color(0.08, 0.08, 0.07, 0.7), 6, C_ACC if active else Color(0.3, 0.27, 0.22), 2))
 		pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var l := _label("%d  %s" % [def["slot"], def["name"]], 14, C_TEXT if active else C_DIM)
-		pc.add_child(l)
+		var hb := HBoxContainer.new()
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_theme_constant_override("separation", 4)
+		pc.add_child(hb)
+		hb.add_child(_label(str(def["slot"]), 13, C_ACC if active else C_DIM))
+		if Icons.has(wid):
+			var ic := Icons.rect(wid, 40)
+			ic.modulate = Color.WHITE if active else Color(0.75, 0.75, 0.75, 0.8)
+			hb.add_child(ic)
+			pc.tooltip_text = def["name"]
+		else:
+			hb.add_child(_label(def["name"], 14, C_TEXT if active else C_DIM))
 		hotbar.add_child(pc)
-	scrap_lbl.text = "⚙ %d" % p.count("scrap")
-	var st: float = game.save_msg_t
-	save_lbl.text = "💾 Игра сохранена" if st > 0.0 else ""
-	save_lbl.modulate.a = clampf(st, 0.0, 1.0)
+	scrap_lbl.text = str(p.count("scrap"))
 
 func update_hud(dt: float) -> void:
 	var p = game.player
@@ -450,7 +493,14 @@ func update_hud(dt: float) -> void:
 		if p.reloading > 0.0:
 			txt = "перезарядка..."
 		wammo_lbl.text = txt
-	scrap_lbl.text = "⚙ %d" % p.count("scrap")
+	scrap_lbl.text = str(p.count("scrap"))
+	var st: float = game.save_msg_t
+	save_box.visible = st > 0.0
+	save_box.modulate.a = clampf(st, 0.0, 1.0)
+	var ptex := Icons.tex("ui_night" if game.is_night() else "ui_day")
+	phase_icon.texture = ptex
+	phase_icon.visible = ptex != null
+	phase_lbl.visible = ptex == null
 	for c in msg_box.get_children():
 		var t: float = c.get_meta("t") - dt
 		c.set_meta("t", t)
@@ -505,7 +555,11 @@ func _build_menu() -> void:
 	menu_seed.text = str(randi() % 99999)
 	menu_seed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(menu_seed)
-	row.add_child(_button("🎲", func(): menu_seed.text = str(randi() % 99999)))
+	var dice := _button("🎲", func(): menu_seed.text = str(randi() % 99999))
+	if Icons.has("ui_dice"):
+		dice.text = ""
+		Icons.set_button(dice, "ui_dice", 26)
+	row.add_child(dice)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	vb.add_child(grid)
@@ -596,7 +650,11 @@ func refresh_inventory() -> void:
 			if it.has("use"):
 				p.use_item(id)
 				refresh_inventory()
-		var b := _button("%s %s ×%d" % [it["icon"], it["name"], p.inv[id]], use_cb, 14)
+		var b := _button("%s ×%d" % [it["name"], p.inv[id]], use_cb, 14)
+		if Icons.has(id):
+			Icons.set_button(b, id, 36)
+		else:
+			b.text = "%s %s" % [it["icon"], b.text]
 		b.tooltip_text = it["desc"]
 		b.custom_minimum_size = Vector2(160, 46)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -614,7 +672,10 @@ func refresh_inventory() -> void:
 		var eq_cb := func() -> void:
 			p.set_weapon(wid)
 			refresh_inventory()
-		inv_weapons.add_child(_button(txt, eq_cb, 14))
+		var wb := _button(txt, eq_cb, 14)
+		wb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		Icons.set_button(wb, wid, 34)
+		inv_weapons.add_child(wb)
 	var st: Dictionary = game.stats
 	for line in ["Зомби убито: %d" % st["zombies"], "Бандитов убито: %d" % st["bandits"], "Спасено жителей: %d" % st["rescued"], "Броня: %s" % ("есть (−35% урона)" if p.has_armor() else "нет")]:
 		inv_stats.add_child(_label(line, 15))
@@ -623,6 +684,11 @@ func _build_loot() -> void:
 	var s := _screen("loot")
 	var vb := _window(s, "Ящик", Vector2(460, 0))
 	loot_title = vb.get_child(0).get_node("Title")
+	var lhead: HBoxContainer = vb.get_child(0)
+	if Icons.has("chest"):
+		var ci := Icons.rect("chest", 40)
+		lhead.add_child(ci)
+		lhead.move_child(ci, 0)
 	loot_list = VBoxContainer.new()
 	vb.add_child(loot_list)
 	vb.add_child(_button("Забрать всё (E)", func(): loot_all(), 20))
@@ -643,7 +709,8 @@ func refresh_loot() -> void:
 			continue
 		var row := HBoxContainer.new()
 		var it: Dictionary = Items.ITEMS.get(id, {"icon": "?", "name": id})
-		var l := _label("%s %s ×%d" % [it["icon"], it["name"], items[id]], 17)
+		row.add_child(Icons.rect(id, 36))
+		var l := _label("%s ×%d" % [it["name"], items[id]], 17)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)
 		row.add_child(_button("Взять", func(): take_loot(id), 15))
@@ -699,8 +766,11 @@ func _build_trade() -> void:
 			trade_buy = list
 		else:
 			trade_sell = list
+	var tsr := HBoxContainer.new()
+	vb.add_child(tsr)
+	tsr.add_child(Icons.rect("scrap", 30, C_ACC))
 	trade_scrap = _label("", 18, C_ACC)
-	vb.add_child(trade_scrap)
+	tsr.add_child(trade_scrap)
 
 func open_trade(npc) -> void:
 	trade_npc = npc
@@ -724,12 +794,16 @@ func refresh_trade() -> void:
 		var price := Items.price_of(id, n)
 		var owned: bool = it.get("weapon", false) and p.weapons.has(id)
 		var row := HBoxContainer.new()
-		var l := _label("%s %s%s" % [it["icon"], it["name"], (" ×%d" % n) if n > 1 else ""], 15)
+		row.add_child(Icons.rect(id, 34))
+		var l := _label("%s%s" % [it["name"], (" ×%d" % n) if n > 1 else ""], 15)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.tooltip_text = it["desc"]
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.add_child(l)
 		var b := _button("есть" if owned else "%d ⚙" % price, func(): buy(id, n, price), 15)
+		if not owned and Icons.has("scrap"):
+			b.text = str(price)
+			Icons.set_button(b, "scrap", 22)
 		b.disabled = owned or p.count("scrap") < price
 		b.custom_minimum_size = Vector2(90, 0)
 		row.add_child(b)
@@ -741,14 +815,20 @@ func refresh_trade() -> void:
 		var have: int = p.inv[id]
 		var unit := Items.sell_price_of(id, 1)
 		var row := HBoxContainer.new()
-		var l := _label("%s %s ×%d" % [it["icon"], it["name"], have], 15)
+		row.add_child(Icons.rect(id, 34))
+		var l := _label("%s ×%d" % [it["name"], have], 15)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)
-		row.add_child(_button("+%d ⚙" % unit, func(): sell(id), 15))
+		var sb := _button("+%d ⚙" % unit, func(): sell(id), 15)
+		if Icons.has("scrap"):
+			sb.text = "+%d" % unit
+			Icons.set_button(sb, "scrap", 22)
+		sb.custom_minimum_size = Vector2(90, 0)
+		row.add_child(sb)
 		trade_sell.add_child(row)
 	if trade_sell.get_child_count() == 0:
 		trade_sell.add_child(_label("Нечего продать", 15, C_DIM))
-	trade_scrap.text = "У вас: ⚙ %d ржавых компонентов" % p.count("scrap")
+	trade_scrap.text = "У вас: %d ржавых компонентов" % p.count("scrap")
 
 func buy(id: String, n: int, price: int) -> void:
 	var p = game.player
@@ -789,8 +869,9 @@ func _draw_bigmap() -> void:
 	for m in game.world.monuments:
 		var q := _w2map(Vector3(m["x"], 0, m["z"])) * k
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
-		bigmap.draw_circle(q, 13, Color(0, 0, 0, 0.6))
-		bigmap.draw_string(font, q + Vector2(-10, 7), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 20, 19, ic[1])
+		bigmap.draw_circle(q, 17, Color(0, 0, 0, 0.5))
+		if not Icons.draw_at(bigmap, "map_" + String(m["type"]), q, 38.0):
+			bigmap.draw_string(font, q + Vector2(-10, 7), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 20, 19, ic[1])
 		bigmap.draw_string_outline(font, q + Vector2(-90, 32), m["name"], HORIZONTAL_ALIGNMENT_CENTER, 180, 14, 4, Color(0, 0, 0, 0.9))
 		bigmap.draw_string(font, q + Vector2(-90, 32), m["name"], HORIZONTAL_ALIGNMENT_CENTER, 180, 14, C_TEXT)
 	_draw_arrow(bigmap, _w2map(game.player.position) * k, game.player.yaw, 10.0)

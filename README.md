@@ -101,4 +101,8 @@ scripts/hud.gd        — интерфейс: HUD, меню, инвентарь,
 scripts/tex.gd, models.gd, humanoid.gd — процедурные текстуры и модели
 scripts/fx.gd, sfx.gd — частицы и процедурный звук
 shaders/              — рельеф, вода, небо, трава
+scripts/icons.gd      — загрузка иконок (если иконки нет — показывается символ-заглушка)
+assets/icons/         — готовые иконки 128×128 с прозрачным фоном (их грузит игра)
+art/icons_src/        — исходные сгенерированные картинки иконок
+art/build_icons.py    — удаление фона, обрезка, сборка assets/icons и листа art/icons_sheet.png
 ```

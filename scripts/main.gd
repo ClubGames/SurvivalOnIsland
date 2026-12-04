@@ -1041,6 +1041,22 @@ func _run_autotest() -> void:
 			hud.close_panel(true)
 			break
 	_log("инвентарь: %s, оружие: %s" % [str(player.inv), str(player.weapons)])
+	# окна с иконками — для проверки скриншотами
+	if not player.alive:
+		player.alive = true
+	player.hp = 100.0
+	hud.close_panel(true)
+	for a in actors:
+		if a is Trader:
+			hud.open_trade(a)
+			await _frames(8)
+			await _shot("05_trade")
+			hud.close_panel(true)
+			break
+	hud.open_inventory()
+	await _frames(8)
+	await _shot("06_inventory")
+	hud.close_panel(true)
 	var save_ok: bool = await _test_save_load()
 	if not save_ok:
 		_log("SAVE/LOAD FAIL")

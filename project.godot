@@ -36,3 +36,9 @@ lights_and_shadows/directional_shadow/size=4096
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
 textures/default_filters/anisotropic_filtering_level=3
 environment/defaults/default_clear_color=Color(0.05, 0.06, 0.07, 1)
+
+[importer_defaults]
+
+texture={
+"mipmaps/generate": true
+}
