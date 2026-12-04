@@ -51,6 +51,10 @@ func _init(parent: Node3D, s: int) -> void:
 	scatter_loose()
 	map_image = terrain.build_map_image(512)
 	print("  карта: %d мс" % (Time.get_ticks_msec() - t0))
+	# стабильные номера объектов мира — по ним сохранение находит сундуки, кусты и подбираемое
+	for i in interactables.size():
+		interactables[i]["uid"] = i
+	randomize()
 
 func h(x: float, z: float) -> float:
 	return terrain.height(x, z)
@@ -133,7 +137,7 @@ func plan_monuments() -> void:
 		return mn
 	_place("bandit_base", 30, func(x, z, hh, d, rl): return hh > 3 and hh < 26 and d < R * 0.8, {"flat": 7.0, "tries": 1500, "gap": 60.0, "score": far_score})
 	_place("lighthouse", 14, func(x, z, hh, d, rl): return hh > 1.5 and hh < 9 and d > R * 0.5, {"flat": 6.0, "gap": 80.0, "rot": inland})
-	_place("radio", 18, func(x, z, hh, d, rl): return hh > 8, {"flat": 7.0, "gap": 80.0, "tries": 400, "score": func(x, z, hh): return hh - randf() * 10.0})
+	_place("radio", 18, func(x, z, hh, d, rl): return hh > 8, {"flat": 7.0, "gap": 80.0, "tries": 400, "score": func(x, z, hh): return hh - rng.randf() * 10.0})
 	_place("military", 20, func(x, z, hh, d, rl): return hh > 3 and hh < 25, {"flat": 6.0, "gap": 70.0})
 	_place("ruins", 20, func(x, z, hh, d, rl): return hh > 2.5 and hh < 25, {"flat": 6.0, "gap": 70.0})
 	_place("plane", 18, func(x, z, hh, d, rl): return hh > 2.5 and hh < 25, {"flat": 6.0, "gap": 70.0})

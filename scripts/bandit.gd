@@ -21,8 +21,8 @@ var alert_t := 0.0
 var strafe := 1.0
 var strafe_t := 0.0
 
-func setup_bandit(g, pos: Vector3, gng, guard = null) -> void:
-	wid = POOL[randi() % POOL.size()]
+func setup_bandit(g, pos: Vector3, gng, guard = null, force_wid: String = "") -> void:
+	wid = force_wid if WEAPONS.has(force_wid) else POOL[randi() % POOL.size()]
 	w = WEAPONS[wid]
 	setup(g, "bandit", pos, {"hp": 85.0, "weapon": wid})
 	gang = gng

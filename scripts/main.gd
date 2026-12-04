@@ -27,6 +27,8 @@ var fire_lights: Array = []
 var running := false
 var seed_v := 0
 var autotest := false
+var last_save_t := 0.0     # elapsed на момент последнего сохранения
+var save_msg_t := 0.0
 var shots_dir := ""
 var _menu_loading := false
 
@@ -95,6 +97,8 @@ func _setup_input() -> void:
 	_add_action("inventory", [KEY_TAB, KEY_I])
 	_add_action("map", [KEY_M])
 	_add_action("pause", [KEY_ESCAPE])
+	_add_action("quicksave", [KEY_F5])
+	_add_action("quickload", [KEY_F9])
 	for i in range(1, 7):
 		_add_action("weapon_%d" % i, [KEY_0 + i])
 
@@ -160,6 +164,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var p := hud.panel
 	if p == "death" or p == "menu":
+		if p == "death" and event.is_action("quickload"):
+			continue_game()
 		return
 	if p != "":
 		if p == "inventory" and event.is_action("inventory"):
@@ -173,9 +179,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.is_action("pause"):
 			hud.close_panel()
 		return
+	if event.is_action("quickload"):
+		continue_game()
+		return
 	if not player.alive:
 		return
-	if event.is_action("pause"):
+	if event.is_action("quicksave"):
+		save_game(true)
+	elif event.is_action("pause"):
 		hud.open_panel("pause")
 	elif event.is_action("interact"):
 		interact()
@@ -204,6 +215,54 @@ func _unhandled_input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and hud.panel == "" and not autotest:
 		hud.open_panel("pause")
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST and not autotest:
+		save_game(false)
+
+# ---------------- сохранения ----------------
+## Сохраняет партию. Мёртвого игрока не сохраняем — иначе загрузка вернёт на экран смерти.
+func save_game(show_msg: bool) -> bool:
+	if not running or player == null or not player.alive:
+		return false
+	var ok := SaveGame.write(SaveGame.collect(self))
+	last_save_t = elapsed
+	if show_msg:
+		hud.message("Игра сохранена" if ok else "Не удалось сохранить игру", "info" if ok else "warn")
+	elif ok:
+		save_msg_t = 2.5
+	print("Сохранение: %s (день %d, %.1f ч)" % ["ok" if ok else "ОШИБКА", day, hour])
+	return ok
+
+## Автосохранение только когда рядом нет врагов — чтобы не загрузиться посреди драки
+func _safe_to_save() -> bool:
+	if not player.alive or player.hp < 25.0:
+		return false
+	for a in actors:
+		if not is_instance_valid(a) or not a.alive or a.removed:
+			continue
+		if a.faction == "zombie" and a.state != "rising" and a.dist_to(player.position) < 30.0:
+			return false
+		if a.faction == "bandit" and a.target == player and a.alert_t > 0.0:
+			return false
+	return true
+
+func quit_game() -> void:
+	save_game(false)
+	get_tree().quit()
+
+func continue_game() -> void:
+	if _menu_loading:
+		return
+	var data := SaveGame.read()
+	if data.is_empty():
+		hud.message("Сохранений нет", "warn")
+		return
+	_menu_loading = true
+	hud.loading_lbl.text = "Загрузка сохранения..."
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_init_game(int(data["seed"]), data)
+	_menu_loading = false
+	hud.loading_lbl.text = ""
 
 # ---------------- запуск ----------------
 func start_game() -> void:
@@ -235,6 +294,7 @@ func _clear_game() -> void:
 	player = null
 
 func back_to_menu() -> void:
+	save_game(false)
 	_clear_game()
 	hud.hud_root.visible = false
 	hud.open_panel("menu")
@@ -247,7 +307,8 @@ func restart_random() -> void:
 	hud.open_panel("menu")
 	start_game()
 
-func _init_game(sd: int) -> void:
+func _init_game(sd: int, save: Dictionary = {}) -> void:
+	var loading := not save.is_empty()
 	var t0 := Time.get_ticks_msec()
 	print("Старт генерации, сид %d" % sd)
 	_clear_game()
@@ -285,22 +346,23 @@ func _init_game(sd: int) -> void:
 	var sp: Vector3 = wreck.get("spawn", Vector3(wreck["x"], 2, wreck["z"]))
 	player.position = Vector3(sp.x, world.h(sp.x, sp.z) + 0.3, sp.z)
 	player.yaw = atan2(-(float(wreck["x"]) - sp.x), -(float(wreck["z"]) - sp.z))
-	player.give("bandage", 1, true)
-	player.give("water", 1, true)
+	if not loading:
+		player.give("bandage", 1, true)
+		player.give("water", 1, true)
 
 	for v in world.monuments_of("village"):
 		for t in v["traders"]:
 			var tr := Trader.new()
 			tr.setup_trader(self, t)
 			actors.append(tr)
-		for i in 5:
+		for i in (0 if loading else 5):
 			var hp_list: Array = v["homePoints"]
 			var vl := Villager.new()
 			vl.setup_villager(self, v, hp_list[i % hp_list.size()])
 			actors.append(vl)
 	var bases := world.monuments_of("bandit_base")
 	base_mon = bases[0] if not bases.is_empty() else {}
-	if not base_mon.is_empty():
+	if not base_mon.is_empty() and not loading:
 		for gp in base_mon["guards"]:
 			var b := Bandit.new()
 			b.setup_bandit(self, gp, null, gp)
@@ -316,6 +378,9 @@ func _init_game(sd: int) -> void:
 				cage_used[i] = true
 				actors.append(vl)
 		spawn_gang()
+	if loading:
+		SaveGame.apply(self, save)
+	last_save_t = elapsed
 
 	for i in 3:
 		var l := OmniLight3D.new()
@@ -336,9 +401,13 @@ func _init_game(sd: int) -> void:
 	if not autotest:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	print("Остров сгенерирован за %d мс (сид %d). Монументов: %d, растительность: %s" % [Time.get_ticks_msec() - t0, sd, world.monuments.size(), str(world.veg_counts)])
+	if loading:
+		hud.message("Игра загружена: день %d, %02d:%02d" % [day, int(hour), int(fmod(hour, 1.0) * 60.0)], "good")
+		return
 	hud.message("Вы очнулись на берегу после кораблекрушения...", "info")
 	hud.message("Обыщите обломки корабля — там может быть что-то полезное.", "info")
 	hud.message("Найдите деревню жителей (⌂ на карте, клавиша M), чтобы торговать.", "info")
+	hud.message("Игра сохраняется автоматически каждые 2 минуты и на рассвете. F5 — сохранить, F9 — загрузить.", "info")
 	if autotest or shots_dir != "":
 		_run_autotest()
 
@@ -718,6 +787,15 @@ func update(dt: float, input_active: bool) -> void:
 		hour -= 24.0
 	if hour >= 6.0 and prev < 6.0:
 		day += 1
+		if player.alive and not autotest:
+			save_game(false)
+	if elapsed - last_save_t > 120.0 and not autotest:
+		if _safe_to_save():
+			save_game(false)
+		else:
+			last_save_t = elapsed - 100.0   # попробуем ещё раз через 20 с
+	if save_msg_t > 0.0:
+		save_msg_t -= dt
 	player.tick(dt, input_active)
 	sky.update(hour)
 	world.update(dt, elapsed, sky.daylight)
@@ -814,6 +892,75 @@ func _sim(seconds: float, step: float = 0.05) -> void:
 			_log("  шаг %d/%d, %.2f мс/шаг, NPC %d, час %.1f" % [done, steps, (Time.get_ticks_usec() - t0) / 1000.0 / done, actors.size(), hour])
 		await get_tree().physics_frame
 
+static func _actor_census(d: Dictionary) -> String:
+	var counts := {}
+	var vstates: Array = []
+	for e in d["actors"]:
+		counts[e["t"]] = int(counts.get(e["t"], 0)) + 1
+		if e["t"] == "villager":
+			vstates.append(String(e["state"]))
+	vstates.sort()
+	var members := 0
+	for gd in d["gangs"]:
+		members += (gd["members"] as Array).size()
+	return "zombie=%d villager=%d guard=%d gangs=%d members=%d states=%s" % [int(counts.get("zombie", 0)), int(counts.get("villager", 0)), int(counts.get("guard", 0)), (d["gangs"] as Array).size(), members, ",".join(vstates)]
+
+func _test_save_load() -> bool:
+	_log("проверка сохранения...")
+	# меняем мир, чтобы было что восстанавливать: сумка, сорванный куст, пустой сундук, новое оружие
+	drop_bag(player.position + Vector3(2, 0, 0), {"scrap": 7, "bandage": 1}, "Тестовая сумка")
+	for it in world.interactables:
+		if it["type"] == "bush" and it["has"]:
+			it["has"] = false
+			it["timer"] = 300.0
+			world.set_berries(it, false)
+			break
+	player.give("rifle", 1, true)
+	player.give("ammo_rifle", 12, true)
+	player.set_weapon("rifle")
+	player.hp = 77.0
+	if not save_game(false):
+		_log("не удалось записать файл")
+		return false
+	var data := SaveGame.read()
+	if data.is_empty():
+		_log("файл сохранения не читается")
+		return false
+	_log("сохранено: %s, %s" % [SaveGame.summary(data), _actor_census(data)])
+	var t0 := Time.get_ticks_msec()
+	_init_game(int(data["seed"]), data)
+	await _frames(3)
+	_log("загрузка заняла %d мс" % (Time.get_ticks_msec() - t0))
+	var after := SaveGame.collect(self)
+	var errs: Array = []
+	if absf(float(after["hour"]) - float(data["hour"])) > 0.01 or after["day"] != data["day"]:
+		errs.append("время %s/%s -> %s/%s" % [data["day"], data["hour"], after["day"], after["hour"]])
+	var pa: Dictionary = data["player"]
+	var pb: Dictionary = after["player"]
+	if (pa["pos"] as Vector3).distance_to(pb["pos"]) > 0.05:
+		errs.append("позиция игрока %s -> %s" % [pa["pos"], pb["pos"]])
+	for k in ["inv", "weapons", "weapon", "mag", "hp"]:
+		if str(pa[k]) != str(pb[k]):
+			errs.append("игрок.%s: %s -> %s" % [k, str(pa[k]), str(pb[k])])
+	if (data["present"] as Array).size() != (after["present"] as Array).size():
+		errs.append("объекты мира: %d -> %d" % [(data["present"] as Array).size(), (after["present"] as Array).size()])
+	if str(data["objs"]) != str(after["objs"]):
+		errs.append("состояние сундуков/кустов отличается")
+	if (data["bags"] as Array).size() != (after["bags"] as Array).size():
+		errs.append("сумки: %d -> %d" % [(data["bags"] as Array).size(), (after["bags"] as Array).size()])
+	if str(data["cage_used"]) != str(after["cage_used"]):
+		errs.append("клетка %s -> %s" % [str(data["cage_used"]), str(after["cage_used"])])
+	if _actor_census(data) != _actor_census(after):
+		errs.append("NPC: %s -> %s" % [_actor_census(data), _actor_census(after)])
+	for e in errs:
+		_log("  РАСХОЖДЕНИЕ: " + str(e))
+	_log("после загрузки: %s" % _actor_census(after))
+	player.hp = 100000.0
+	await _sim(20.0)
+	player.hp = 100.0
+	_log("сохранение/загрузка: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
+	return errs.is_empty()
+
 func _run_autotest() -> void:
 	_log("старт, сид %d" % seed_v)
 	var types := []
@@ -888,6 +1035,12 @@ func _run_autotest() -> void:
 			hud.close_panel(true)
 			break
 	_log("инвентарь: %s, оружие: %s" % [str(player.inv), str(player.weapons)])
+	var save_ok: bool = await _test_save_load()
+	if not save_ok:
+		_log("SAVE/LOAD FAIL")
+		await _frames(2)
+		get_tree().quit(4)
+		return
 	_log("AUTOTEST OK %d" % errors_before)
 	await _frames(5)
 	get_tree().quit(0)

@@ -340,7 +340,7 @@ func _ruins() -> void:
 		if idx == 0:
 			box(7.4, 0.2, 3, hx, h1, hz - 1.3, M("planks"), {"rx": 0.15, "collide": false})
 		for i in 4:
-			box(0.6 + randf(), 0.3 + randf() * 0.4, 0.5 + randf(), hx + (randf() - 0.5) * 8.0, 0, hz + 3.5 + randf() * 2.0, br, {"ry": randf() * 3.0, "collide": false})
+			box(0.6 + world.rng.randf(), 0.3 + world.rng.randf() * 0.4, 0.5 + world.rng.randf(), hx + (world.rng.randf() - 0.5) * 8.0, 0, hz + 3.5 + world.rng.randf() * 2.0, br, {"ry": world.rng.randf() * 3.0, "collide": false})
 		crate("military" if idx == 3 else "wood", hx - 1.5, hz - 1, 0, 0.3 * idx)
 	crate("barrel", 0, 0)
 	crate("barrel", 1, 0.7)
@@ -400,7 +400,7 @@ func _plane() -> void:
 	crate("barrel", -14, 4)
 	crate("wood", 13, -3, 0, -0.3)
 	for i in 8:
-		box(0.5 + randf(), 0.1, 0.5 + randf(), (randf() - 0.5) * 24.0, 0, (randf() - 0.5) * 16.0, al, {"ry": randf() * 3.0, "collide": false})
+		box(0.5 + world.rng.randf(), 0.1, 0.5 + world.rng.randf(), (world.rng.randf() - 0.5) * 24.0, 0, (world.rng.randf() - 0.5) * 16.0, al, {"ry": world.rng.randf() * 3.0, "collide": false})
 
 func _spikes(L: float, lx: float, lz: float, along_x: bool, hh: float) -> void:
 	var cone := Models.cyl(0.0, 0.3, 0.8, 5)
@@ -520,5 +520,5 @@ func _village() -> void:
 	crate("wood", -9, 0, 0, 0.5)
 	var hp := []
 	for i in 8:
-		hp.append(wpos((randf() - 0.5) * 26.0, 0, (randf() - 0.5) * 26.0))
+		hp.append(wpos((world.rng.randf() - 0.5) * 26.0, 0, (world.rng.randf() - 0.5) * 26.0))
 	mon["homePoints"] = hp

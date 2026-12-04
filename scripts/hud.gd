@@ -15,6 +15,11 @@ var msg_box: VBoxContainer
 var clock_lbl: Label
 var phase_lbl: Label
 var nightwarn_lbl: Label
+var save_lbl: Label
+var menu_continue: Button
+var menu_save_info: Label
+var menu_new_note: Label
+var death_load: Button
 var bars := {}
 var scrap_lbl: Label
 var wname_lbl: Label
@@ -232,6 +237,12 @@ func _build_hud() -> void:
 	nightwarn_lbl.position = Vector2(-300, 52)
 	nightwarn_lbl.size = Vector2(600, 30)
 	hud_root.add_child(nightwarn_lbl)
+	save_lbl = _label("", 16, C_DIM, true)
+	save_lbl.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	save_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	save_lbl.position = Vector2(-260, -110)
+	save_lbl.size = Vector2(240, 24)
+	hud_root.add_child(save_lbl)
 
 	compass = Control.new()
 	compass.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -410,6 +421,9 @@ func update_hotbar() -> void:
 		pc.add_child(l)
 		hotbar.add_child(pc)
 	scrap_lbl.text = "⚙ %d" % p.count("scrap")
+	var st: float = game.save_msg_t
+	save_lbl.text = "💾 Игра сохранена" if st > 0.0 else ""
+	save_lbl.modulate.a = clampf(st, 0.0, 1.0)
 
 func update_hud(dt: float) -> void:
 	var p = game.player
@@ -456,6 +470,8 @@ func update_hud(dt: float) -> void:
 
 # ================= Панели =================
 func open_panel(name: String) -> void:
+	if name == "menu" or name == "death":
+		refresh_save_info()
 	for k in panels:
 		panels[k].visible = (k == name)
 	panel = name
@@ -475,7 +491,13 @@ func _build_menu() -> void:
 	var s := _screen("menu", 0.35)
 	var vb := _window(s, "Выживание на острове", Vector2(560, 0), false)
 	vb.add_child(_label("Вы — единственный выживший после кораблекрушения.\nКаждую ночь из земли лезут мертвецы. Продержитесь как можно дольше.", 16, C_DIM))
-	vb.add_child(_button("Новая игра", func(): game.start_game(), 24))
+	menu_continue = _button("Продолжить", func(): game.continue_game(), 24)
+	vb.add_child(menu_continue)
+	menu_save_info = _label("", 14, C_DIM)
+	vb.add_child(menu_save_info)
+	vb.add_child(_button("Новая игра", func(): game.start_game(), 22))
+	menu_new_note = _label("Новая игра перезапишет сохранение при первом автосохранении.", 13, C_WARN)
+	vb.add_child(menu_new_note)
 	var row := HBoxContainer.new()
 	vb.add_child(row)
 	row.add_child(_label("Сид острова:", 16))
@@ -510,7 +532,7 @@ func _build_menu() -> void:
 	menu_quality.add_item("Высокое")
 	menu_quality.item_selected.connect(func(_i): game.save_settings())
 	grid.add_child(menu_quality)
-	vb.add_child(_label("Управление: WASD — ходьба, Shift — бег, Ctrl/C — присесть, Пробел — прыжок,\nЛКМ — атака, R — перезарядка, E — действие, F — фонарик, 1–6 / колесо — оружие,\nH — лечение, Q — поесть, V — попить, Tab/I — инвентарь, M — карта, Esc — пауза", 13, C_DIM))
+	vb.add_child(_label("Управление: WASD — ходьба, Shift — бег, Ctrl/C — присесть, Пробел — прыжок,\nЛКМ — атака, R — перезарядка, E — действие, F — фонарик, 1–6 / колесо — оружие,\nH — лечение, Q — поесть, V — попить, Tab/I — инвентарь, M — карта, Esc — пауза,\nF5 — сохранить, F9 — загрузить (автосохранение каждые 2 минуты и на рассвете)", 13, C_DIM))
 	loading_lbl = _label("", 20, C_ACC)
 	vb.add_child(loading_lbl)
 	vb.add_child(_button("Выход", func(): game.get_tree().quit()))
@@ -519,8 +541,10 @@ func _build_pause() -> void:
 	var s := _screen("pause")
 	var vb := _window(s, "Пауза", Vector2(380, 0), false)
 	vb.add_child(_button("Продолжить", func(): close_panel(), 22))
-	vb.add_child(_button("Новый остров", func(): game.back_to_menu()))
-	vb.add_child(_button("Выйти из игры", func(): game.get_tree().quit()))
+	vb.add_child(_button("Сохранить игру  (F5)", func(): game.save_game(true)))
+	vb.add_child(_button("Загрузить сохранение  (F9)", func(): game.continue_game()))
+	vb.add_child(_button("Сохранить и выйти в меню", func(): game.back_to_menu()))
+	vb.add_child(_button("Сохранить и выйти из игры", func(): game.quit_game()))
 
 func _build_inventory() -> void:
 	var s := _screen("inventory")
@@ -776,5 +800,21 @@ func _build_death() -> void:
 	var vb := _window(s, "Вы погибли", Vector2(460, 0), false)
 	death_stats = _label("", 17)
 	vb.add_child(death_stats)
+	death_load = _button("Загрузить последнее сохранение", func(): game.continue_game(), 20)
+	vb.add_child(death_load)
 	vb.add_child(_button("Начать заново (новый остров)", func(): game.restart_random(), 20))
 	vb.add_child(_button("В главное меню", func(): game.back_to_menu()))
+
+## Кнопки «Продолжить» в меню и «Загрузить» на экране смерти видны, только если есть сохранение
+func refresh_save_info() -> void:
+	var d := SaveGame.read()
+	var has := not d.is_empty()
+	if menu_continue:
+		menu_continue.visible = has
+		menu_save_info.visible = has
+		menu_new_note.visible = has
+		menu_save_info.text = SaveGame.summary(d)
+	if death_load:
+		death_load.visible = has
+		if has:
+			death_load.text = "Загрузить сохранение (день %d)" % int(d["day"])
