@@ -55,7 +55,7 @@ var tech_lvl_btns := {}
 var tech_canvas: Control
 var tech_detail: VBoxContainer
 var tech_sel := ""
-const TN := 84.0         # размер узла ветки
+const TN := 78.0         # размер узла ветки
 const TDX := 124.0       # шаг колонок
 const TDY := 108.0       # шаг рядов
 
@@ -1022,12 +1022,12 @@ func _build_tech(vb: VBoxContainer) -> void:
 	vb.add_child(tech_body)
 	var left := VBoxContainer.new()
 	left.add_theme_constant_override("separation", 4)
-	left.custom_minimum_size = Vector2(200, 0)
+	left.custom_minimum_size = Vector2(180, 0)
 	tech_body.add_child(left)
 	for lvl in [1, 2]:
 		var b: Button = hud._button("Верстак ур. %d" % lvl, _set_tech_level.bind(lvl), 16)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.custom_minimum_size = Vector2(200, 46)
+		b.custom_minimum_size = Vector2(180, 46)
 		b.theme_type_variation = "MenuItem"
 		b.add_theme_font_override("font", hud.f_bold)
 		Icons.set_button(b, "workbench%d" % lvl, 26)
@@ -1035,21 +1035,21 @@ func _build_tech(vb: VBoxContainer) -> void:
 		tech_lvl_btns[lvl] = b
 	var hint: Label = hud._label("Чертежи открываются за компоненты прямо у верстака, без образца. Сначала — предыдущие узлы ветки.\n\nОбразец предмета по-прежнему можно разобрать во вкладке «Крафт» — это дешевле.", 13, Hud.C_DIM)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(200, 0)
+	hint.custom_minimum_size = Vector2(180, 0)
 	left.add_child(hud._gap(10))
 	left.add_child(hint)
 	var frame := PanelContainer.new()
 	frame.theme_type_variation = "Card"
-	frame.custom_minimum_size = Vector2(580, 560)
+	frame.custom_minimum_size = Vector2(680, 560)
 	tech_body.add_child(frame)
 	tech_canvas = Control.new()
-	tech_canvas.custom_minimum_size = Vector2(560, 540)
+	tech_canvas.custom_minimum_size = Vector2(660, 540)
 	tech_canvas.clip_contents = true
 	tech_canvas.draw.connect(_draw_tech_lines)
 	frame.add_child(tech_canvas)
 	var card := PanelContainer.new()
 	card.theme_type_variation = "Card"
-	card.custom_minimum_size = Vector2(400, 560)
+	card.custom_minimum_size = Vector2(330, 560)
 	tech_body.add_child(card)
 	tech_detail = VBoxContainer.new()
 	tech_detail.add_theme_constant_override("separation", 10)
@@ -1067,10 +1067,11 @@ func _tech_pos(col: float, row: float) -> Vector2:
 	for n in Crafting.TECH[tech_level]:
 		cols = maxf(cols, float(n[3]))
 		rows = maxf(rows, float(n[4]))
-	var w := cols * TDX + TN
-	var h := rows * TDY + TN
-	var off := (tech_canvas.custom_minimum_size - Vector2(w, h)) / 2.0
-	return off + Vector2(col * TDX, row * TDY)
+	var area := tech_canvas.custom_minimum_size - Vector2(24, 24)
+	var dx := minf(TDX, (area.x - TN) / maxf(1.0, cols))
+	var dy := minf(TDY, (area.y - TN) / maxf(1.0, rows))
+	var off := (tech_canvas.custom_minimum_size - Vector2(cols * dx + TN, rows * dy + TN)) / 2.0
+	return off + Vector2(col * dx, row * dy)
 
 func _tech_known(rid: String) -> bool:
 	return game.player != null and Crafting.known(game.player, rid)
@@ -1092,7 +1093,7 @@ func _draw_tech_lines() -> void:
 			var a: Vector2 = f[0]
 			var lit: bool = f[1]
 			var col := Hud.C_GOOD if _tech_known(n[0]) else (Hud.C_ACC if lit else Color(1, 1, 1, 0.16))
-			var mx := a.x + TDX * 0.5 if absf(a.y - to.y) > 1.0 else (a.x + to.x) / 2.0
+			var mx := a.x + TN * 0.5 + (to.x - a.x - TN) * 0.5 if absf(a.y - to.y) > 1.0 else (a.x + to.x) / 2.0
 			var pts := PackedVector2Array([a, Vector2(mx, a.y), Vector2(mx, to.y), to])
 			tech_canvas.draw_polyline(pts, col, 3.0 if lit else 2.0, true)
 

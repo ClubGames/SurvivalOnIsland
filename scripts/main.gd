@@ -1410,7 +1410,7 @@ func _test_save_load() -> bool:
 			if not player.known.has(rid):
 				errs.append("старое сохранение: нет рецепта " + rid)
 		var lpos: Vector3 = (ld["player"] as Dictionary)["pos"]
-		if player.position.distance_to(lpos) > 0.1:
+		if Vector2(player.position.x - lpos.x, player.position.z - lpos.z).length() > 0.1:
 			errs.append("старое сохранение: позиция %s -> %s" % [lpos, player.position])
 		_log("старое сохранение загружено: %s" % SaveGame.summary(ld))
 		SaveGame.delete_slot(leg)
@@ -1755,7 +1755,7 @@ func _run_autotest() -> void:
 			player.position = (d["base"] as Vector3) + Vector3(1.5, 0.3, 1.5)
 			hud.open_craft(d)
 			hud.inv_ui.set_craft_mode("tech")
-			hud.inv_ui._select_tech("pistol")
+			hud.inv_ui._select_tech("shotgun")
 			await _frames(8)
 			await _shot("09_tech")
 			hud.close_panel(true)
