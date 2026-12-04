@@ -121,7 +121,7 @@ func build(wid: String, hid: String) -> void:
 			(arm_r["hand"] as Node3D).add_child(item)
 	else:
 		item = Models.weapon(wid)
-		item.scale = Vector3.ONE * 0.82
+		item.scale = Vector3.ONE * (1.0 if wid == "pistol" else 0.82)
 		(arm_r["hand"] as Node3D).add_child(item)
 		if wid == "rock":
 			kind = "rock"
@@ -192,7 +192,7 @@ static func _keys(t: float, keys: Array) -> Array:
 	return [last[1], last[2]]
 
 const Z := Vector3.ZERO
-const K_SWING := [[0.0, Z, Z], [0.3, Vector3(0.04, 0.08, 0.06), Vector3(0.55, 0.15, -0.3)],
+const K_SWING := [[0.0, Z, Z], [0.3, Vector3(0.05, 0.05, 0.03), Vector3(0.42, 0.15, -0.3)],
 	[0.46, Vector3(-0.11, 0.0, -0.1), Vector3(-0.75, 0.3, 0.6)], [0.6, Vector3(-0.1, -0.01, -0.08), Vector3(-0.65, 0.25, 0.5)], [1.0, Z, Z]]
 const K_SMASH := [[0.0, Z, Z], [0.3, Vector3(0.02, 0.07, 0.06), Vector3(0.6, 0, -0.1)],
 	[0.46, Vector3(-0.05, -0.02, -0.16), Vector3(-0.6, 0.1, 0.25)], [0.62, Vector3(-0.04, -0.02, -0.12), Vector3(-0.45, 0.1, 0.2)], [1.0, Z, Z]]
@@ -211,8 +211,8 @@ func _rest() -> Array:
 			return [Vector3(0.2, -0.27, -0.44), Vector3(0.2, -0.1, 0.3)]
 		"gun":
 			if weapon_id == "pistol":
-				return [Vector3(0.15, -0.2, -0.42), Vector3(0.0, 0.05, 0.0)]
-			return [Vector3(0.15, -0.23, -0.38), Vector3(0.0, 0.04, 0.0)]
+				return [Vector3(0.17, -0.21, -0.45), Vector3(0.0, 0.05, 0.0)]
+			return [Vector3(0.16, -0.23, -0.42), Vector3(0.0, 0.04, 0.0)]
 		"item":
 			return [Vector3(0.18, -0.27, -0.42), Vector3(0.35, 0.35, 0.15)]
 		"deploy":
