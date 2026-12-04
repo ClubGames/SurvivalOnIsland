@@ -1,7 +1,7 @@
 extends Node
 ## Точка входа: меню, игровой цикл, директор событий (зомби, банды, жители), бой и взаимодействие
 
-var settings := {"sens": 1.0, "vol": 0.6, "quality": "med"}
+var settings := {"sens": 1.0, "vol": 0.6, "quality": "med", "name": "", "last_ip": ""}
 var sfx: Sfx
 var hud: Hud
 var game3d: Node3D
@@ -33,6 +33,9 @@ var save_slot := ""           # слот текущей партии (user://sav
 var save_name := ""           # имя партии в списке сохранений
 var shots_dir := ""
 var deploys: Array = []       # постройки игрока (ящики, печи, верстаки)
+var net: Net                  # сетевая игра по локальной сети
+var next_nid := 1000000       # номера сумок и построек (совпадают у всех игроков сетевой игры)
+var net_test := ""            # автотест сети: "host" или "client"
 const LIVE_PANELS := ["", "death", "inventory", "craft"]   # окна, при которых мир не останавливается (как в Rust)
 var _menu_loading := false
 
@@ -45,6 +48,13 @@ func _ready() -> void:
 	add_child(sfx)
 	print("Звук синтезирован: %d мс" % (Time.get_ticks_msec() - t0))
 	sfx.set_volume(settings["vol"])
+	net = Net.new()
+	net.name = "Net"
+	net.game = self
+	add_child(net)
+	if String(settings["name"]).strip_edges() == "":
+		settings["name"] = "Выживший %d" % randi_range(100, 999)
+	net.my_name = String(settings["name"])
 	hud = Hud.new(self)
 	add_child(hud)
 	print("Интерфейс: %d мс" % (Time.get_ticks_msec() - t0))
@@ -61,6 +71,14 @@ func _ready() -> void:
 		elif a.begins_with("--seed="):
 			hud.menu_seed.text = a.substr(7)
 			has_seed = true
+		elif a.begins_with("--net-test="):
+			net_test = a.substr(11)
+		elif a.begins_with("--name="):
+			net.my_name = a.substr(7)
+	if net_test != "":
+		get_tree().create_timer(300.0).timeout.connect(_watchdog)
+		_net_test_begin()
+		return
 	if autotest or shots_dir != "":
 		# сторож: если сценарий оборвался из-за ошибки — выходим с кодом 3
 		get_tree().create_timer(300.0).timeout.connect(_watchdog)
@@ -113,6 +131,8 @@ func _load_settings() -> void:
 		settings["sens"] = cf.get_value("game", "sens", 1.0)
 		settings["vol"] = cf.get_value("game", "vol", 0.6)
 		settings["quality"] = cf.get_value("game", "quality", "med")
+		settings["name"] = cf.get_value("game", "name", "")
+		settings["last_ip"] = cf.get_value("game", "last_ip", "")
 
 func save_settings() -> void:
 	settings["sens"] = hud.menu_sens.value
@@ -169,7 +189,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var p := hud.panel
 	if p == "death" or p == "menu":
-		if p == "death" and event.is_action("quickload"):
+		if p == "death" and event.is_action("quickload") and net.mode == "":
 			continue_game()
 		return
 	if p != "":
@@ -195,7 +215,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud.close_panel()
 		return
 	if event.is_action("quickload"):
-		continue_game()
+		if net.mode != "":
+			hud.message("В сетевой игре загрузка недоступна — выйдите в меню", "warn")
+		else:
+			continue_game()
 		return
 	if not player.alive:
 		return
@@ -231,14 +254,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				player.select_slot(i - 1)
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and hud.panel == "" and not autotest:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and hud.panel == "" and not autotest and net_test == "":
 		hud.open_panel("pause")
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST and not autotest:
 		save_game(false)
+		if net.mode == "client":
+			net.send_stash()
 
 # ---------------- сохранения ----------------
 ## Сохраняет партию. Мёртвого игрока не сохраняем — иначе загрузка вернёт на экран смерти.
 func save_game(show_msg: bool) -> bool:
+	if net.mode == "client":
+		if show_msg:
+			hud.message("В сетевой игре партию сохраняет хозяин (%s). Ваши вещи хранятся у него." % net.host_name, "info")
+		return false
 	if not running or player == null or not player.alive:
 		return false
 	if save_slot == "":
@@ -289,6 +318,9 @@ func save_over(slot: String) -> bool:
 func load_slot(slot: String) -> void:
 	if _menu_loading:
 		return
+	if net.mode != "":
+		hud.message("В сетевой игре загрузка недоступна — выйдите в меню", "warn")
+		return
 	var data := SaveGame.read_slot(slot)
 	if data.is_empty():
 		hud.message("Сохранение не читается", "warn")
@@ -305,11 +337,14 @@ func load_slot(slot: String) -> void:
 
 func quit_game() -> void:
 	save_game(false)
+	if net.mode == "client":
+		await net.leave()
+	net.stop()
 	get_tree().quit()
 
 ## «Продолжить» / F9 / «Загрузить» после смерти: последнее сохранение текущей партии, иначе самое свежее
 func continue_game() -> void:
-	if _menu_loading:
+	if _menu_loading or net.mode != "":
 		return
 	var slot := save_slot if SaveGame.slot_exists(save_slot) else SaveGame.latest_slot()
 	if slot == "":
@@ -339,6 +374,68 @@ func start_game() -> void:
 	_menu_loading = false
 	hud.loading_lbl.text = ""
 
+# ---------------- сетевая игра ----------------
+func set_player_name(nm: String) -> void:
+	nm = nm.strip_edges().left(20)
+	if nm == "":
+		return
+	settings["name"] = nm
+	net.my_name = nm
+	save_settings()
+
+## «Создать сервер»: новый остров с сидом из меню, сразу открытый для сети
+func host_new_game() -> void:
+	if _menu_loading:
+		return
+	await start_game()
+	if running:
+		host_current()
+
+## Открыть текущую партию для игроков локальной сети
+func host_current() -> void:
+	if not running or net.mode != "":
+		return
+	if net.host():
+		var ips := Net.local_ips()
+		hud.message("Сервер открыт. Друзья подключаются по адресу %s (порт %d) или находят игру в списке «Сетевая игра»." % [", ".join(ips) if not ips.is_empty() else "этого компьютера", Net.PORT], "good")
+		hud.message("Если друзья не видят игру — разрешите её в брандмауэре Windows.", "info")
+	else:
+		hud.message(net.status, "warn")
+
+func join_game(ip: String) -> void:
+	ip = ip.strip_edges()
+	if ip == "":
+		hud.set_net_status("Введите адрес хозяина игры, например 192.168.1.5")
+		return
+	settings["last_ip"] = ip
+	save_settings()
+	net.join(ip)
+
+## Клиент: хозяин прислал сид — генерируем тот же остров
+func client_start(sd: int) -> void:
+	_menu_loading = true
+	hud.loading_lbl.text = "Генерация острова..."
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_init_game(sd)
+	save_slot = ""
+	save_name = ""
+	_menu_loading = false
+	hud.loading_lbl.text = ""
+
+## Связь потеряна (или не установилась): назад в меню с объяснением
+func net_lost(reason: String) -> void:
+	if running:
+		_clear_game()
+		hud.hud_root.visible = false
+		hud.close_panel(true)
+		hud.open_panel("menu")
+	_menu_loading = false
+	hud.loading_lbl.text = ""
+	hud.show_net_card(reason if reason != "" else net.status)
+	if net_test == "client":
+		_log("СЕТЬ: ОШИБКА — связь потеряна: %s" % reason)
+
 func _clear_game() -> void:
 	running = false
 	if game3d:
@@ -351,11 +448,15 @@ func _clear_game() -> void:
 
 func back_to_menu() -> void:
 	save_game(false)
+	if net.mode == "client":
+		await net.leave()
+	net.stop()
 	_clear_game()
 	hud.hud_root.visible = false
 	hud.open_panel("menu")
 
 func restart_random() -> void:
+	net.stop()
 	_clear_game()
 	hud.hud_root.visible = false
 	hud.menu_seed.text = str(randi() % 99999)
@@ -398,9 +499,13 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	vill_timer = 0.0
 	guard_timer = 0.0
 	cage_used = [false, false, false, false]
+	var client := net.mode == "client"
+	world.net_track = net.mode == "host"
 
 	var wreck: Dictionary = world.monuments_of("wreck")[0]
 	var sp: Vector3 = wreck.get("spawn", Vector3(wreck["x"], 2, wreck["z"]))
+	if client:
+		sp += Vector3(randf_range(-3.0, 3.0), 0, randf_range(-3.0, 3.0))
 	player.position = Vector3(sp.x, world.h(sp.x, sp.z) + 0.3, sp.z)
 	player.yaw = atan2(-(float(wreck["x"]) - sp.x), -(float(wreck["z"]) - sp.z))
 	if not loading:
@@ -410,7 +515,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 		player.sel = 0
 		player.changed()
 
-	for v in world.monuments_of("village"):
+	for v in ([] if client else world.monuments_of("village")):
 		for t in v["traders"]:
 			var tr := Trader.new()
 			tr.setup_trader(self, t)
@@ -422,7 +527,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 			actors.append(vl)
 	var bases := world.monuments_of("bandit_base")
 	base_mon = bases[0] if not bases.is_empty() else {}
-	if not base_mon.is_empty() and not loading:
+	if not base_mon.is_empty() and not loading and not client:
 		for gp in base_mon["guards"]:
 			var b := Bandit.new()
 			b.setup_bandit(self, gp, null, gp)
@@ -458,11 +563,13 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	running = true
 	sky.update(hour)
 	sfx.start_ambient()
-	if not autotest:
+	if not autotest and net_test == "":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	print("Остров сгенерирован за %d мс (сид %d). Монументов: %d, растительность: %s" % [Time.get_ticks_msec() - t0, sd, world.monuments.size(), str(world.veg_counts)])
 	if loading:
 		hud.message("Игра загружена: день %d, %02d:%02d" % [day, int(hour), int(fmod(hour, 1.0) * 60.0)], "good")
+		return
+	if client:
 		return
 	hud.message("Вы очнулись на берегу после кораблекрушения...", "info")
 	hud.message("Обыщите обломки корабля — там может быть что-то полезное.", "info")
@@ -479,11 +586,14 @@ func find_target(me: Object, factions: Array, rng: float) -> Object:
 	var best: Object = null
 	var bd := rng
 	var mp: Vector3 = me.position
-	if factions.has("player") and player.alive:
-		var d := Vector2(player.position.x - mp.x, player.position.z - mp.z).length()
-		if d < bd:
-			bd = d
-			best = player
+	if factions.has("player"):
+		for p in all_players():
+			if not p.alive:
+				continue
+			var d := Vector2(p.position.x - mp.x, p.position.z - mp.z).length()
+			if d < bd:
+				bd = d
+				best = p
 	for a in actors:
 		if a == me or not is_instance_valid(a) or not a.alive or a.removed or not factions.has(a.faction):
 			continue
@@ -497,11 +607,63 @@ func find_target(me: Object, factions: Array, rng: float) -> Object:
 			best = a
 	return best
 
+## Все игроки: свой и (у хозяина сетевой игры) остальные — для ИИ, спавна и проверок расстояния
+func all_players() -> Array:
+	var out: Array = []
+	if player != null:
+		out.append(player)
+	if net.mode != "":
+		for p in net.puppet_list():
+			if p.has_state:
+				out.append(p)
+	return out
+
+func random_player():
+	var alive: Array = all_players().filter(func(p): return p.alive)
+	return null if alive.is_empty() else alive[randi() % alive.size()]
+
+func nearest_player(p: Vector3, max_d: float = INF):
+	var best = null
+	var bd := max_d
+	for pl in all_players():
+		if not pl.alive:
+			continue
+		var d := Vector2(pl.position.x - p.x, pl.position.z - p.z).length()
+		if d < bd:
+			bd = d
+			best = pl
+	return best
+
+## Расстояние до ближайшего игрока (живого или нет) — для спавна и «дальних» NPC
+func nearest_player_dist(p: Vector3) -> float:
+	var bd := INF
+	for pl in all_players():
+		bd = minf(bd, Vector2(pl.position.x - p.x, pl.position.z - p.z).length())
+	return bd
+
+## Звук в точке мира: у себя и (у хозяина) у клиентов, каждый слышит со своего расстояния
+func sound_at(nm: String, pos: Vector3, k: float = 0.04, gain: float = 1.0, extra: float = 0.0) -> void:
+	if player != null:
+		sfx.at(nm, pos.distance_to(player.position) + extra, k, gain)
+	if net.mode == "host":
+		net.send_sound(nm, pos, k, gain, extra)
+
+## Эффект от NPC: у себя и у клиентов
+func fx_net(method: String, args: Array) -> void:
+	fx.callv(method, args)
+	if net.mode == "host":
+		net.send_fx(method, args)
+
 func damage_actor(t: Object, amount: float, source: Object, dir: Vector3) -> void:
+	if net.mode == "client" and t is Actor and not (t is NetPlayer):
+		net.send_hit_actor(t, amount, dir)
+		return
 	if t == player:
 		var d := Vector3.ZERO
 		if source != null and is_instance_valid(source):
 			d = (source.position - player.position).normalized()
+			if source is Actor and not (source is NetPlayer):
+				player.last_attacker = {"zombie": "зомби", "bandit": "бандит", "trader": "торговец", "villager": "житель"}.get(String(source.kind), "")
 		player.damage(amount, d)
 	elif is_instance_valid(t) and t.has_method("take_damage"):
 		t.take_damage(amount, source, dir)
@@ -524,12 +686,14 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	var any_hit := false
 	var head := false
 	var warned := false
+	var ends := PackedVector3Array()
 	for i in int(def["pellets"]):
 		var d := (fwd + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
 		var r := _ray(o, o + d * float(def["range"]), 1 | 2)
 		var point: Vector3 = r["position"] if not r.is_empty() else o + d * float(def["range"])
 		if i < 3:
 			fx.tracer(muzzle, point)
+			ends.append(point)
 		if r.is_empty():
 			continue
 		var col = r["collider"]
@@ -552,18 +716,24 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	if any_hit:
 		hud.hit_marker(head)
 		sfx.play("hit")
+	net.send_shot(muzzle, ends, id)
+	if net.mode != "client":
+		noise_alert(player, player.position)
+
+## Выстрел слышат банды и охрана базы поблизости
+func noise_alert(src: Object, p: Vector3) -> void:
 	for gg in gangs:
 		var L = gg.leader()
-		if L != null and L.dist_to(player.position) < 70.0:
-			gg.alert(player)
-	if not base_mon.is_empty() and Vector2(base_mon["x"] - player.position.x, base_mon["z"] - player.position.z).length() < 80.0:
-		alert_guards(player)
+		if L != null and L.dist_to(p) < 70.0:
+			gg.alert(src)
+	if not base_mon.is_empty() and Vector2(base_mon["x"] - p.x, base_mon["z"] - p.z).length() < 80.0:
+		alert_guards(src)
 
 func player_melee(def: Dictionary) -> void:
 	var fwd := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
 	var best: Actor = null
 	var bd: float = def["range"] + 0.4
-	for a in actors:
+	for a in actors + net.puppet_list():
 		if not is_instance_valid(a) or not a.alive or a.removed or a.faction == "trader" or a.faction == "villager":
 			continue
 		var dx: float = a.position.x - player.position.x
@@ -612,14 +782,18 @@ func _try_gather(def: Dictionary) -> void:
 	if int(gather.get("wood" if is_tree else "ore", 0)) <= 0:
 		hud.message("Нужен инструмент: булыжник, %s" % ("топор" if is_tree else "кирка"), "warn")
 		return
+	if net.mode == "client":
+		net.send_harvest(e, gather, player.position)
+		return
 	var got := world.hit_harvest(e, gather, player.position)
-	for id in got:
-		player.give(id, int(got[id]), true)
-		hud.pickup(id, int(got[id]))
+	give_got(got, "")
 	if int(e["left"]) <= 0:
-		hud.message("Дерево срублено — вырастет снова минут через 10" if is_tree else "Глыба разбита — появится снова минут через 7", "info")
+		hud.message(harvest_msg(is_tree), "info")
 		if is_tree:
 			sfx.play("timber", 0.8)
+
+func harvest_msg(is_tree: bool) -> String:
+	return "Дерево срублено — вырастет снова минут через 10" if is_tree else "Глыба разбита — появится снова минут через 7"
 
 ## Звуки и пыль от ресурсов: упавшее дерево, разбитая глыба
 func _world_events() -> void:
@@ -638,15 +812,59 @@ func _world_events() -> void:
 				sfx.at("thud", d, 0.05, 0.6)
 	world.events.clear()
 
+## Забрать объект мира (растение, мелкий ресурс, ягоды, предмет на земле): меняет мир, возвращает {id: количество}.
+## У хозяина сетевой игры вызывается и для запросов клиентов.
+func take_obj(it: Dictionary) -> Dictionary:
+	var got := {}
+	match String(it["type"]):
+		"plant":
+			got[it["item"]] = randi_range(8, 12)
+			it["timer"] = 300.0
+			world.set_plant(it, false)
+		"collect":
+			var am: Array = it["amount"]
+			got[it["item"]] = randi_range(int(am[0]), int(am[1]))
+			it["timer"] = float(it["respawn"]) * randf_range(0.8, 1.2)
+			world.set_plant(it, false)
+		"bush":
+			got["berries"] = randi_range(2, 4)
+			it["has"] = false
+			it["timer"] = 300.0
+			world.set_berries(it, false)
+		"pickup":
+			got[it["item"]] = int(it["count"])
+			remove_interactable(it)
+	world.mark(it)
+	return got
+
+## Положить полученное себе: всплывающие значки и звук
+func give_got(got: Dictionary, snd: String) -> void:
+	for id in got:
+		var n := int(got[id])
+		if n <= 0:
+			continue
+		player.give(String(id), n, true)
+		hud.pickup(String(id), n)
+	if snd != "" and not got.is_empty():
+		sfx.play(snd)
+
 ## Подобрать мелкий ресурс с земли (камни, хворост, руда, грибы, кокосы)
 func take_collect(it: Dictionary) -> void:
-	var am: Array = it["amount"]
-	var n := randi_range(int(am[0]), int(am[1]))
-	player.give(it["item"], n, true)
-	hud.pickup(it["item"], n)
-	sfx.play("pickup")
-	it["timer"] = float(it["respawn"]) * randf_range(0.8, 1.2)
-	world.set_plant(it, false)
+	_take_or_request(it)
+
+func _take_or_request(it: Dictionary) -> void:
+	if net.mode == "client":
+		# сразу прячем у себя, хозяин пришлёт добычу (или скажет, что кто-то успел раньше)
+		match String(it["type"]):
+			"plant", "collect":
+				world.set_plant(it, false)
+			"bush":
+				it["has"] = false
+				world.set_berries(it, false)
+		net.send_take(it)
+		sfx.play("pickup", 0.5)
+		return
+	give_got(take_obj(it), "pickup")
 
 func alert_guards(t: Object) -> void:
 	for a in actors:
@@ -656,6 +874,8 @@ func alert_guards(t: Object) -> void:
 
 func on_kill(actor, src: Object) -> void:
 	var by_player := src == player
+	if src is NetPlayer and actor.faction == "bandit":
+		net.msg_to(src.peer_id, "Бандит убит", "good")
 	if actor.faction == "zombie":
 		if by_player:
 			stats["zombies"] += 1
@@ -672,10 +892,26 @@ func on_kill(actor, src: Object) -> void:
 		if actor.cage_slot >= 0:
 			cage_used[actor.cage_slot] = false
 
-func drop_bag(pos: Vector3, items_in: Variant, nm: String) -> void:
+func new_nid() -> int:
+	next_nid += 1
+	return next_nid
+
+## Сумка с вещами на земле. Клиент сетевой игры просит хозяина, хозяин рассылает её всем.
+func drop_bag(pos: Vector3, items_in: Variant, nm: String) -> Dictionary:
+	if net.mode == "client":
+		var items: Array = Inv.from_dict(items_in, 6) if items_in is Dictionary else items_in
+		if not Inv.is_empty(items):
+			net.send_drop_bag(pos, items, nm)
+		return {}
+	var it := drop_bag_local(pos, items_in, nm)
+	if not it.is_empty():
+		net.on_new_bag(it)
+	return it
+
+func drop_bag_local(pos: Vector3, items_in: Variant, nm: String, nid: int = -1) -> Dictionary:
 	var items: Array = Inv.from_dict(items_in, 6) if items_in is Dictionary else items_in
 	if Inv.is_empty(items):
-		return
+		return {}
 	var node := Models.crate("bag")
 	var y := world.h(pos.x, pos.z)
 	var hit := _ray(pos + Vector3(0, 1.5, 0), pos + Vector3(0, -3, 0), 1)
@@ -683,7 +919,19 @@ func drop_bag(pos: Vector3, items_in: Variant, nm: String) -> void:
 		y = hit["position"].y
 	node.position = Vector3(pos.x, y, pos.z)
 	game3d.add_child(node)
-	world.interactables.append({"type": "container", "kind": "bag", "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3, 0), "items": items, "respawn": 0.0, "remove_on_empty": true, "life": 300.0, "empty": false, "timer": 0.0})
+	var it := {"type": "container", "kind": "bag", "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3, 0), "items": items, "respawn": 0.0, "remove_on_empty": true, "life": 300.0, "empty": false, "timer": 0.0,
+		"nid": nid if nid >= 0 else new_nid()}
+	if nid >= next_nid:
+		next_nid = nid
+	world.interactables.append(it)
+	return it
+
+## Игрок переложил вещи в ящике/печи: хозяин рассылает новое содержимое, клиент отправляет его хозяину
+func net_container_edit(cont: Dictionary) -> void:
+	if net.mode == "host":
+		world.mark(cont)
+	elif net.mode == "client" and cont.has("items"):
+		net.send_cont(cont)
 
 func on_container_changed(cont: Dictionary) -> void:
 	if cont.get("type", "") != "container":
@@ -704,17 +952,97 @@ func remove_interactable(it: Dictionary) -> void:
 	if it.has("node") and is_instance_valid(it["node"]) and it["type"] != "bush":
 		it["node"].queue_free()
 	world.interactables.erase(it)
+	it["removed"] = true
+	world.mark(it)
+
+## Клиент: хозяин сообщил, что объекта больше нет
+func remove_local(it: Dictionary) -> void:
+	if String(it["type"]) == "deploy":
+		if it.get("lit", false):
+			Deploy.set_lit(self, it, false, true)
+		deploys.erase(it)
+	remove_interactable(it)
 
 func on_player_death() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	hud.close_panel(true)
 	var me := player
+	if net.mode != "":
+		_net_death()
+		return
 	await get_tree().create_timer(1.2).timeout
 	# за это время могли загрузить сохранение (F9) — тогда экран смерти не нужен
 	if player == null or player != me or player.alive:
 		return
 	hud.death_stats.text = "Вы продержались %d дн. и %d ч.\nЗомби убито: %d · Бандитов: %d · Спасено жителей: %d" % [day - 1, int(hour), stats["zombies"], stats["bandits"], stats["rescued"]]
 	hud.open_panel("death")
+
+## Гибель в сетевой игре: все вещи остаются в рюкзаке на месте смерти (их может забрать кто угодно)
+func _net_death() -> void:
+	var all: Array = []
+	for arr in [player.belt, player.main, player.wear]:
+		for st in arr:
+			if st != null:
+				all.append(st)
+	var bag_items := Inv.make(maxi(12, all.size()))
+	for i in all.size():
+		bag_items[i] = all[i]
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.wear = Inv.make(3)
+	player.queue.clear()
+	player.changed()
+	if not all.is_empty():
+		drop_bag(player.position, bag_items, "Рюкзак: %s" % net.my_name)
+	var who := player.last_attacker
+	if who != "":
+		net.announce("%s погиб (%s)" % [net.my_name, who], "warn")
+	else:
+		net.announce("%s погиб" % net.my_name, "warn")
+	net.send_stash()
+	var me := player
+	await get_tree().create_timer(1.2).timeout
+	if player == null or player != me or player.alive:
+		return
+	hud.death_stats.text = "Ваши вещи остались в рюкзаке на месте гибели — успейте забрать их, пока это не сделал кто-то другой."
+	hud.open_panel("death")
+
+## Возрождение в сетевой игре: случайный берег, с собой только булыжник и бинт
+func respawn_net() -> void:
+	if player == null or player.alive:
+		return
+	var pos := Vector3.ZERO
+	var ok := false
+	for t in 60:
+		var a := randf() * TAU
+		var r := randf_range(Terrain.ISLAND_RADIUS * 0.55, Terrain.ISLAND_RADIUS * 1.05)
+		var x := cos(a) * r
+		var z := sin(a) * r
+		var hh := world.h(x, z)
+		if hh > 0.4 and hh < 4.0 and world.near_monument(x, z, 6.0).is_empty():
+			pos = Vector3(x, hh + 0.3, z)
+			ok = true
+			break
+	if not ok:
+		var wreck: Dictionary = world.monuments_of("wreck")[0]
+		var sp: Vector3 = wreck.get("spawn", Vector3(wreck["x"], 2, wreck["z"]))
+		pos = Vector3(sp.x, world.h(sp.x, sp.z) + 0.3, sp.z)
+	player.position = pos
+	player.velocity = Vector3.ZERO
+	player.alive = true
+	player.hp = 60.0
+	player.food = maxf(player.food, 50.0)
+	player.water = maxf(player.water, 50.0)
+	player.stamina = 100.0
+	player.last_attacker = ""
+	player.give("rock", 1, true)
+	player.give("bandage", 1, true)
+	player.sel = 0
+	player.changed()
+	hud.close_panel(true)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	hud.message("Вы очнулись на берегу. Ваш рюкзак остался там, где вы погибли.", "info")
+	net.send_stash()
 
 # ---------------- взаимодействие ----------------
 func find_interact():
@@ -787,86 +1115,117 @@ func interact() -> void:
 		hud.open_trade(it)
 		return
 	if it is Villager:
-		it.free_captive()
-		stats["rescued"] += 1
-		var reward := randi_range(12, 29)
-		player.give("scrap", reward)
-		sfx.play("coin")
-		var bonus: String = ["bandage", "canned", "water", "ammo_pistol"][randi() % 4]
-		player.give(bonus, 6 if bonus == "ammo_pistol" else 1)
-		hud.message("%s: «Спасибо, что освободил! Возьми это.» (+%d ⚙, %s)" % [it.display_name, reward, Items.item_name(bonus)], "good")
+		if net.mode == "client":
+			net.send_free(it)
+			return
+		var res := free_villager(it)
+		give_got(res["got"], "coin")
+		hud.message(res["msg"], "good")
 		return
 	match String(it["type"]):
 		"container":
 			if it["empty"] or Inv.is_empty(it["items"]):
-				if float(it.get("respawn", 0.0)) > 0.0:
+				if float(it.get("respawn", 0.0)) > 0.0 and net.mode != "client":
 					hud.message("Пусто. Новый лут появится примерно через %d мин." % maxi(1, ceili(float(it["timer"]) / 60.0)), "info")
 				else:
 					hud.message("Пусто.", "info")
 				return
+			if not _open_busy_check(it):
+				return
 			hud.open_loot(it)
-		"plant":
-			var n := randi_range(8, 12)
-			player.give(it["item"], n, true)
-			hud.pickup(it["item"], n)
-			sfx.play("pickup")
-			it["timer"] = 300.0
-			world.set_plant(it, false)
-		"collect":
-			take_collect(it)
+		"plant", "collect", "bush", "pickup":
+			_take_or_request(it)
 		"deploy":
 			if String(it["kind"]).begins_with("workbench"):
 				hud.open_craft(it)
 			else:
+				if not _open_busy_check(it):
+					return
 				hud.open_loot(it)
-		"pickup":
-			player.give(it["item"], it["count"])
-			sfx.play("pickup")
-			hud.message("+%d %s" % [it["count"], Items.item_name(it["item"])], "good")
-			remove_interactable(it)
-		"bush":
-			var n := randi_range(2, 4)
-			player.give("berries", n)
-			sfx.play("pickup")
-			hud.message("+%d Ягоды" % n, "good")
-			it["has"] = false
-			it["timer"] = 300.0
-			world.set_berries(it, false)
+
+## Сетевая игра: ящик одновременно обыскивает только один игрок
+func _open_busy_check(it: Dictionary) -> bool:
+	var who := net.busy_by_other(it)
+	if who != "":
+		hud.message("%s уже обыскивает это" % who, "warn")
+		return false
+	net.set_busy(it, true)
+	return true
+
+## Освобождение пленника: награда тому, кто открыл клетку
+func free_villager(vl) -> Dictionary:
+	vl.free_captive()
+	stats["rescued"] += 1
+	var reward := randi_range(12, 29)
+	var bonus: String = ["bandage", "canned", "water", "ammo_pistol"][randi() % 4]
+	var got := {"scrap": reward}
+	got[bonus] = 6 if bonus == "ammo_pistol" else 1
+	return {"got": got, "msg": "%s: «Спасибо, что освободил! Возьми это.» (+%d ⚙, %s)" % [vl.display_name, reward, Items.item_name(bonus)]}
 
 # ---------------- постройки ----------------
-func deploy_space_free(pos: Vector3, kind: String) -> bool:
+func deploy_space_free(pos: Vector3, kind: String, remote: bool = false) -> bool:
 	var r: float = (Deploy.SIZES[kind] as Vector3).x * 0.5 + 0.4
 	for d in deploys:
 		if (d["base"] as Vector3).distance_to(pos) < r + 0.6:
 			return false
-	if Vector2(pos.x - player.position.x, pos.z - player.position.z).length() < r * 0.8:
+	if not remote and Vector2(pos.x - player.position.x, pos.z - player.position.z).length() < r * 0.8:
 		return false
 	for a in actors:
 		if is_instance_valid(a) and a.alive and Vector2(a.position.x - pos.x, a.position.z - pos.z).length() < r:
 			return false
 	return true
 
-func place_deploy(kind: String, pos: Vector3, rot: float) -> bool:
-	if not deploy_space_free(pos, kind):
+## remote — ставит другой игрок (у хозяина): без звука и сообщения
+func place_deploy(kind: String, pos: Vector3, rot: float, remote: bool = false) -> bool:
+	if not deploy_space_free(pos, kind, remote):
 		return false
+	if net.mode == "client":
+		net.send_deploy(kind, pos, rot)
+		sfx.play("place")
+		return true
+	var d := spawn_deploy_local(kind, pos, rot)
+	net.on_new_deploy(d)
+	if not remote:
+		sfx.play("place")
+		hud.message("Установлено: %s" % d["name"], "good")
+	return true
+
+func spawn_deploy_local(kind: String, pos: Vector3, rot: float, nid: int = -1) -> Dictionary:
 	var d := Deploy.spawn(self, kind, pos, rot)
+	d["nid"] = nid if nid >= 0 else new_nid()
+	if nid >= next_nid:
+		next_nid = nid
 	deploys.append(d)
 	world.interactables.append(d)
-	sfx.play("place")
-	hud.message("Установлено: %s" % d["name"], "good")
-	return true
+	return d
 
 func pickup_deploy(d: Dictionary) -> void:
 	if d.has("items") and not Inv.is_empty(d["items"]):
 		hud.message("Сначала освободите %s" % String(d["name"]).to_lower(), "warn")
 		return
+	if net.mode == "client":
+		net.send_pickup_deploy(d)
+		return
+	remove_deploy(d)
+	player.give(String(d["kind"]), 1, true)
+	hud.pickup(String(d["kind"]), 1)
+
+func remove_deploy(d: Dictionary) -> void:
 	if d.get("lit", false):
 		Deploy.set_lit(self, d, false)
 	deploys.erase(d)
-	world.interactables.erase(d)
-	(d["node"] as Node).queue_free()
-	player.give(String(d["kind"]), 1, true)
-	hud.pickup(String(d["kind"]), 1)
+	remove_interactable(d)
+
+## Зажечь или потушить печь (в сетевой игре печь горит у хозяина)
+func set_furnace_lit(d: Dictionary, on: bool) -> void:
+	if net.mode == "client":
+		if on and Inv.count(d["items"], "wood") <= 0:
+			hud.message("В печи нет дров", "warn")
+			return
+		net.send_lit(d, on)
+		return
+	Deploy.set_lit(self, d, on)
+	world.mark(d)
 
 ## Уровень ближайшего верстака (0 — рядом нет)
 func workbench_level() -> int:
@@ -879,9 +1238,11 @@ func workbench_level() -> int:
 	return lvl
 
 func _tick_crafting(dt: float) -> void:
-	for d in deploys:
-		if d["kind"] == "furnace" and Deploy.tick_furnace(self, d, dt):
-			hud.container_changed(d)
+	if net.mode != "client":
+		for d in deploys:
+			if d["kind"] == "furnace" and Deploy.tick_furnace(self, d, dt):
+				hud.container_changed(d)
+				world.mark(d)
 	if player.alive:
 		var done := Crafting.tick(player, dt)
 		if done != "":
@@ -897,11 +1258,17 @@ func spawn_gang() -> void:
 	gangs.append(g)
 
 func spawn_zombie() -> bool:
+	var around = random_player()
+	if around == null:
+		return false
+	var c: Vector3 = around.position
 	for t in 12:
 		var a := randf() * TAU
 		var d := randf_range(22.0, 60.0)
-		var x := player.position.x + cos(a) * d
-		var z := player.position.z + sin(a) * d
+		var x := c.x + cos(a) * d
+		var z := c.z + sin(a) * d
+		if nearest_player_dist(Vector3(x, 0, z)) < 20.0:
+			continue
 		var hh := world.h(x, z)
 		if hh < 0.8:
 			continue
@@ -915,7 +1282,7 @@ func spawn_zombie() -> bool:
 		return true
 	return false
 
-func director(dt: float) -> void:
+func _night_messages() -> void:
 	var night := is_night()
 	if night and not was_night:
 		hud.message("Наступила ночь %d. Из земли лезут мертвецы!" % day, "warn")
@@ -923,17 +1290,23 @@ func director(dt: float) -> void:
 	if not night and was_night:
 		hud.message("Рассвет! Мертвецы сгорают на солнце.", "good")
 	was_night = night
+
+func director(dt: float) -> void:
+	_night_messages()
+	var night := is_night()
+	var np := maxi(1, all_players().size())
 	var zcount := 0
 	for a in actors:
 		if a.faction == "zombie" and a.alive:
 			zcount += 1
-			if a.dist_to(player.position) > 150.0:
+			if nearest_player_dist(a.position) > 150.0:
 				a.remove()
 	if night:
-		var mx := mini(30, 7 + day * 3)
+		# каждому игроку — своя порция мертвецов (до 45 на всех)
+		var mx := mini(30 + (np - 1) * 5, 7 + day * 3 + (np - 1) * 4)
 		zombie_timer -= dt
-		if zombie_timer <= 0.0 and zcount < mx and player.alive:
-			zombie_timer = maxf(1.5, 5.0 - day * 0.4) * randf_range(0.6, 1.4)
+		if zombie_timer <= 0.0 and zcount < mx and random_player() != null:
+			zombie_timer = maxf(1.5, 5.0 - day * 0.4) * randf_range(0.6, 1.4) / sqrt(float(np))
 			spawn_zombie()
 	gangs = gangs.filter(func(g): return g.is_alive())
 	if gangs.size() < 2:
@@ -950,7 +1323,7 @@ func director(dt: float) -> void:
 				guards += 1
 		if guards < 4:
 			guard_timer -= dt
-			if guard_timer <= 0.0 and Vector2(player.position.x - base_mon["x"], player.position.z - base_mon["z"]).length() > 90.0:
+			if guard_timer <= 0.0 and nearest_player_dist(Vector3(base_mon["x"], 0, base_mon["z"])) > 90.0:
 				var gl: Array = base_mon["guards"]
 				var gp: Vector3 = gl[randi() % gl.size()]
 				var b := Bandit.new()
@@ -965,7 +1338,7 @@ func director(dt: float) -> void:
 			for a in actors:
 				if a is Villager and a.village == v and a.alive and a.state != "caged" and a.state != "captive":
 					n += 1
-			if n < 5 and Vector2(player.position.x - v["x"], player.position.z - v["z"]).length() > 60.0:
+			if n < 5 and nearest_player_dist(Vector3(v["x"], 0, v["z"])) > 60.0:
 				var vl := Villager.new()
 				vl.setup_villager(self, v, v["homePoints"][0])
 				actors.append(vl)
@@ -998,22 +1371,23 @@ func update_fires() -> void:
 func _physics_process(dt: float) -> void:
 	if not running or autotest:
 		return
-	var active: bool = LIVE_PANELS.has(hud.panel)
+	var active: bool = LIVE_PANELS.has(hud.panel) or net.mode != ""
 	if active:
 		update(dt, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hud.panel == "")
 
 func update(dt: float, input_active: bool) -> void:
+	var client := net.mode == "client"
 	elapsed += dt
 	var rate := 9.3 / 240.0 if is_night() else 14.7 / 430.0
 	var prev := hour
 	hour += dt * rate
 	if hour >= 24.0:
 		hour -= 24.0
-	if hour >= 6.0 and prev < 6.0:
+	if hour >= 6.0 and prev < 6.0 and not client:
 		day += 1
 		if player.alive and not autotest:
 			save_game(false)
-	if elapsed - last_save_t > 120.0 and not autotest:
+	if elapsed - last_save_t > 120.0 and not autotest and not client:
 		if _safe_to_save():
 			save_game(false)
 		else:
@@ -1024,12 +1398,39 @@ func update(dt: float, input_active: bool) -> void:
 	_tick_crafting(dt)
 	sky.update(hour)
 	world.player_pos = player.position
-	world.update(dt, elapsed, sky.daylight)
+	world.update(dt, elapsed, sky.daylight, not client)
 	_world_events()
 	world.water_mat.set_shader_parameter("sky_color", sky.horizon)
 	world.water_mat.set_shader_parameter("light_k", lerpf(0.25, 1.0, sky.daylight))
-	director(dt)
 	var pp := player.position
+	net.tick(dt)
+	if client:
+		_night_messages()
+		_update_puppet_npcs(dt, pp)
+	else:
+		director(dt)
+		_update_npcs(dt, pp)
+	update_fires()
+	if hud.panel == "inventory" and not hud.inv_ui.cont.is_empty():
+		var cp: Vector3 = hud.inv_ui.cont["pos"]
+		if cp.distance_to(pp) > 4.5 or not world.interactables.has(hud.inv_ui.cont):
+			hud.close_panel()
+	if hud.panel == "":
+		hud.set_prompt(prompt_for(find_interact()))
+	hud.update_hud(dt)
+	sfx.set_sea(maxf(0.0, 1.0 - maxf(0.0, world.h(pp.x, pp.z)) / 10.0))
+
+## Клиент: NPC повторяют снимки хозяина
+func _update_puppet_npcs(dt: float, pp: Vector3) -> void:
+	for a in actors:
+		if not is_instance_valid(a) or a.removed:
+			continue
+		var far: bool = a.dist_to(pp) > 160.0
+		a.visible = not far
+		a.net_tick(dt)
+	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+
+func _update_npcs(dt: float, pp: Vector3) -> void:
 	# расталкивание NPC
 	var n := actors.size()
 	for i in n:
@@ -1056,28 +1457,21 @@ func update(dt: float, input_active: bool) -> void:
 				var d := sqrt(d2)
 				a.sep -= Vector3(dx / d, 0, dz / d) * (0.74 - d) * 8.0
 	var frame := Engine.get_physics_frames()
+	var multi := net.mode == "host"
 	for i in actors.size():
 		var a: Actor = actors[i]
 		if not is_instance_valid(a) or a.removed:
 			continue
 		var d := a.dist_to(pp)
-		var far := d > 160.0
-		a.visible = not far
-		if far:
+		a.visible = d <= 160.0
+		if multi:
+			d = minf(d, nearest_player_dist(a.position))
+		if d > 160.0:
 			if (frame + a.id) % 4 != 0:
 				continue
 			a.tick(dt * 4.0, 4.0)
 		else:
 			a.tick(dt, 1.0)
-	update_fires()
-	if hud.panel == "inventory" and not hud.inv_ui.cont.is_empty():
-		var cp: Vector3 = hud.inv_ui.cont["pos"]
-		if cp.distance_to(pp) > 4.5 or not world.interactables.has(hud.inv_ui.cont):
-			hud.close_panel()
-	if hud.panel == "":
-		hud.set_prompt(prompt_for(find_interact()))
-	hud.update_hud(dt)
-	sfx.set_sea(maxf(0.0, 1.0 - maxf(0.0, world.h(pp.x, pp.z)) / 10.0))
 
 # ---------------- автотест (CI) ----------------
 func _log(msg: String) -> void:
@@ -1272,7 +1666,222 @@ func _begin_autotest() -> void:
 		hud.open_panel("menu")
 		await _frames(30)
 		await _shot("00_menu")
+		hud._menu_card("net")
+		await _frames(10)
+		await _shot("00_net")
+		hud._menu_card("new")
 	start_game()
+
+## Снимок: так выглядит другой игрок в сетевой игре
+func _net_shot() -> void:
+	if shots_dir == "":
+		return
+	var fwd := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
+	var side := Vector3(fwd.z, 0, -fwd.x)
+	var made: Array = []
+	for e in [[4.5, -0.9, "Друг", "rifle"], [6.0, 1.3, "Сосед", "hatchet"]]:
+		var at: Vector3 = player.position + fwd * float(e[0]) + side * float(e[1])
+		at.y = world.h(at.x, at.z)
+		var np := NetPlayer.new()
+		np.setup_net(self, 90 + made.size(), String(e[2]), at)
+		np.apply_state(at, atan2(-fwd.x, -fwd.z) + float(e[1]) * 0.2, 0.0, 1 | (4 if e[3] == "rifle" else 0), String(e[3]))
+		made.append(np)
+	for i in 6:
+		for np in made:
+			np.net_tick(1.0 / 60.0)
+		await get_tree().process_frame
+	var c: Vector3 = (made[0] as NetPlayer).chest_pos()
+	_look_at(c + Vector3(0, -0.2, 0))
+	await _frames(10)
+	await _shot("11_netplayer")
+	for np in made:
+		np.queue_free()
+
+# ---------------- автотест сети (CI): два процесса — хозяин и клиент ----------------
+var _nt_fail: Array = []
+
+func _nt(msg: String) -> void:
+	print("[autotest] [сеть-%s] %s" % [net_test, msg])
+
+func _nt_check(ok: bool, what: String) -> void:
+	_nt(("OK: " if ok else "ОШИБКА: ") + what)
+	if not ok:
+		_nt_fail.append(what)
+
+func _nt_wait(cond: Callable, timeout: float) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while not cond.call():
+		if Time.get_ticks_msec() - t0 > int(timeout * 1000.0):
+			return false
+		await get_tree().create_timer(0.1).timeout
+	return true
+
+## Ответ хозяина на проверку (Net.ask)
+func _nt_ask(what: String, arg: int = 0) -> Variant:
+	net.test_replies.erase(what)
+	net.ask(what, arg)
+	var ok: bool = await _nt_wait(func(): return net.test_replies.has(what), 10.0)
+	return net.test_replies.get(what) if ok else null
+
+func _net_test_begin() -> void:
+	if net_test == "host":
+		net.my_name = "Хозяин"
+		hud.menu_seed.text = "777"
+		await start_game()
+		if not net.host():
+			_nt("ОШИБКА: сервер не запустился: " + net.status)
+			get_tree().quit(1)
+			return
+		_nt("сервер запущен, сид %d, объектов %d, NPC %d" % [seed_v, world.interactables.size(), actors.size()])
+		multiplayer.peer_disconnected.connect(_nt_host_peer_left)
+		return
+	net.my_name = "Гость"
+	await get_tree().create_timer(1.0).timeout
+	net.start_listen()
+	await _nt_wait(func(): return not net.found.is_empty(), 8.0)
+	_nt("поиск игр в сети: найдено %d %s" % [net.found.size(), str(net.found.keys())])
+	net.stop_listen()
+	if not net.join("127.0.0.1"):
+		_nt("ОШИБКА: " + net.status)
+		get_tree().quit(1)
+		return
+	var joined: bool = await _nt_wait(func(): return net.ready_local and running, 120.0)
+	_nt_check(joined, "подключение и получение мира (%s)" % net.status)
+	if not joined:
+		get_tree().quit(1)
+		return
+	await _net_test_client()
+	if _nt_fail.is_empty():
+		_nt("СЕТЬ: КЛИЕНТ OK")
+	else:
+		_nt("СЕТЬ: ОШИБКИ (%d): %s" % [_nt_fail.size(), "; ".join(PackedStringArray(_nt_fail))])
+	await net.leave()
+	await get_tree().create_timer(0.5).timeout
+	get_tree().quit(0 if _nt_fail.is_empty() else 1)
+
+func _nt_host_peer_left(_id: int) -> void:
+	await get_tree().create_timer(0.5).timeout
+	_nt("клиент вышел; рюкзаков-хранилищ: %s, марионеток: %d, построек: %d" % [str(net.stash.keys()), net.puppets.size(), deploys.size()])
+	var ok := net.stash.has("Гость") and net.puppets.is_empty()
+	_nt("СЕТЬ: ХОЗЯИН OK" if ok else "СЕТЬ: ХОЗЯИН ОШИБКА — нет вещей гостя или осталась марионетка")
+	get_tree().quit(0 if ok else 1)
+
+func _net_test_client() -> void:
+	_nt("мир: объектов %d, ресурсов %d, игроков %d" % [world.interactables.size(), world.harvest_all.size(), net.players.size()])
+	await get_tree().create_timer(2.5).timeout
+	_nt_check(net.snaps_got > 10, "снимки NPC от хозяина: %d" % net.snaps_got)
+	_nt_check(net.client_actors.size() > 5, "NPC у клиента: %d" % net.client_actors.size())
+	var host_p = net.puppets.get(1)
+	_nt_check(host_p != null and host_p.has_state, "хозяин виден как игрок")
+	var pp: Variant = await _nt_ask("puppet_pos")
+	_nt_check(pp is Vector3 and (pp as Vector3).distance_to(player.position) < 3.0, "хозяин видит клиента там, где он стоит (%s)" % str(pp))
+	# урон NPC
+	var target: Actor = null
+	for a in actors:
+		if is_instance_valid(a) and a.alive and (a is Bandit or a is Zombie):
+			target = a
+			break
+	if target == null:
+		for a in actors:
+			if is_instance_valid(a) and a.alive and a is Villager:
+				target = a
+				break
+	_nt_check(target != null, "есть NPC для проверки урона")
+	if target != null:
+		var tid := target.id
+		var bags0 := world.interactables.filter(func(it): return it.get("kind", "") == "bag").size()
+		damage_actor(target, 5000.0, player, Vector3.FORWARD)
+		await get_tree().create_timer(1.5).timeout
+		var alive_h: Variant = await _nt_ask("actor_alive", tid)
+		_nt_check(alive_h == false, "NPC %s убит у хозяина" % target.kind)
+		_nt_check(not target.alive, "и у клиента лежит мёртвым")
+		var bags1 := world.interactables.filter(func(it): return it.get("kind", "") == "bag").size()
+		_nt("сумок до/после: %d/%d" % [bags0, bags1])
+	# ящик
+	var cont: Dictionary = {}
+	for it in world.interactables:
+		if it["type"] == "container" and it.has("uid") and not Inv.is_empty(it["items"]):
+			cont = it
+			break
+	_nt_check(not cont.is_empty(), "есть ящик с лутом")
+	if not cont.is_empty():
+		var items: Array = cont["items"]
+		for i in items.size():
+			if items[i] != null:
+				player.give_stack(items[i])
+				items[i] = null
+		net_container_edit(cont)
+		await get_tree().create_timer(1.0).timeout
+		var emp: Variant = await _nt_ask("cont_empty", Net.key_of(cont))
+		_nt_check(emp == true, "ящик опустел и у хозяина")
+	# дерево
+	var tree: Dictionary = {}
+	for e in world.harvest_all:
+		if e["kind"] == "tree" and int(e["left"]) > 0:
+			tree = e
+			break
+	var wood0 := player.count("wood")
+	net.send_harvest(tree, {"wood": 100000, "ore": 0}, player.position)
+	await get_tree().create_timer(1.5).timeout
+	_nt_check(player.count("wood") > wood0, "дерево срублено, дерево получено (%d → %d)" % [wood0, player.count("wood")])
+	_nt_check(bool(tree.get("gone", false)), "срубленное дерево упало и у клиента")
+	var left_h: Variant = await _nt_ask("harvest_left", int(tree["hi"]))
+	_nt_check(left_h == 0, "и у хозяина (осталось %s)" % str(left_h))
+	# мелкий ресурс
+	var col: Dictionary = {}
+	for it in world.interactables:
+		if it["type"] == "collect" and it["has"]:
+			col = it
+			break
+	if not col.is_empty():
+		var c0 := player.count(String(col["item"]))
+		_take_or_request(col)
+		await get_tree().create_timer(1.0).timeout
+		_nt_check(player.count(String(col["item"])) > c0, "подобран %s" % String(col["item"]))
+	# постройка
+	var bp := player.position + Vector3(3.5, 0, 0)
+	bp.y = world.h(bp.x, bp.z)
+	var placed := place_deploy("box", bp, 0.0)
+	_nt_check(placed, "ящик поставлен")
+	await get_tree().create_timer(1.5).timeout
+	_nt_check(deploys.size() == 1, "ящик появился у клиента (%d)" % deploys.size())
+	var dn: Variant = await _nt_ask("deploys")
+	_nt_check(dn == 1, "и у хозяина (%s)" % str(dn))
+	if deploys.size() == 1:
+		var box0 := player.count("box")
+		pickup_deploy(deploys[0])
+		await get_tree().create_timer(1.5).timeout
+		_nt_check(deploys.is_empty() and player.count("box") == box0 + 1, "ящик подобран обратно")
+	# PvP: клиент стреляет в хозяина
+	if host_p != null:
+		var hp0: Variant = await _nt_ask("hp")
+		damage_actor(host_p, 30.0, player, Vector3.FORWARD)
+		await get_tree().create_timer(1.0).timeout
+		var hp1: Variant = await _nt_ask("hp")
+		_nt_check(hp0 is float and hp1 is float and float(hp1) < float(hp0) - 20.0, "урон по хозяину: %s → %s" % [str(hp0), str(hp1)])
+	# PvP: хозяин бьёт клиента
+	var my0 := player.hp
+	await _nt_ask("hit_me", 25)
+	await get_tree().create_timer(1.0).timeout
+	_nt_check(player.hp < my0 - 15.0 and player.last_attacker == "Хозяин", "урон от хозяина: %.0f → %.0f (%s)" % [my0, player.hp, player.last_attacker])
+	# смерть: вещи остаются в рюкзаке
+	player.give("pistol", 1, true)
+	player.give("ammo_pistol", 20, true)
+	player.damage(10000.0, Vector3.ZERO)
+	await get_tree().create_timer(2.0).timeout
+	var bag: Dictionary = {}
+	for it in world.interactables:
+		if String(it.get("name", "")) == "Рюкзак: Гость":
+			bag = it
+	_nt_check(not bag.is_empty() and Inv.count(bag["items"], "pistol") == 1, "рюкзак с вещами на месте гибели")
+	_nt_check(player.count("pistol") == 0 and hud.panel == "death", "после гибели вещей нет, экран смерти")
+	respawn_net()
+	await get_tree().create_timer(0.5).timeout
+	_nt_check(player.alive and player.count("rock") == 1, "возрождение на берегу")
+	net.send_stash()
+	await get_tree().create_timer(0.5).timeout
+	var st: Variant = await _nt_ask("stash")
+	_nt_check(st == true, "хозяин хранит вещи гостя")
 
 func _watchdog() -> void:
 	print("[autotest] WATCHDOG: сценарий не завершился за 300 с")
@@ -1779,6 +2388,7 @@ func _run_autotest() -> void:
 	hud.close_panel(true)
 	await _frames(4)
 	await _shot("08_hud")
+	await _net_shot()
 	await _vm_shots()
 	await _res_shots()
 	await _mon_shots()

@@ -50,9 +50,9 @@ func pick_waypoint() -> void:
 		var v: Dictionary = vill[randi() % vill.size()]
 		var a := randf() * TAU
 		p = Vector3(v["x"] + cos(a) * 45.0, 0, v["z"] + sin(a) * 45.0)
-	elif r < 0.6 and g.player.alive:
+	elif r < 0.6 and g.random_player() != null:
 		var a := randf() * TAU
-		p = g.player.position + Vector3(cos(a) * 70.0, 0, sin(a) * 70.0)
+		p = g.random_player().position + Vector3(cos(a) * 70.0, 0, sin(a) * 70.0)
 	else:
 		var mons: Array = g.world.monuments
 		var m: Dictionary = mons[randi() % mons.size()]

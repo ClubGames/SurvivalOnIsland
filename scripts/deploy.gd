@@ -103,8 +103,9 @@ static func wb_level(kind: String) -> int:
 	return 2 if kind == "workbench2" else (1 if kind == "workbench1" else 0)
 
 ## Печь: слот 0 — топливо (дерево), 1–5 — руда и результат
-static func set_lit(game, d: Dictionary, on: bool) -> void:
-	if on and Inv.count(d["items"], "wood") <= 0:
+## quiet — состояние пришло по сети: без проверки дров, сообщений и звука
+static func set_lit(game, d: Dictionary, on: bool, quiet: bool = false) -> void:
+	if on and not quiet and Inv.count(d["items"], "wood") <= 0:
 		game.hud.message("В печи нет дров", "warn")
 		on = false
 	d["lit"] = on
@@ -115,7 +116,8 @@ static func set_lit(game, d: Dictionary, on: bool) -> void:
 	game.world.fires.erase(fp)
 	if on:
 		game.world.fires.append(fp)
-		game.sfx.play("burn", 0.6)
+		if not quiet:
+			game.sfx.play("burn", 0.6)
 
 static func tick_furnace(game, d: Dictionary, dt: float) -> bool:
 	if not d.get("lit", false):

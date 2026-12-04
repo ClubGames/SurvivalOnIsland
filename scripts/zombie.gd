@@ -18,7 +18,7 @@ func setup_zombie(g, pos: Vector3, day: int) -> void:
 	pose = "zombie"
 	groan_t = randf_range(2.0, 8.0)
 	collision_layer = 0
-	game.sfx.at("rise", dist_to(game.player.position), 0.06)
+	game.sound_at("rise", position, 0.06)
 
 func ai(dt: float) -> void:
 	var g = game
@@ -36,14 +36,8 @@ func ai(dt: float) -> void:
 	if g.sky.daylight > 0.3:
 		if not burning:
 			burning = true
-			burn_mat = StandardMaterial3D.new()
-			burn_mat.albedo_color = Color(1, 0.3, 0, 0.35)
-			burn_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			burn_mat.emission_enabled = true
-			burn_mat.emission = Color(1, 0.35, 0)
-			burn_mat.emission_energy_multiplier = 1.5
-			model.set_overlay(burn_mat)
-			g.sfx.at("burn", dist_to(g.player.position), 0.05)
+			on_burn_fx()
+			g.sound_at("burn", position, 0.05)
 		g.fx.fire(position, 2)
 		hp -= dt * (10.0 + g.sky.daylight * 18.0)
 		if hp <= 0.0:
@@ -52,12 +46,12 @@ func ai(dt: float) -> void:
 	groan_t -= dt
 	if groan_t <= 0.0:
 		groan_t = randf_range(4.0, 12.0)
-		g.sfx.at("groan", dist_to(g.player.position), 0.08, 0.5)
+		g.sound_at("groan", position, 0.08, 0.5)
 	if think <= 0.0:
 		think = randf_range(0.4, 0.7)
 		target = g.find_target(self, ["player", "villager", "bandit"], 45.0)
-		if target == null and dist_to(g.player.position) < 90.0 and g.player.alive:
-			target = g.player
+		if target == null:
+			target = g.find_target(self, ["player"], 90.0)
 	if Actor.ok(target):
 		var t = target
 		var tp: Vector3 = t.position
@@ -79,5 +73,14 @@ func ai(dt: float) -> void:
 
 func die(src: Object) -> void:
 	super.die(src)
-	game.sfx.at("groan", dist_to(game.player.position) + 5.0, 0.08, 0.5)
+	game.sound_at("groan", position, 0.08, 0.5, 5.0)
 	game.on_kill(self, src)
+
+func on_burn_fx() -> void:
+	burn_mat = StandardMaterial3D.new()
+	burn_mat.albedo_color = Color(1, 0.3, 0, 0.35)
+	burn_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	burn_mat.emission_enabled = true
+	burn_mat.emission = Color(1, 0.35, 0)
+	burn_mat.emission_energy_multiplier = 1.5
+	model.set_overlay(burn_mat)

@@ -35,6 +35,12 @@ var mv := Vector3.ZERO      # желаемая горизонтальная ск
 var sep := Vector3.ZERO     # расталкивание соседей (считает Main)
 var burning := false
 var display_name := ""
+# клиент сетевой игры: NPC — «кукла», которая повторяет состояние от хозяина
+var net_puppet := false
+var net_pos := Vector3.ZERO
+var net_yaw := 0.0
+var net_seen := false
+const POSES := ["normal", "zombie", "captive", "sit"]
 
 func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	id = _next_id
@@ -137,7 +143,7 @@ func take_damage(amount: float, source: Object, dir: Vector3) -> void:
 	if not alive:
 		return
 	hp -= amount
-	game.fx.blood(chest_pos(), dir, 8, kind == "zombie")
+	game.fx_net("blood", [chest_pos(), dir, 8, kind == "zombie"])
 	if hp <= 0.0:
 		die(source)
 	else:
@@ -205,6 +211,72 @@ func physics_step(dt: float, scale: float) -> void:
 
 func ai(_dt: float) -> void:
 	pass
+
+# ---------------- сетевая игра ----------------
+## Флаги снимка: 1 — жив, 2 — целится, 4 — горит, 8 — пленник ждёт освобождения
+func net_flags() -> int:
+	var f := 0
+	if alive:
+		f |= 1
+	if aiming:
+		f |= 2
+	if burning:
+		f |= 4
+	if is_interactable() and kind == "villager":
+		f |= 8
+	return f
+
+## Клиент: состояние NPC из снимка хозяина
+func net_apply(p: Vector3, yw: float, spd: float, yoff: float, att: float, flags: int, pose_i: int) -> void:
+	if not net_seen or p.distance_to(position) > 8.0:
+		position = p
+		rotation.y = yw
+	net_seen = true
+	net_pos = p
+	net_yaw = yw
+	speed_now = spd
+	y_offset = yoff
+	attack_anim = maxf(attack_anim, att)
+	aiming = (flags & 2) != 0
+	pose = POSES[clampi(pose_i, 0, POSES.size() - 1)]
+	var now_alive := (flags & 1) != 0
+	if alive and not now_alive:
+		alive = false
+		dead_t = 0.0
+		collision_layer = 0
+	elif alive:
+		collision_layer = 2 if y_offset > -0.6 else 0
+	var b := (flags & 4) != 0
+	if b and not burning:
+		burning = true
+		on_burn_fx()
+	net_flag_state(flags)
+
+## Клиент: особые состояния (пленник у жителя)
+func net_flag_state(_flags: int) -> void:
+	pass
+
+func on_burn_fx() -> void:
+	pass
+
+func net_tick(dt: float) -> void:
+	if not alive:
+		dead_t += dt
+		if dead_t > 1.5:
+			y_offset -= dt * 0.3
+		update_model(dt)
+		return
+	var k := minf(1.0, dt * 10.0)
+	position = position.lerp(net_pos, k)
+	yaw += wrap_angle(net_yaw - yaw) * k
+	attack_anim = maxf(0.0, attack_anim - dt * 4.0)
+	if burning:
+		game.fx.fire(position, 2)
+	if y_offset < -0.05 and randf() < 0.5:
+		game.fx.dirt(position, 2)
+	phase += dt * (speed_now * 2.4 + 0.5)
+	model.position.y = y_offset
+	model.animate(phase, speed_now, pose, attack_anim, 0.0, aiming)
 
 func is_interactable() -> bool:
 	return false

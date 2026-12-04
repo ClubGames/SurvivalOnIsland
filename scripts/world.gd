@@ -35,6 +35,11 @@ const RESPAWN_CLEAR := 30.0  # деревья и глыбы не выраста�
 const SMALL_CLEAR := 18.0    # мелочь, кусты и сундуки — ближе этого
 const REGEN_IDLE := 240.0    # недобитый ресурс восстанавливается, если его не трогать 4 минуты
 var player_pos := Vector3(1e9, 0, 1e9)
+var other_pos: Array = []    # позиции остальных игроков в сетевой игре (у хозяина)
+# сетевая игра: хозяин отмечает изменённые объекты, Net рассылает их состояние клиентам
+var net_track := false
+var net_dirty: Array = []     # интерактивные объекты (словари)
+var net_dirty_h := {}         # индекс ресурса в harvest_all -> true
 var anims: Array = []        # тряска от удара, падение дерева, рост
 var touched: Array = []      # частично добытые ресурсы
 var events: Array = []       # {"t": "thud", "pos": Vector3} — main проигрывает звук и пыль
@@ -443,6 +448,7 @@ func _grid_add(e: Dictionary) -> void:
 	if not harvest_grid.has(key):
 		harvest_grid[key] = []
 	harvest_grid[key].append(e)
+	e["hi"] = harvest_all.size()
 	harvest_all.append(e)
 
 func _add_tree(type: String, tf: Transform3D, idx: int, cs: CollisionShape3D, amount: int) -> void:
@@ -496,6 +502,8 @@ func hit_harvest(e: Dictionary, gather: Dictionary, from: Vector3 = Vector3.INF)
 		# глыба уменьшается по мере добычи
 		(e["mesh"] as Node3D).scale = Vector3.ONE * _ore_k(e) * float(e["s"])
 	e["idle"] = 0.0
+	e["from"] = from
+	mark_h(e)
 	if last:
 		touched.erase(e)
 		_deplete(e, true, from)
@@ -556,6 +564,7 @@ func _stump(e: Dictionary, on: bool) -> void:
 ## gone=true — ресурс исчерпан (с анимацией падения, если не instant); false — вырос снова
 func _deplete(e: Dictionary, gone: bool, from: Vector3 = Vector3.INF, instant: bool = false) -> void:
 	e["gone"] = gone
+	mark_h(e)
 	(e["cs"] as CollisionShape3D).set_deferred("disabled", gone)
 	if e["kind"] == "tree":
 		_stump(e, gone)
@@ -587,7 +596,45 @@ func _deplete(e: Dictionary, gone: bool, from: Vector3 = Vector3.INF, instant: b
 		e["timer"] = 0.0
 
 func _clear_of_player(p: Vector3, r: float) -> bool:
-	return Vector2(p.x - player_pos.x, p.z - player_pos.z).length() > r
+	if Vector2(p.x - player_pos.x, p.z - player_pos.z).length() <= r:
+		return false
+	for op in other_pos:
+		var o: Vector3 = op
+		if Vector2(p.x - o.x, p.z - o.z).length() <= r:
+			return false
+	return true
+
+## Сетевая игра: объект изменился — разослать его состояние
+func mark(it: Dictionary) -> void:
+	if net_track:
+		net_dirty.append(it)
+
+func mark_h(e: Dictionary) -> void:
+	if net_track and e.has("hi"):
+		net_dirty_h[int(e["hi"])] = true
+
+## Клиент: применить состояние ресурса от хозяина [индекс, осталось, исчерпан, откуда]
+func net_apply_harvest(v: Array) -> void:
+	var i := int(v[0])
+	if i < 0 or i >= harvest_all.size():
+		return
+	var e: Dictionary = harvest_all[i]
+	var left := int(v[1])
+	var gone := bool(v[2])
+	var from: Vector3 = v[3]
+	var was_gone: bool = e.get("gone", false)
+	if gone and not was_gone:
+		touched.erase(e)
+		_deplete(e, true, from)
+	elif not gone and was_gone:
+		depleted.erase(e)
+		_deplete(e, false)
+	elif not gone:
+		if left < int(e["left"]):
+			_play(e, "shake", Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized())
+		e["left"] = left
+		if e["kind"] == "ore":
+			(e["mesh"] as Node3D).scale = Vector3.ONE * _ore_k(e) * float(e["s"])
 
 func _tick_anims(dt: float) -> void:
 	for i in range(anims.size() - 1, -1, -1):
@@ -866,7 +913,24 @@ func scatter_loose() -> void:
 func set_berries(it: Dictionary, visible: bool) -> void:
 	berry_mm.set_instance_transform(it["index"], it["xf"] if visible else Transform3D(Basis.IDENTITY.scaled(Vector3(0.001, 0.001, 0.001)), it["pos"]))
 
-func update(dt: float, elapsed: float, daylight: float) -> void:
+func update(dt: float, elapsed: float, daylight: float, authority: bool = true) -> void:
+	if authority:
+		_update_regrowth(dt)
+	_tick_anims(dt)
+	var night := 1.0 - daylight
+	for b in beams:
+		var node: Node3D = b["node"]
+		node.rotation.y += dt * 0.6
+		node.visible = night > 0.3
+		(b["glass"] as StandardMaterial3D).emission_energy_multiplier = 0.3 + night * 2.5
+	var lamp_on := night > 0.35
+	for l in lamps:
+		(l as OmniLight3D).visible = lamp_on
+	for l in blinkers:
+		(l as Node3D).visible = sin(elapsed * 3.0) > 0.0
+
+## Возобновление лута, растений и ресурсов (только у хозяина партии)
+func _update_regrowth(dt: float) -> void:
 	for it in interactables:
 		var tp: String = it["type"]
 		if tp == "container":
@@ -877,6 +941,7 @@ func update(dt: float, elapsed: float, daylight: float) -> void:
 					it["items"] = Inv.from_dict(Items.roll_loot(String(it.get("loot", it["kind"]))), 12)
 					it["empty"] = false
 					it["looted"] = false
+					mark(it)
 		elif (tp == "plant" or tp == "collect" or tp == "bush") and not it["has"]:
 			it["timer"] = maxf(0.0, float(it["timer"]) - dt)
 			if it["timer"] <= 0.0 and _clear_of_player(it["pos"], SMALL_CLEAR):
@@ -885,6 +950,7 @@ func update(dt: float, elapsed: float, daylight: float) -> void:
 					set_berries(it, true)
 				else:
 					set_plant(it, true)
+				mark(it)
 	for i in range(depleted.size() - 1, -1, -1):
 		var e: Dictionary = depleted[i]
 		e["timer"] = maxf(0.0, float(e["timer"]) - dt)
@@ -898,17 +964,6 @@ func update(dt: float, elapsed: float, daylight: float) -> void:
 		if float(e["idle"]) > REGEN_IDLE:
 			touched.remove_at(i)
 			e["left"] = e["max"]
+			mark_h(e)
 			if e["kind"] == "ore":
 				(e["mesh"] as Node3D).scale = Vector3.ONE * float(e["s"])
-	_tick_anims(dt)
-	var night := 1.0 - daylight
-	for b in beams:
-		var node: Node3D = b["node"]
-		node.rotation.y += dt * 0.6
-		node.visible = night > 0.3
-		(b["glass"] as StandardMaterial3D).emission_energy_multiplier = 0.3 + night * 2.5
-	var lamp_on := night > 0.35
-	for l in lamps:
-		(l as OmniLight3D).visible = lamp_on
-	for l in blinkers:
-		(l as Node3D).visible = sin(elapsed * 3.0) > 0.0

@@ -539,6 +539,8 @@ func move(fk: String, i: int, tk: String, j: int, n: int) -> bool:
 
 func _after_change(cont_touched: bool) -> void:
 	game.sfx.play("click", 0.5)
+	if cont_touched and not cont.is_empty():
+		game.net_container_edit(cont)
 	if cont_touched and not cont.is_empty() and cont.get("type", "") == "container":
 		cont["empty"] = false
 		game.on_container_changed(cont)
@@ -676,7 +678,7 @@ func _sort() -> void:
 
 func _toggle_fire() -> void:
 	if cont.get("kind", "") == "furnace":
-		Deploy.set_lit(game, cont, not cont.get("lit", false))
+		game.set_furnace_lit(cont, not cont.get("lit", false))
 		refresh()
 
 func _pickup_cont() -> void:

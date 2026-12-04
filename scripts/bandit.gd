@@ -51,8 +51,9 @@ func ai(dt: float) -> void:
 	if think <= 0.0:
 		think = randf_range(0.45, 0.65)
 		var night: bool = g.sky.daylight < 0.4
-		var p = g.player
-		if p.alive and not (Actor.ok(target) and alert_t > 0.0):
+		for p in g.all_players():
+			if not p.alive or (Actor.ok(target) and alert_t > 0.0):
+				continue
 			var d := dist_to(p.position)
 			var rng := (20.0 if night else 38.0) * (0.6 if p.crouching else 1.0)
 			if d < rng and g.line_of_sight(head_pos(), p.eye_pos()):
@@ -98,7 +99,7 @@ func combat(dt: float) -> void:
 			if cool <= 0.0:
 				cool = w["rate"]
 				attack_anim = 1.0
-				g.sfx.at("swing", dist_to(g.player.position), 0.1)
+				g.sound_at("swing", position, 0.1)
 				set_pending(0.22, func():
 					if alive and Actor.ok(t) and dist_to(t.position) < float(w["range"]) + 0.6:
 						g.damage_actor(t, w["damage"], self, Vector3.ZERO)
@@ -106,7 +107,8 @@ func combat(dt: float) -> void:
 		return
 	var ideal := minf(float(w["range"]) * 0.55, 18.0)
 	var eye := head_pos()
-	var t_eye: Vector3 = g.player.eye_pos() if t == g.player else t.chest_pos()
+	var is_pl: bool = t is Player or t is NetPlayer
+	var t_eye: Vector3 = t.eye_pos() if is_pl else t.chest_pos()
 	var los: bool = g.line_of_sight(eye, t_eye)
 	if d > float(w["range"]) * 0.9 or not los:
 		move_to(tp, run_speed, dt, 3.0)
@@ -128,18 +130,18 @@ func combat(dt: float) -> void:
 		if cool <= 0.0:
 			cool = float(w["rate"]) * randf_range(0.8, 1.4)
 			var muzzle := chest_pos() + Vector3(sin(yaw) * 0.6, 0.2, cos(yaw) * 0.6)
-			g.fx.flash(muzzle)
-			g.sfx.at(w["sound"], dist_to(g.player.position), 0.04)
+			g.fx_net("flash", [muzzle])
+			g.sound_at(w["sound"], position, 0.04)
 			var acc: float = float(w["acc"]) * (1.0 - d / (float(w["range"]) * 1.3))
-			if t == g.player:
-				if g.player.speed_now > 5.0:
+			if is_pl:
+				if t.speed_now > 5.0:
 					acc *= 0.6
-				if g.player.crouching:
+				if t.crouching:
 					acc *= 0.8
 			var hit := randf() < acc
 			var miss := Vector3(randf_range(-1, 1), randf_range(-0.3, 0.7), randf_range(-1, 1))
 			var end := t_eye + Vector3(0, -0.3, 0) if hit else t_eye + miss
-			g.fx.tracer(muzzle, end)
+			g.fx_net("tracer", [muzzle, end])
 			if hit:
 				g.damage_actor(t, float(w["damage"]) * randf_range(0.8, 1.2), self, Vector3.ZERO)
 			elif t == g.player and d < 30.0:

@@ -84,6 +84,17 @@ var saves_new_row: Control
 var saves_new_name: LineEdit
 var saves_back := "pause"
 var _del_confirm := ""
+# сетевая игра
+var menu_name: LineEdit
+var menu_ip: LineEdit
+var menu_found: VBoxContainer
+var menu_net_status: Label
+var pause_btns := {}
+var pause_net_lbl: Label
+var pause_host_btn: Button
+var death_btns := {}
+var net_lbl: Label
+var _net_lbl_t := 0.0
 
 # ---- палитра
 const C_TEXT := Color(0.93, 0.92, 0.88)
@@ -486,6 +497,13 @@ func _build_hud() -> void:
 	scrap_lbl = _label("0", 18, C_ACC, f_title)
 	scrap_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	srow.add_child(scrap_lbl)
+	# сетевая игра: кто в игре
+	net_lbl = _label("", 14, C_DIM, f_bold, true)
+	net_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	net_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	net_lbl.custom_minimum_size = Vector2(210, 0)
+	net_lbl.visible = false
+	topr.add_child(net_lbl)
 
 	# левый низ: сообщения над показателями
 	msg_box = VBoxContainer.new()
@@ -906,6 +924,16 @@ func update_hud(dt: float) -> void:
 			row.modulate = Color.WHITE
 	var hr: float = game.hour
 	clock_lbl.text = "День %d · %02d:%02d" % [game.day, int(hr), int(fmod(hr, 1.0) * 60.0)]
+	_net_lbl_t -= dt
+	if _net_lbl_t <= 0.0:
+		_net_lbl_t = 1.0
+		var net: Net = game.net
+		net_lbl.visible = net.mode != ""
+		if net.mode != "":
+			var names := PackedStringArray()
+			for id in net.players:
+				names.append(String(net.players[id]["name"]))
+			net_lbl.text = "%s · %d/%d\n%s" % ["Сервер" if net.mode == "host" else "Сеть", names.size(), Net.MAX_PLAYERS, ", ".join(names)]
 	var night: bool = game.is_night()
 	var pid := "ui_night" if night else "ui_day"
 	if phase_icon == null or phase_icon.get_meta("id", "") != pid:
@@ -978,6 +1006,12 @@ func update_hud(dt: float) -> void:
 func open_panel(name: String) -> void:
 	if name == "menu" or name == "death":
 		refresh_save_info()
+	if name == "pause":
+		refresh_pause()
+	if name == "death":
+		refresh_death()
+	if name == "menu" and menu_cards.has("net") and (menu_cards["net"] as Control).visible:
+		game.net.start_listen()
 	for k in panels:
 		panels[k].visible = (k == name)
 	panel = name
@@ -992,6 +1026,10 @@ func open_panel(name: String) -> void:
 func close_panel(force: bool = false) -> void:
 	if panel == "death" and not force:
 		return
+	if panel == "menu":
+		game.net.stop_listen()
+	if inv_ui != null and not inv_ui.cont.is_empty():
+		game.net.set_busy(inv_ui.cont, false)
 	for k in panels:
 		panels[k].visible = false
 	panel = ""
@@ -1068,7 +1106,7 @@ void fragment(){
 	info_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left.add_child(info_pad)
 	menu_save_info.set_meta("pad", info_pad)
-	for e in [["load", "Загрузить"], ["new", "Новая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
+	for e in [["load", "Загрузить"], ["new", "Новая игра"], ["net", "Сетевая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
 		var b := _button(e[1], _menu_card.bind(e[0]), 26, "MenuItem")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		left.add_child(b)
@@ -1126,6 +1164,8 @@ void fragment(){
 	menu_saves_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu_saves_list.add_theme_constant_override("separation", 6)
 	lsc.add_child(menu_saves_list)
+
+	_build_net_card(holder)
 
 	var cs := _menu_card_panel(holder, "settings", "Настройки")
 	var grid := GridContainer.new()
@@ -1196,6 +1236,125 @@ func _menu_card(id: String) -> void:
 	if id == "load":
 		_del_confirm = ""
 		_fill_saves(menu_saves_list, false)
+	if id == "net":
+		game.net.start_listen()
+		_fill_found()
+	else:
+		game.net.stop_listen()
+
+# ---------------- сетевая игра: карточка меню ----------------
+func _build_net_card(holder: Control) -> void:
+	var cn := _menu_card_panel(holder, "net", "Сетевая игра")
+	cn.add_child(_label("До %d игроков в одной локальной сети (дома, Wi-Fi). Можно стрелять друг в друга и забирать рюкзаки погибших." % Net.MAX_PLAYERS, 14, C_DIM))
+	(cn.get_child(cn.get_child_count() - 1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var nr := HBoxContainer.new()
+	nr.add_theme_constant_override("separation", 10)
+	cn.add_child(nr)
+	var nl := _label("Ваше имя", 16)
+	nl.custom_minimum_size = Vector2(110, 0)
+	nr.add_child(nl)
+	menu_name = LineEdit.new()
+	menu_name.text = String(game.settings.get("name", ""))
+	menu_name.max_length = 20
+	menu_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_name.text_changed.connect(_name_changed)
+	nr.add_child(menu_name)
+	cn.add_child(_sep())
+	var hb := _button("Создать сервер — новый остров", _host_click, 19, "Primary")
+	cn.add_child(hb)
+	var hn := _label("Сид берётся из карточки «Новая игра». Чтобы пустить друзей в уже начатую партию — загрузите её и нажмите «Открыть для сети» в меню паузы.", 13, C_DIM)
+	hn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cn.add_child(hn)
+	cn.add_child(_sep())
+	cn.add_child(_label("Подключиться по адресу", 16, C_TEXT, f_bold))
+	var ir := HBoxContainer.new()
+	ir.add_theme_constant_override("separation", 8)
+	cn.add_child(ir)
+	menu_ip = LineEdit.new()
+	menu_ip.placeholder_text = "например 192.168.1.5"
+	menu_ip.text = String(game.settings.get("last_ip", ""))
+	menu_ip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_ip.text_submitted.connect(_join_submit)
+	ir.add_child(menu_ip)
+	ir.add_child(_button("Подключиться", _join_click, 17))
+	cn.add_child(_label("Игры в локальной сети", 16, C_TEXT, f_bold))
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(0, 150)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cn.add_child(sc)
+	menu_found = VBoxContainer.new()
+	menu_found.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_found.add_theme_constant_override("separation", 6)
+	sc.add_child(menu_found)
+	menu_net_status = _label("", 15, C_ACC, f_bold)
+	menu_net_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cn.add_child(menu_net_status)
+	game.net.found_changed.connect(_fill_found)
+	game.net.status_changed.connect(_net_status_changed)
+
+func _name_changed(t: String) -> void:
+	game.set_player_name(t)
+
+func _host_click() -> void:
+	game.set_player_name(menu_name.text)
+	game.host_new_game()
+
+func _join_click() -> void:
+	game.set_player_name(menu_name.text)
+	game.join_game(menu_ip.text)
+
+func _join_submit(_t: String) -> void:
+	_join_click()
+
+func _join_found(ip: String, port: int) -> void:
+	game.set_player_name(menu_name.text)
+	menu_ip.text = ip
+	game.net.join(ip, port)
+
+func _net_status_changed() -> void:
+	set_net_status(game.net.status)
+
+func set_net_status(t: String) -> void:
+	if menu_net_status:
+		menu_net_status.text = t
+
+## Открыть карточку «Сетевая игра» с сообщением (отказ, потеря связи)
+func show_net_card(msg: String) -> void:
+	_menu_card("net")
+	set_net_status(msg)
+
+func _fill_found() -> void:
+	if menu_found == null:
+		return
+	for c in menu_found.get_children():
+		c.queue_free()
+	var f: Dictionary = game.net.found
+	if f.is_empty():
+		var l := _label("Ищем игры... Если хозяин в той же сети, его игра появится здесь сама.", 14, C_DIM)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		menu_found.add_child(l)
+		return
+	for k in f:
+		var e: Dictionary = f[k]
+		var pc := PanelContainer.new()
+		pc.theme_type_variation = "Card"
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		pc.add_child(row)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_child(_label(String(e["name"]), 17, C_TEXT, f_bold))
+		var full: bool = int(e["n"]) >= int(e["max"])
+		var other_v: bool = String(e["v"]) != Net.game_version()
+		var sub := "%s · игроков %d/%d · день %d" % [String(e["ip"]), int(e["n"]), int(e["max"]), int(e["day"])]
+		if other_v:
+			sub += " · другая версия (v%s)" % String(e["v"])
+		info.add_child(_label(sub, 13, C_WARN if (full or other_v) else C_DIM))
+		row.add_child(info)
+		var b := _button("Войти", _join_found.bind(String(e["ip"]), int(e["port"])), 16, "Primary")
+		b.disabled = full or other_v
+		row.add_child(b)
+		menu_found.add_child(pc)
 
 func _random_seed() -> void:
 	menu_seed.text = str(randi() % 99999)
@@ -1214,6 +1373,7 @@ func _build_pause() -> void:
 	vb.add_child(_gap(4))
 	for e in [["Сохранить игру", "F5", "save"], ["Сохранения и загрузка", "", "saves"], ["Загрузить последнее", "F9", "load"], ["Карта", "M", "map"], ["Инвентарь", "Tab", "inv"]]:
 		var b := _button(e[0], _pause_action.bind(e[2]), 17)
+		pause_btns[e[2]] = b
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		if e[1] != "":
 			var kc := _keycap(e[1])
@@ -1222,8 +1382,42 @@ func _build_pause() -> void:
 			b.add_child(kc)
 		vb.add_child(b)
 	vb.add_child(_sep())
-	vb.add_child(_button("Сохранить и выйти в меню", Callable(game, "back_to_menu"), 16))
-	vb.add_child(_button("Сохранить и выйти из игры", Callable(game, "quit_game"), 16))
+	pause_host_btn = _button("Открыть для сети (LAN)", Callable(game, "host_current"), 17)
+	pause_host_btn.tooltip_text = "Друзья в той же сети смогут подключиться к этой партии (до %d игроков)" % Net.MAX_PLAYERS
+	vb.add_child(pause_host_btn)
+	pause_net_lbl = _label("", 14, C_DIM)
+	pause_net_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(pause_net_lbl)
+	vb.add_child(_sep())
+	pause_btns["menu"] = _button("Сохранить и выйти в меню", Callable(game, "back_to_menu"), 16)
+	vb.add_child(pause_btns["menu"])
+	pause_btns["quit"] = _button("Сохранить и выйти из игры", Callable(game, "quit_game"), 16)
+	vb.add_child(pause_btns["quit"])
+
+## Пауза в сетевой игре: мир не останавливается; у клиента нет сохранений и загрузки
+func refresh_pause() -> void:
+	var net: Net = game.net
+	var client := net.mode == "client"
+	for k in ["save", "saves", "load"]:
+		(pause_btns[k] as Control).visible = net.mode == ""
+	if net.mode == "host":
+		(pause_btns["save"] as Control).visible = true
+	pause_host_btn.visible = net.mode == "" and game.running
+	(pause_btns["menu"] as Button).text = "Отключиться и выйти в меню" if client else ("Сохранить, закрыть сервер и выйти в меню" if net.mode == "host" else "Сохранить и выйти в меню")
+	(pause_btns["quit"] as Button).text = "Отключиться и выйти из игры" if client else "Сохранить и выйти из игры"
+	pause_net_lbl.visible = net.mode != ""
+	if net.mode == "":
+		return
+	var names: Array = []
+	for pid in net.players:
+		names.append(String(net.players[pid]["name"]))
+	var head := ""
+	if net.mode == "host":
+		var ips := Net.local_ips()
+		head = "Вы — хозяин сервера. Адрес для друзей: %s, порт %d.\nИгра не ставится на паузу." % [", ".join(ips) if not ips.is_empty() else "IP этого компьютера", Net.PORT]
+	else:
+		head = "Вы в игре у %s. Игра не ставится на паузу." % net.host_name
+	pause_net_lbl.text = "%s\nИгроки (%d/%d): %s" % [head, names.size(), Net.MAX_PLAYERS, ", ".join(PackedStringArray(names))]
 
 func _pause_action(a: String) -> void:
 	match a:
@@ -1463,11 +1657,26 @@ func _build_death() -> void:
 	death_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(death_stats)
 	vb.add_child(_gap(16))
+	death_btns["respawn"] = _button("Очнуться на берегу", Callable(game, "respawn_net"), 19, "Primary")
+	vb.add_child(death_btns["respawn"])
 	death_load = _button("Загрузить последнее сохранение", Callable(game, "continue_game"), 19, "Primary")
 	vb.add_child(death_load)
-	vb.add_child(_button("Все сохранения", open_saves.bind("death"), 18))
-	vb.add_child(_button("Новый остров", Callable(game, "restart_random"), 18))
-	vb.add_child(_button("В главное меню", Callable(game, "back_to_menu"), 18))
+	death_btns["saves"] = _button("Все сохранения", open_saves.bind("death"), 18)
+	vb.add_child(death_btns["saves"])
+	death_btns["new"] = _button("Новый остров", Callable(game, "restart_random"), 18)
+	vb.add_child(death_btns["new"])
+	death_btns["menu"] = _button("В главное меню", Callable(game, "back_to_menu"), 18)
+	vb.add_child(death_btns["menu"])
+
+## Экран смерти: в сетевой игре — возрождение вместо загрузки
+func refresh_death() -> void:
+	var on: bool = game.net.mode != ""
+	(death_btns["respawn"] as Control).visible = on
+	(death_btns["saves"] as Control).visible = not on
+	(death_btns["new"] as Control).visible = not on
+	if on and death_load:
+		death_load.visible = false
+	(death_btns["menu"] as Button).text = ("Отключиться и выйти в меню" if game.net.mode == "client" else "Закрыть сервер и выйти в меню") if on else "В главное меню"
 
 ## Кнопки «Продолжить» в меню и «Загрузить» на экране смерти видны, только если есть сохранение
 func refresh_save_info() -> void:

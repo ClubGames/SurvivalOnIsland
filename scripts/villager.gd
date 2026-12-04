@@ -76,6 +76,9 @@ func ai(dt: float) -> void:
 		goal = null
 		wait_t = randf_range(3.0, 11.0)
 
+func net_flag_state(flags: int) -> void:
+	state = "caged" if (flags & 8) != 0 else "wander"
+
 func free_captive() -> void:
 	var b = game.base_mon
 	path = [b["cageDoor"], b["gateIn"], b["gate"]] if (state == "caged" and not b.is_empty()) else []

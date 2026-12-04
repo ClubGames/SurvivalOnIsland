@@ -52,6 +52,7 @@ var hurt_t := 0.0
 var eye_h := EYE
 var was_on_floor := true
 var fall_vy := 0.0
+var last_attacker := ""      # сетевая игра: кто ранил последним (для сообщения о гибели)
 
 func setup(g) -> void:
 	game = g
@@ -494,6 +495,7 @@ func tick(dt: float, active: bool) -> void:
 			else:
 				vm.play("swing", dur)
 			g.sfx.play("swing")
+			g.net.send_swing()
 			melee_t = dur * ViewModel.HIT_AT
 		elif h != null and int(h.get("mag", 0)) > 0:
 			cool = def["rate"]

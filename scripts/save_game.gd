@@ -155,6 +155,45 @@ static func _mon_index(mons: Array, v) -> int:
 	return -1
 
 # ---------------- сбор состояния ----------------
+## Состояние объектов мира: сундуки, кусты, сумки, постройки, ресурсы. Нужно и сохранению, и игрокам, подключающимся по сети.
+static func collect_world(g, for_net: bool) -> Dictionary:
+	var d := {}
+	var objs := {}
+	var present: Array = []
+	var bags: Array = []
+	var n_uid := 0
+	for it in g.world.interactables:
+		if it.has("uid"):
+			var uid: int = it["uid"]
+			present.append(uid)
+			match String(it["type"]):
+				"container":
+					objs[uid] = {"items": Inv.copy(it["items"]), "empty": it["empty"], "timer": it["timer"], "looted": bool(it.get("looted", false))}
+				"bush", "plant", "collect":
+					objs[uid] = {"has": it["has"], "timer": it["timer"]}
+		elif String(it["type"]) == "container":
+			var node: Node3D = it["node"]
+			bags.append({"pos": node.position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0)), "nid": int(it.get("nid", -1))})
+	n_uid = int(g.world.n_uid)
+	d["n_uid"] = n_uid
+	d["uid_sig"] = int(g.world.uid_sig)
+	d["harvest_sig"] = int(g.world.harvest_sig)
+	var deps: Array = []
+	for dp in g.deploys:
+		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
+			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1))})
+	d["deploys"] = deps
+	d["objs"] = objs
+	d["present"] = present
+	d["bags"] = bags
+	d["n_monuments"] = (g.world.monuments as Array).size()
+	# деревья и глыбы: недобитые и срубленные
+	d["harvest"] = g.world.harvest_state()
+	d["n_harvest"] = (g.world.harvest_all as Array).size()
+	if for_net:
+		d["net"] = true
+	return d
+
 static func collect(g) -> Dictionary:
 	var p: Player = g.player
 	var d := {
@@ -177,39 +216,8 @@ static func collect(g) -> Dictionary:
 			"known": p.known.duplicate(), "queue": p.queue.duplicate(true), "flash": p.flash_on,
 		},
 	}
-	# объекты мира
-	var objs := {}
-	var present: Array = []
-	var bags: Array = []
-	var n_uid := 0
-	for it in g.world.interactables:
-		if it.has("uid"):
-			var uid: int = it["uid"]
-			present.append(uid)
-			match String(it["type"]):
-				"container":
-					objs[uid] = {"items": Inv.copy(it["items"]), "empty": it["empty"], "timer": it["timer"], "looted": bool(it.get("looted", false))}
-				"bush", "plant", "collect":
-					objs[uid] = {"has": it["has"], "timer": it["timer"]}
-		elif String(it["type"]) == "container":
-			var node: Node3D = it["node"]
-			bags.append({"pos": node.position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0))})
-	n_uid = int(g.world.n_uid)
-	d["n_uid"] = n_uid
-	d["uid_sig"] = int(g.world.uid_sig)
-	d["harvest_sig"] = int(g.world.harvest_sig)
-	var deps: Array = []
-	for dp in g.deploys:
-		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
-			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0))})
-	d["deploys"] = deps
-	d["objs"] = objs
-	d["present"] = present
-	d["bags"] = bags
-	d["n_monuments"] = (g.world.monuments as Array).size()
-	# деревья и глыбы: недобитые и срубленные
-	d["harvest"] = g.world.harvest_state()
-	d["n_harvest"] = (g.world.harvest_all as Array).size()
+	d.merge(collect_world(g, false))
+	d["net_stash"] = (g.net.stash as Dictionary).duplicate(true)
 	# банды
 	var gang_list: Array = []
 	for gg in g.gangs:
@@ -245,6 +253,74 @@ static func collect(g) -> Dictionary:
 	return d
 
 # ---------------- восстановление ----------------
+## Применить состояние объектов мира (после генерации острова). use_nid — номера сумок и построек от хозяина сетевой игры
+static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
+	# объекты мира: если генерация вдруг дала другой набор (другая версия игры) — не трогаем их
+	var mons: Array = g.world.monuments
+	var objs: Dictionary = d["objs"]
+	var present := {}
+	for u in d["present"]:
+		present[int(u)] = true
+	var compatible: bool = int(d.get("n_monuments", -1)) == mons.size()
+	# объекты, появившиеся в новой версии игры (uid за пределами старого списка), не трогаем
+	var old_n := int(d.get("n_uid", -1))
+	if old_n < 0:
+		for u in present:
+			old_n = maxi(old_n, int(u) + 1)
+	if d.has("uid_sig"):
+		compatible = compatible and int(d["uid_sig"]) == int(g.world.uid_sig)
+	else:
+		# старое сохранение без отпечатка: номера совпадают, только если набор объектов не менялся
+		compatible = compatible and old_n == int(g.world.n_uid)
+	if compatible:
+		for it in (g.world.interactables as Array).duplicate():
+			if not it.has("uid"):
+				continue
+			var uid: int = it["uid"]
+			if uid >= old_n:
+				continue
+			if not present.has(uid):
+				g.remove_interactable(it)
+				continue
+			if objs.has(uid):
+				var o: Dictionary = objs[uid]
+				if String(it["type"]) == "container":
+					it["items"] = Inv.from_dict(o["items"], 12) if o["items"] is Dictionary else Inv.copy(o["items"])
+					it["empty"] = o["empty"]
+					it["timer"] = o["timer"]
+					it["looted"] = bool(o.get("looted", false))
+				elif String(it["type"]) == "bush":
+					it["has"] = o["has"]
+					it["timer"] = o["timer"]
+					if not it["has"]:
+						g.world.set_berries(it, false)
+				elif String(it["type"]) == "plant" or String(it["type"]) == "collect":
+					it["timer"] = o["timer"]
+					g.world.set_plant(it, bool(o["has"]))
+	var harvest_ok: bool = int(d.get("n_harvest", -1)) == (g.world.harvest_all as Array).size()
+	if d.has("harvest_sig"):
+		harvest_ok = int(d["harvest_sig"]) == int(g.world.harvest_sig)
+	if harvest_ok:
+		g.world.apply_harvest_state(d.get("harvest", []))
+	if not compatible:
+		push_warning("Сохранение от другой версии острова: сундуки и кусты сброшены")
+	for b in d["bags"]:
+		var bag: Dictionary = g.drop_bag_local(b["pos"], (b["items"] as Dictionary).duplicate() if b["items"] is Dictionary else Inv.copy(b["items"]), b["name"], int(b.get("nid", -1)) if use_nid else -1)
+		if not bag.is_empty():
+			bag["life"] = float(b["life"])
+
+	# постройки
+	for dd in d.get("deploys", []):
+		var dp: Dictionary = g.spawn_deploy_local(String(dd["kind"]), dd["pos"], float(dd["rot"]), int(dd.get("nid", -1)) if use_nid else -1)
+		if dp.has("items"):
+			dp["items"] = Inv.copy(dd["items"])
+		if dp.has("t"):
+			dp["t"] = float(dd.get("t", 0.0))
+		if dd.get("lit", false):
+			Deploy.set_lit(g, dp, true, use_nid)
+
+
+
 ## Вызывается из Main._init_game после генерации острова, создания игрока и торговцев
 static func apply(g, d: Dictionary) -> void:
 	g.hour = float(d["hour"])
@@ -305,71 +381,8 @@ static func apply(g, d: Dictionary) -> void:
 	p.held_id = "-"
 	p.changed()
 
-	# объекты мира: если генерация вдруг дала другой набор (другая версия игры) — не трогаем их
-	var mons: Array = g.world.monuments
-	var objs: Dictionary = d["objs"]
-	var present := {}
-	for u in d["present"]:
-		present[int(u)] = true
-	var compatible: bool = int(d.get("n_monuments", -1)) == mons.size()
-	# объекты, появившиеся в новой версии игры (uid за пределами старого списка), не трогаем
-	var old_n := int(d.get("n_uid", -1))
-	if old_n < 0:
-		for u in present:
-			old_n = maxi(old_n, int(u) + 1)
-	if d.has("uid_sig"):
-		compatible = compatible and int(d["uid_sig"]) == int(g.world.uid_sig)
-	else:
-		# старое сохранение без отпечатка: номера совпадают, только если набор объектов не менялся
-		compatible = compatible and old_n == int(g.world.n_uid)
-	if compatible:
-		for it in (g.world.interactables as Array).duplicate():
-			if not it.has("uid"):
-				continue
-			var uid: int = it["uid"]
-			if uid >= old_n:
-				continue
-			if not present.has(uid):
-				g.remove_interactable(it)
-				continue
-			if objs.has(uid):
-				var o: Dictionary = objs[uid]
-				if String(it["type"]) == "container":
-					it["items"] = Inv.from_dict(o["items"], 12) if o["items"] is Dictionary else Inv.copy(o["items"])
-					it["empty"] = o["empty"]
-					it["timer"] = o["timer"]
-					it["looted"] = bool(o.get("looted", false))
-				elif String(it["type"]) == "bush":
-					it["has"] = o["has"]
-					it["timer"] = o["timer"]
-					if not it["has"]:
-						g.world.set_berries(it, false)
-				elif String(it["type"]) == "plant" or String(it["type"]) == "collect":
-					it["timer"] = o["timer"]
-					g.world.set_plant(it, bool(o["has"]))
-	var harvest_ok: bool = int(d.get("n_harvest", -1)) == (g.world.harvest_all as Array).size()
-	if d.has("harvest_sig"):
-		harvest_ok = int(d["harvest_sig"]) == int(g.world.harvest_sig)
-	if harvest_ok:
-		g.world.apply_harvest_state(d.get("harvest", []))
-	if not compatible:
-		push_warning("Сохранение от другой версии острова: сундуки и кусты сброшены")
-	for b in d["bags"]:
-		g.drop_bag(b["pos"], (b["items"] as Dictionary).duplicate() if b["items"] is Dictionary else Inv.copy(b["items"]), b["name"])
-		var last: Dictionary = g.world.interactables.back()
-		last["life"] = float(b["life"])
-
-	# постройки
-	for dd in d.get("deploys", []):
-		var dp := Deploy.spawn(g, String(dd["kind"]), dd["pos"], float(dd["rot"]))
-		if dp.has("items"):
-			dp["items"] = Inv.copy(dd["items"])
-		g.deploys.append(dp)
-		g.world.interactables.append(dp)
-		if dp.has("t"):
-			dp["t"] = float(dd.get("t", 0.0))
-		if dd.get("lit", false):
-			Deploy.set_lit(g, dp, true)
+	apply_world(g, d, false)
+	g.net.stash = (d.get("net_stash", {}) as Dictionary).duplicate(true)
 
 	# банды
 	var gangs: Array = []

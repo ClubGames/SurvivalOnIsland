@@ -21,12 +21,12 @@ func take_damage(_a: float, _s: Object, _d: Vector3) -> void:
 	pass
 
 func ai(dt: float) -> void:
-	var p = game.player
+	var p = game.nearest_player(position, 6.0)
 	if dist_to(home) > 0.5:
 		move_to(home, 2.0, dt, 0.3, false)
 	else:
 		stop()
-		if dist_to(p.position) < 6.0:
+		if p != null:
 			face_to(p.position, dt, 4.0)
 		else:
 			yaw += Actor.wrap_angle(home_yaw - yaw) * minf(1.0, dt * 2.0)
