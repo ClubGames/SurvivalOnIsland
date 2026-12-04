@@ -72,7 +72,6 @@ jobs:
           python3 .github/scripts/annotate.py /tmp/autotest.log "Автотест" $code
 
       - name: LAN multiplayer test (host + client, headless)
-        continue-on-error: true
         run: |
           set +e
           timeout -k 10 300 stdbuf -oL -eL ~/godot/godot --headless -- --net-test=host > /tmp/nethost.log 2>&1 &

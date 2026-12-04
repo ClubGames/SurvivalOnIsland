@@ -1680,6 +1680,17 @@ func _begin_autotest() -> void:
 func _net_shot() -> void:
 	if shots_dir == "":
 		return
+	var old_pos := player.position
+	for t in 200:
+		var x := randf_range(-250.0, 250.0)
+		var z := randf_range(-250.0, 250.0)
+		var hh := world.h(x, z)
+		if hh > 3.0 and hh < 25.0 and world.near_monument(x, z, 25.0).is_empty() and absf(world.h(x + 6.0, z) - hh) < 1.0 and absf(world.h(x, z - 6.0) - hh) < 1.0:
+			player.position = Vector3(x, hh + 0.1, z)
+			break
+	player.yaw = 0.0
+	world.player_pos = player.position
+	world.update(0.016, elapsed, sky.daylight, true)
 	var fwd := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
 	var side := Vector3(fwd.z, 0, -fwd.x)
 	var made: Array = []
@@ -1700,6 +1711,7 @@ func _net_shot() -> void:
 	await _shot("11_netplayer")
 	for np in made:
 		np.queue_free()
+	player.position = old_pos
 
 # ---------------- автотест сети (CI): два процесса — хозяин и клиент ----------------
 var _nt_fail: Array = []
