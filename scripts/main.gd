@@ -46,6 +46,7 @@ func _ready() -> void:
 	hud.menu_vol.set_value_no_signal(settings["vol"])
 	hud.menu_quality.select(["low", "med", "high"].find(settings["quality"]))
 	var args := OS.get_cmdline_user_args()
+	var has_seed := false
 	for a in args:
 		if a == "--autotest":
 			autotest = true
@@ -53,8 +54,11 @@ func _ready() -> void:
 			shots_dir = a.substr(8)
 		elif a.begins_with("--seed="):
 			hud.menu_seed.text = a.substr(7)
+			has_seed = true
 	if autotest or shots_dir != "":
-		if not hud.menu_seed.text.is_valid_int() or args.filter(func(x): return x.begins_with("--seed=")).is_empty():
+		# сторож: если сценарий оборвался из-за ошибки — выходим с кодом 3
+		get_tree().create_timer(300.0).timeout.connect(_watchdog)
+		if not hud.menu_seed.text.is_valid_int() or not has_seed:
 			hud.menu_seed.text = "12345"
 		start_game()
 	else:
@@ -792,6 +796,11 @@ func _look_at(target: Vector3) -> void:
 	player.pitch = atan2(d.y, Vector2(d.x, d.z).length())
 	player.rotation.y = player.yaw
 	player.camera.rotation.x = player.pitch
+
+func _watchdog() -> void:
+	print("[autotest] WATCHDOG: сценарий не завершился за 300 с")
+	get_tree().quit(3)
+
 
 func _sim(seconds: float, step: float = 0.05) -> void:
 	var steps := int(seconds / step)

@@ -52,10 +52,22 @@ jobs:
           ~/godot/godot --headless --import 2>&1 | tee /tmp/import.log
           python3 .github/scripts/annotate.py /tmp/import.log "Импорт"
 
+      - name: Check every script
+        continue-on-error: true
+        run: |
+          set +e
+          : > /tmp/check.log
+          for f in scripts/*.gd; do
+            echo "== $f" >> /tmp/check.log
+            timeout 60 ~/godot/godot --headless --check-only --script "res://$f" >> /tmp/check.log 2>&1
+            echo "exit $?" >> /tmp/check.log
+          done
+          python3 .github/scripts/annotate.py /tmp/check.log "Проверка скриптов" 0
+
       - name: Logic autotest (headless)
         run: |
           set +e
-          timeout -k 10 420 stdbuf -oL -eL ~/godot/godot --headless -- --autotest 2>&1 | tee /tmp/autotest.log
+          timeout -k 10 360 stdbuf -oL -eL ~/godot/godot --headless -- --autotest 2>&1 | tee /tmp/autotest.log
           code=${PIPESTATUS[0]}
           python3 .github/scripts/annotate.py /tmp/autotest.log "Автотест" $code
 
