@@ -385,7 +385,7 @@ func tick(dt: float, active: bool) -> void:
 		auto_reload_t -= dt
 		if auto_reload_t < 0.0:
 			reload()
-	var trigger := active and (fire_latch or (Input.is_action_pressed("fire") and (def["melee"] or weapon == "pistol")))
+	var trigger: bool = active and (fire_latch or (Input.is_action_pressed("fire") and (def["melee"] or weapon == "pistol")))
 	if reloading > 0.0:
 		reloading -= dt
 		if reloading <= 0.0:
