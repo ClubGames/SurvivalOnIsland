@@ -616,7 +616,7 @@ func _build_inventory() -> void:
 	sc.custom_minimum_size = Vector2(500, 420)
 	left.add_child(sc)
 	inv_items = GridContainer.new()
-	inv_items.columns = 3
+	inv_items.columns = 2
 	inv_items.add_theme_constant_override("h_separation", 6)
 	inv_items.add_theme_constant_override("v_separation", 6)
 	sc.add_child(inv_items)
@@ -656,7 +656,7 @@ func refresh_inventory() -> void:
 		else:
 			b.text = "%s %s" % [it["icon"], b.text]
 		b.tooltip_text = it["desc"]
-		b.custom_minimum_size = Vector2(160, 46)
+		b.custom_minimum_size = Vector2(245, 46)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.clip_text = true
 		inv_items.add_child(b)
