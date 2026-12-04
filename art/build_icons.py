@@ -33,7 +33,14 @@ ORDER = [
 
 
 def cut(path: str) -> Image.Image:
-    im = Image.open(path).convert("RGB").resize((WORK, WORK), Image.LANCZOS)
+    im = Image.open(path).convert("RGB")
+    if im.width != im.height:
+        # широкие картинки дополняем белым до квадрата, чтобы не сплющить
+        side = max(im.size)
+        sq = Image.new("RGB", (side, side), (255, 255, 255))
+        sq.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+        im = sq
+    im = im.resize((WORK, WORK), Image.LANCZOS)
     a = np.asarray(im).astype(np.int16)
     border = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
     bg = np.median(border, axis=0)

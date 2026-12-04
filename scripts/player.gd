@@ -9,9 +9,7 @@ const WATER_Y := -1.25
 
 var game
 var camera: Camera3D
-var vm: Node3D
-var vm_base := Vector3(0.2, -0.2, -0.36)
-var muzzle_z := -0.5
+var vm: ViewModel
 var flashlight: SpotLight3D
 var flash_on := false
 
@@ -74,8 +72,7 @@ func setup(g) -> void:
 	camera.far = 3000.0
 	camera.position.y = EYE
 	add_child(camera)
-	vm = Node3D.new()
-	vm.scale = Vector3.ONE * 0.6
+	vm = ViewModel.new()
 	camera.add_child(vm)
 	flashlight = SpotLight3D.new()
 	flashlight.position = Vector3(0.2, -0.1, 0)
@@ -105,72 +102,12 @@ func has_armor() -> bool:
 func forward() -> Vector3:
 	return -camera.global_transform.basis.z
 
-# ---------------- вьюмодель ----------------
-func _vm_mat(m: Material) -> Material:
-	var d := m.duplicate() as BaseMaterial3D
-	if d == null:
-		return m
-	d.set("use_z_clip_scale", true)
-	d.set("z_clip_scale", 0.25)
-	d.set("use_fov_override", true)
-	d.set("fov_override", 70.0)
-	return d
-
+# ---------------- вьюмодель (см. ViewModel) ----------------
 func build_viewmodel() -> void:
-	for c in vm.get_children():
-		c.queue_free()
-	var skin := Tex.color_mat(Color(0.85, 0.65, 0.49))
-	var sleeve := Tex.mat("cloth", Color(0.29, 0.35, 0.42), false, 1.0)
-	var arm := func(x: float, z: float, rx: float) -> Node3D:
-		var g := Node3D.new()
-		var s := MeshInstance3D.new()
-		s.mesh = Models.box(Vector3(0.09, 0.09, 0.4))
-		s.material_override = sleeve
-		s.position.z = 0.18
-		g.add_child(s)
-		var hnd := MeshInstance3D.new()
-		hnd.mesh = Models.box(Vector3(0.085, 0.085, 0.12))
-		hnd.material_override = skin
-		hnd.position.z = -0.06
-		g.add_child(hnd)
-		g.position = Vector3(x, 0, z)
-		g.rotation.x = rx
-		return g
-	if weapon == "fists":
-		var r: Node3D = arm.call(0.06, -0.3, 0.25)
-		r.position.y = -0.08
-		r.rotation.y = 0.25
-		r.scale = Vector3.ONE * 0.8
-		vm.add_child(r)
-		var l: Node3D = arm.call(-0.58, -0.3, 0.25)
-		l.position.y = -0.08
-		l.rotation.y = -0.25
-		l.scale = Vector3.ONE * 0.8
-		vm.add_child(l)
-	if weapon == "fists" and held_id != "":
-		# предмет в руке (еда, бинт, ресурс, постройка)
-		var item := Models.held_item(held_id)
-		item.position = Vector3(0.06, -0.02, -0.42)
-		vm.add_child(item)
-	elif weapon != "fists":
-		vm.add_child(Models.weapon(weapon))
-		var r: Node3D = arm.call(0.0, 0.12, 0.2)
-		r.position.y = -0.06
-		vm.add_child(r)
-		if not Items.WEAPONS[weapon]["melee"]:
-			var l: Node3D = arm.call(-0.08, -0.25, 0.4)
-			l.position.y = -0.05
-			l.rotation.y = 0.5
-			vm.add_child(l)
-		muzzle_z = {"pistol": -0.33, "shotgun": -0.8, "rifle": -0.85}.get(weapon, -0.5)
-	for mi in vm.find_children("*", "MeshInstance3D", true, false):
-		var m := mi as MeshInstance3D
-		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if m.material_override:
-			m.material_override = _vm_mat(m.material_override)
+	vm.build(weapon, held_id)
 
 func muzzle_world() -> Vector3:
-	return camera.to_global(Vector3(vm_base.x, vm_base.y + 0.03, vm_base.z + muzzle_z * 0.6))
+	return vm.muzzle_global()
 
 # ---------------- инвентарь ----------------
 func held() -> Variant:
@@ -471,6 +408,8 @@ func tick(dt: float, active: bool) -> void:
 		if not test_move(global_transform, Vector3(0, 0.45, 0)) and not test_move(up, motion):
 			global_position += Vector3(0, 0.45, 0) + motion
 	# урон от падения
+	if is_on_floor() and not was_on_floor and fall_vy < -3.0:
+		vm.landed(-fall_vy)
 	if is_on_floor() and not was_on_floor and fall_vy < -13.0:
 		damage((-fall_vy - 13.0) * 6.0, Vector3.ZERO)
 	was_on_floor = is_on_floor() or swimming
@@ -531,7 +470,7 @@ func tick(dt: float, active: bool) -> void:
 		fire_latch = false
 		if use_cool <= 0.0:
 			use_cool = 0.8
-			swing_t = 1.0
+			vm.play("use", 0.8)
 			use_slot(belt, sel)
 	elif trigger and weapon == "fists" and hit_.has("deploy"):
 		fire_latch = false
@@ -546,13 +485,21 @@ func tick(dt: float, active: bool) -> void:
 		fire_latch = false
 		if def["melee"]:
 			cool = def["rate"]
-			swing_t = 1.0
+			var dur := ViewModel.swing_time(float(def["rate"]))
+			if weapon == "fists":
+				dur = 0.36
+				vm.play("punch", dur)
+			elif weapon == "rock":
+				vm.play("smash", dur)
+			else:
+				vm.play("swing", dur)
 			g.sfx.play("swing")
-			melee_t = 0.12
+			melee_t = dur * ViewModel.HIT_AT
 		elif h != null and int(h.get("mag", 0)) > 0:
 			cool = def["rate"]
 			h["mag"] = int(h["mag"]) - 1
 			recoil = 1.0
+			vm.fire()
 			g.player_shoot(def, weapon)
 			g.hud.update_hotbar()
 			if int(h["mag"]) == 0 and count(def["ammo"]) > 0:
@@ -563,18 +510,10 @@ func tick(dt: float, active: bool) -> void:
 		fire_latch = false
 
 	# анимация вьюмодели
-	var mk := 1.0 if moving else 0.0
-	var bob_x := cos(bob) * 0.012 * mk
-	var bob_y := absf(sin(bob)) * 0.015 * mk
-	var spr := 1.0 if sprint else 0.0
-	vm.position = Vector3(vm_base.x + bob_x, vm_base.y - bob_y - (0.15 if reloading > 0.0 else 0.0) - spr * 0.05, vm_base.z + recoil * 0.06)
-	if def["melee"]:
-		var s := sin(swing_t * PI)
-		vm.rotation = Vector3(-0.3 - s * 1.0 + spr * 0.3, s * 0.6, s * 0.5)
-		if weapon == "fists":
-			vm.position.z -= s * 0.2
-	else:
-		vm.rotation = Vector3(recoil * 0.25 - spr * 0.4 + (0.6 if reloading > 0.0 else 0.0), spr * 0.6, 0)
+	var rl := -1.0
+	if reloading > 0.0 and not def["melee"]:
+		rl = 1.0 - reloading / float(def["reload"])
+	vm.animate(dt, moving, sprint, crouching, bob, rl)
 	flashlight.visible = flash_on
 	flashlight.light_energy = 4.0 if flash_on else 0.0
 
@@ -622,3 +561,4 @@ func look(rel: Vector2, sens: float) -> void:
 	var s := 0.0022 * sens
 	yaw -= rel.x * s
 	pitch = clampf(pitch - rel.y * s, -1.5, 1.5)
+	vm.add_look(rel * sens)

@@ -101,7 +101,7 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 	if weapon_id != "":
 		weapon = Models.weapon(weapon_id)
 		weapon.position = Vector3(0, -0.62, 0.05)
-		weapon.rotation.x = -PI / 2.0
+		weapon.rotation.x = PI / 2.0 if Models.is_upright(weapon_id) else -PI / 2.0
 		arm_r.add_child(weapon)
 		for c in weapon.find_children("*", "MeshInstance3D", true, false):
 			meshes.append(c)

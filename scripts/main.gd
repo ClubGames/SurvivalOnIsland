@@ -535,6 +535,7 @@ func player_melee(def: Dictionary) -> void:
 		bd = d
 	if best:
 		damage_actor(best, def["damage"] * randf_range(0.9, 1.1), player, fwd)
+		player.vm.hit_kick(1.0)
 		sfx.play("hit")
 		hud.hit_marker(false)
 		return
@@ -554,6 +555,7 @@ func _try_gather(def: Dictionary) -> void:
 	else:
 		e = world.harvest_near(point, 0.7)
 	fx.impact(point)
+	player.vm.hit_kick(0.6 if e.is_empty() else 0.9)
 	if e.is_empty():
 		sfx.play("hit", 0.4)
 		return
@@ -1000,6 +1002,57 @@ func _shot(name: String) -> void:
 	img.save_jpg(shots_dir.path_join(name + ".jpg"), 0.7)
 	_log("скриншот " + name)
 
+## Скриншот правой нижней части экрана крупнее — для проверки рук и предметов
+func _shot_vm(name: String) -> void:
+	if shots_dir == "" or DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	var w := img.get_width()
+	var h := img.get_height()
+	var crop := img.get_region(Rect2i(int(w * 0.3), int(h * 0.3), int(w * 0.7), int(h * 0.7)))
+	crop.resize(800, 450, Image.INTERPOLATE_LANCZOS)
+	DirAccess.make_dir_recursive_absolute(shots_dir)
+	crop.save_jpg(shots_dir.path_join(name + ".jpg"), 0.62)
+	_log("скриншот " + name)
+
+## Руки с разными предметами и в разных фазах анимации (фаза замораживается)
+func _vm_shots() -> void:
+	if shots_dir == "" or DisplayServer.get_name() == "headless":
+		return
+	player.alive = true
+	player.hp = 100000.0
+	hud.close_panel(true)
+	hour = 12.0
+	var wreck: Dictionary = world.monuments_of("wreck")[0]
+	var base := Vector3(wreck["x"] + 30.0, 0, wreck["z"] + 30.0)
+	player.position = Vector3(base.x, world.h(base.x, base.z) + 0.3, base.z)
+	await _frames(3)
+	_look_at(player.position + Vector3(0, 1.0, -40.0))
+	var specs := [["club", "", 0.0], ["club", "swing", 0.3], ["stone_hatchet", "swing", 0.47], ["pickaxe", "", 0.0], ["machete", "swing", 0.6],
+		["rock", "smash", 0.46], ["fists", "punch", 0.42], ["pistol", "", 0.0], ["shotgun", "", 0.0], ["rifle", "reload", 0.5], ["water", "", 0.0], ["medkit", "use", 0.5], ["furnace", "", 0.0]]
+	var n := 11
+	for sp in specs:
+		var id: String = sp[0]
+		if id != "fists" and player.count(id) == 0:
+			player.give(id, 1, true)
+		player.set_weapon(id)
+		await _frames(2)
+		player.vm.draw_t = 0.0
+		var an: String = sp[1]
+		if an == "reload":
+			player.reloading = float(Items.WEAPONS[id]["reload"]) * (1.0 - float(sp[2]))
+		elif an != "":
+			player.vm.play(an, 1.0)
+			player.vm.anim_t = float(sp[2])
+			player.vm.anim_dur = 100000.0
+		await _frames(4)
+		await _shot_vm("%02d_vm_%s%s" % [n, id, ("_" + an) if an != "" else ""])
+		player.vm.anim = ""
+		player.reloading = 0.0
+		n += 1
+	player.hp = 100.0
+
 func _frames(n: int) -> void:
 	for i in n:
 		await get_tree().process_frame
@@ -1326,6 +1379,7 @@ func _run_autotest() -> void:
 	hud.close_panel(true)
 	await _frames(4)
 	await _shot("08_hud")
+	await _vm_shots()
 	var save_ok: bool = await _test_save_load()
 	if not save_ok:
 		_log("SAVE/LOAD FAIL")
