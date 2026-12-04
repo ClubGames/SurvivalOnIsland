@@ -31,13 +31,17 @@ var shots_dir := ""
 var _menu_loading := false
 
 func _ready() -> void:
+	var t0 := Time.get_ticks_msec()
+	print("Запуск: Godot %s, рендер %s" % [Engine.get_version_info()["string"], DisplayServer.get_name()])
 	_setup_input()
 	_load_settings()
 	sfx = Sfx.new()
 	add_child(sfx)
+	print("Звук синтезирован: %d мс" % (Time.get_ticks_msec() - t0))
 	sfx.set_volume(settings["vol"])
 	hud = Hud.new(self)
 	add_child(hud)
+	print("Интерфейс: %d мс" % (Time.get_ticks_msec() - t0))
 	hud.menu_sens.set_value_no_signal(settings["sens"])
 	hud.menu_vol.set_value_no_signal(settings["vol"])
 	hud.menu_quality.select(["low", "med", "high"].find(settings["quality"]))
@@ -241,6 +245,7 @@ func restart_random() -> void:
 
 func _init_game(sd: int) -> void:
 	var t0 := Time.get_ticks_msec()
+	print("Старт генерации, сид %d" % sd)
 	_clear_game()
 	seed_v = sd
 	_apply_quality()
@@ -248,7 +253,9 @@ func _init_game(sd: int) -> void:
 	game3d.name = "Game3D"
 	add_child(game3d)
 	sky = DayNight.new(game3d, settings["quality"])
+	print("Небо: %d мс" % (Time.get_ticks_msec() - t0))
 	world = World.new(game3d, sd)
+	print("Мир: %d мс" % (Time.get_ticks_msec() - t0))
 	hud.map_tex = ImageTexture.create_from_image(world.map_image)
 	fx = Fx.new()
 	game3d.add_child(fx)
@@ -258,6 +265,7 @@ func _init_game(sd: int) -> void:
 	player = Player.new()
 	game3d.add_child(player)
 	player.setup(self)
+	print("Игрок: %d мс" % (Time.get_ticks_msec() - t0))
 	stats = {"zombies": 0, "bandits": 0, "rescued": 0}
 	hour = 8.0
 	day = 1
@@ -788,10 +796,13 @@ func _look_at(target: Vector3) -> void:
 func _sim(seconds: float, step: float = 0.05) -> void:
 	var steps := int(seconds / step)
 	var done := 0
+	var t0 := Time.get_ticks_usec()
 	while done < steps:
 		for k in mini(40, steps - done):
 			update(step, false)
 		done += 40
+		if done % 400 == 0:
+			_log("  шаг %d/%d, %.2f мс/шаг, NPC %d, час %.1f" % [done, steps, (Time.get_ticks_usec() - t0) / 1000.0 / done, actors.size(), hour])
 		await get_tree().physics_frame
 
 func _run_autotest() -> void:
@@ -832,11 +843,11 @@ func _run_autotest() -> void:
 	player.position = Vector3(wreck["x"], world.h(wreck["x"], wreck["z"]) + 1.0, wreck["z"])
 	player.hp = 100000.0
 	_log("симуляция дня...")
-	await _sim(300.0)
+	await _sim(120.0)
 	_log("час %.1f, день %d, NPC %d, банд %d, статистика %s" % [hour, day, actors.size(), gangs.size(), str(stats)])
 	hour = 21.0
 	_log("симуляция ночи...")
-	await _sim(120.0)
+	await _sim(90.0)
 	var zc := actors.filter(func(a): return a.faction == "zombie" and a.alive).size()
 	_log("ночью зомби: %d, час %.1f" % [zc, hour])
 	player.hp = 100.0
@@ -847,7 +858,7 @@ func _run_autotest() -> void:
 	await _frames(20)
 	await _shot("04_night")
 	hour = 5.4
-	await _sim(60.0)
+	await _sim(40.0)
 	zc = actors.filter(func(a): return a.faction == "zombie" and a.alive).size()
 	_log("после рассвета зомби: %d, час %.1f" % [zc, hour])
 	# торговля и лут

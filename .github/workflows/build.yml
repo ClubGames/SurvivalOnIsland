@@ -55,7 +55,7 @@ jobs:
       - name: Logic autotest (headless)
         run: |
           set +e
-          timeout 900 ~/godot/godot --headless -- --autotest 2>&1 | tee /tmp/autotest.log
+          timeout -k 10 420 stdbuf -oL -eL ~/godot/godot --headless -- --autotest 2>&1 | tee /tmp/autotest.log
           code=${PIPESTATUS[0]}
           python3 .github/scripts/annotate.py /tmp/autotest.log "Автотест" $code
 
@@ -64,7 +64,7 @@ jobs:
         run: |
           set +e
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools > /dev/null
-          timeout 900 xvfb-run -a -s "-screen 0 1600x900x24" ~/godot/godot --rendering-driver vulkan --resolution 1600x900 -- --shots=/tmp/shots --seed=12345 2>&1 | tee /tmp/shots.log
+          timeout -k 10 600 xvfb-run -a -s "-screen 0 1600x900x24" stdbuf -oL -eL ~/godot/godot --rendering-driver vulkan --resolution 1600x900 -- --shots=/tmp/shots --seed=12345 2>&1 | tee /tmp/shots.log
           python3 .github/scripts/annotate.py /tmp/shots.log "Скриншоты" 0
           ls -la /tmp/shots || true
 

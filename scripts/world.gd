@@ -27,11 +27,15 @@ func _init(parent: Node3D, s: int) -> void:
 	root = Node3D.new()
 	root.name = "World"
 	parent.add_child(root)
+	var t0 := Time.get_ticks_msec()
 	terrain = Terrain.new(s)
+	print("  рельеф: %d мс" % (Time.get_ticks_msec() - t0))
 	plan_monuments()
+	print("  план монументов: %d мс" % (Time.get_ticks_msec() - t0))
 	for m in monuments:
 		terrain.flatten(m["x"], m["z"], m["r"], m["target"], m.get("blend", 14.0))
 	terrain.build(root)
+	print("  меш и коллизия рельефа: %d мс" % (Time.get_ticks_msec() - t0))
 	water_mat = terrain.build_water(root)
 	veg_body = StaticBody3D.new()
 	veg_body.name = "Vegetation"
@@ -41,9 +45,12 @@ func _init(parent: Node3D, s: int) -> void:
 	for m in monuments:
 		m["baseY"] = terrain.height(m["x"], m["z"])
 		Monuments.new(self, m).build()
+	print("  монументы: %d мс" % (Time.get_ticks_msec() - t0))
 	scatter_vegetation()
+	print("  растительность: %d мс" % (Time.get_ticks_msec() - t0))
 	scatter_loose()
 	map_image = terrain.build_map_image(512)
+	print("  карта: %d мс" % (Time.get_ticks_msec() - t0))
 
 func h(x: float, z: float) -> float:
 	return terrain.height(x, z)
