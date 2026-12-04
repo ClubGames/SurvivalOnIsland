@@ -317,7 +317,7 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 		if dp.has("t"):
 			dp["t"] = float(dd.get("t", 0.0))
 		if dd.get("lit", false):
-			Deploy.set_lit(g, dp, true, use_nid)
+			Deploy.set_lit(g, dp, true, true)
 
 
 
@@ -381,7 +381,7 @@ static func apply(g, d: Dictionary) -> void:
 	p.held_id = "-"
 	p.changed()
 
-	apply_world(g, d, false)
+	apply_world(g, d, true)
 	g.net.stash = (d.get("net_stash", {}) as Dictionary).duplicate(true)
 
 	# банды
