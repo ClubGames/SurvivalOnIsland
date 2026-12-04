@@ -252,8 +252,9 @@ static func apply(g, d: Dictionary) -> void:
 			dp["items"] = Inv.copy(dd["items"])
 		g.deploys.append(dp)
 		g.world.interactables.append(dp)
+		if dp.has("t"):
+			dp["t"] = float(dd.get("t", 0.0))
 		if dd.get("lit", false):
-			dp["t"] = float(dd["t"])
 			Deploy.set_lit(g, dp, true)
 
 	# банды
