@@ -932,9 +932,10 @@ func _test_save_load() -> bool:
 	_log("сохранено: %s, %s" % [SaveGame.summary(data), _actor_census(data)])
 	var t0 := Time.get_ticks_msec()
 	_init_game(int(data["seed"]), data)
-	await _frames(3)
-	_log("загрузка заняла %d мс" % (Time.get_ticks_msec() - t0))
+	# снимок сразу после загрузки: в режиме скриншотов игра идёт в реальном времени и таймеры успевают натикать
 	var after := SaveGame.collect(self)
+	_log("загрузка заняла %d мс" % (Time.get_ticks_msec() - t0))
+	await _frames(3)
 	var errs: Array = []
 	if absf(float(after["hour"]) - float(data["hour"])) > 0.01 or after["day"] != data["day"]:
 		errs.append("время %s/%s -> %s/%s" % [data["day"], data["hour"], after["day"], after["hour"]])
