@@ -1784,7 +1784,7 @@ func _nt_host_peer_left(_id: int) -> void:
 
 func _net_test_client() -> void:
 	_nt("мир: объектов %d, ресурсов %d, игроков %d" % [world.interactables.size(), world.harvest_all.size(), net.players.size()])
-	await get_tree().create_timer(2.5).timeout
+	await _nt_wait(func(): return net.snaps_got > 10, 10.0)
 	_nt_check(net.snaps_got > 10, "снимки NPC от хозяина: %d" % net.snaps_got)
 	_nt_check(net.client_actors.size() > 5, "NPC у клиента: %d" % net.client_actors.size())
 	var host_p = net.puppets.get(1)
