@@ -1,32 +1,41 @@
 class_name Hud
 extends CanvasLayer
-## Интерфейс: HUD, меню, инвентарь, лут, торговля, карта, пауза, смерть
+## Интерфейс: HUD, главное меню, инвентарь, лут, торговля, карта, пауза, смерть.
+## Стиль: тёмное «стекло», слоты с иконками, минимум текста на экране.
 
 var game
-var font: Font
 var root: Control
 var hud_root: Control
 var panel := ""            # "", menu, pause, inventory, loot, trade, map, death
 var panels := {}
 
-# HUD
+# шрифты
+var f_body: Font
+var f_bold: Font
+var f_title: Font
+var font: Font             # для рисования на карте/компасе
+
+# ---- HUD
+var prompt_box: HBoxContainer
+var prompt_key: PanelContainer
 var prompt_lbl: Label
 var msg_box: VBoxContainer
 var clock_lbl: Label
-var phase_lbl: Label
+var phase_icon: Control
+var phase_box: HBoxContainer
 var nightwarn_lbl: Label
-var save_lbl: Label
 var save_box: HBoxContainer
-var phase_icon: TextureRect
-var menu_continue: Button
-var menu_save_info: Label
-var menu_new_note: Label
-var death_load: Button
-var bars := {}
+var bars := {}             # id -> {row, bar, val}
 var scrap_lbl: Label
+var ammo_box: VBoxContainer
+var ammo_mag: Label
+var ammo_res: Label
+var ammo_icon_holder: Control
+var reload_bar: ProgressBar
 var wname_lbl: Label
-var wammo_lbl: Label
+var wname_t := 0.0
 var hotbar: HBoxContainer
+var hot_slots: Array = []  # [{panel, icon_holder, num, ammo, wid}]
 var minimap: Control
 var compass: Control
 var crosshair: Control
@@ -36,19 +45,30 @@ var hit_t := 0.0
 var hit_head := false
 var hurt_v := 0.0
 var nearmiss_t := 0.0
-var map_tex: ImageTexture
+var pulse := 0.0
+var map_tex: Texture2D
+var _last_weapon := ""
+var _last_prompt := "-"
 
-# панели
+# ---- меню
 var menu_seed: LineEdit
 var menu_sens: HSlider
 var menu_vol: HSlider
 var menu_quality: OptionButton
 var loading_lbl: Label
-var inv_items: GridContainer
-var inv_weapons: VBoxContainer
-var inv_stats: VBoxContainer
+var menu_continue: Button
+var menu_save_info: Label
+var menu_cards := {}
+var menu_new_note: Label
+
+# ---- окна
+var inv_grid: GridContainer
+var inv_weapons: HBoxContainer
+var inv_stats: Label
+var inv_detail: VBoxContainer
+var inv_sel := ""
 var loot_title: Label
-var loot_list: VBoxContainer
+var loot_grid: GridContainer
 var loot_cont: Dictionary = {}
 var trade_title: Label
 var trade_greet: Label
@@ -58,40 +78,45 @@ var trade_scrap: Label
 var trade_npc = null
 var bigmap: Control
 var death_stats: Label
+var death_load: Button
 
-const C_TEXT := Color(0.95, 0.92, 0.85)
-const C_DIM := Color(0.7, 0.68, 0.62)
-const C_ACC := Color(0.95, 0.72, 0.3)
-const C_GOOD := Color(0.55, 0.9, 0.45)
-const C_WARN := Color(1.0, 0.45, 0.35)
+# ---- палитра
+const C_TEXT := Color(0.93, 0.92, 0.88)
+const C_DIM := Color(0.6, 0.61, 0.58)
+const C_FAINT := Color(1, 1, 1, 0.07)
+const C_ACC := Color(0.97, 0.66, 0.26)
+const C_GOOD := Color(0.56, 0.86, 0.45)
+const C_WARN := Color(0.96, 0.42, 0.33)
+const C_GLASS := Color(0.05, 0.055, 0.06, 0.84)
+const C_SLOT := Color(0.11, 0.115, 0.12, 0.86)
+const C_SLOT_HI := Color(0.17, 0.165, 0.15, 0.95)
+
+const VITALS := [
+	["hp", "Здоровье", Color(0.9, 0.27, 0.25), "ui_health"],
+	["food", "Сытость", Color(0.93, 0.62, 0.24), "ui_food"],
+	["water", "Жажда", Color(0.3, 0.64, 0.96), "ui_thirst"],
+	["stamina", "Выносливость", Color(0.85, 0.85, 0.4), "ui_stamina"],
+]
+
+const MON_ICONS := {
+	"wreck": ["⚓", Color(0.9, 0.9, 0.9)], "village": ["⌂", Color(0.5, 1.0, 0.5)], "bandit_base": ["☠", Color(1.0, 0.35, 0.3)],
+	"lighthouse": ["♜", Color(1.0, 0.95, 0.6)], "radio": ["⚡", Color(1.0, 0.8, 0.4)], "military": ["✪", Color(0.7, 0.85, 0.5)],
+	"ruins": ["▙", Color(0.85, 0.75, 0.6)], "plane": ["✈", Color(0.8, 0.9, 1.0)],
+}
 
 func _init(g) -> void:
 	game = g
 	layer = 10
 
 func _ready() -> void:
-	var sf := SystemFont.new()
-	sf.font_names = PackedStringArray(["Segoe UI", "Arial", "Noto Sans", "DejaVu Sans", "Liberation Sans"])
-	sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-	font = sf
-	var th := Theme.new()
-	th.default_font = font
-	th.default_font_size = 17
-	th.set_color("font_color", "Label", C_TEXT)
-	th.set_color("font_color", "Button", C_TEXT)
-	th.set_color("font_hover_color", "Button", Color.WHITE)
-	th.set_stylebox("normal", "Button", _sb(Color(0.22, 0.2, 0.17, 0.95), 6, Color(0.45, 0.38, 0.28)))
-	th.set_stylebox("hover", "Button", _sb(Color(0.33, 0.28, 0.2, 0.95), 6, C_ACC))
-	th.set_stylebox("pressed", "Button", _sb(Color(0.4, 0.32, 0.2, 0.95), 6, C_ACC))
-	th.set_stylebox("disabled", "Button", _sb(Color(0.15, 0.14, 0.13, 0.8), 6, Color(0.25, 0.23, 0.2)))
-	th.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	th.set_stylebox("panel", "PanelContainer", _sb(Color(0.08, 0.08, 0.07, 0.88), 10, Color(0.45, 0.38, 0.28), 2))
-	th.set_stylebox("normal", "LineEdit", _sb(Color(0.12, 0.11, 0.1, 1), 4, Color(0.45, 0.38, 0.28)))
-	th.set_color("font_color", "LineEdit", C_TEXT)
+	f_body = _load_font("res://assets/fonts/Rubik-Regular.ttf", ["Segoe UI", "Arial", "Noto Sans", "DejaVu Sans"])
+	f_bold = _load_font("res://assets/fonts/Rubik-SemiBold.ttf", ["Segoe UI Semibold", "Arial", "Noto Sans", "DejaVu Sans"])
+	f_title = _load_font("res://assets/fonts/RussoOne-Regular.ttf", ["Impact", "Arial Black", "DejaVu Sans"])
+	font = f_bold
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.theme = th
+	root.theme = _make_theme()
 	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(root)
 	_build_hud()
@@ -104,37 +129,175 @@ func _ready() -> void:
 	_build_death()
 	hud_root.visible = false
 
-static func _sb(c: Color, radius: int = 6, border: Color = Color.TRANSPARENT, bw: int = 1) -> StyleBoxFlat:
+static func _load_font(path: String, fallback: Array) -> Font:
+	if ResourceLoader.exists(path):
+		var f := load(path) as Font
+		if f != null:
+			return f
+	var sf := SystemFont.new()
+	sf.font_names = PackedStringArray(fallback)
+	return sf
+
+# ================= стиль =================
+static func _sb(c: Color, radius: int = 8, border: Color = Color.TRANSPARENT, bw: int = 1, pad: float = 8.0) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = c
 	s.set_corner_radius_all(radius)
 	if border.a > 0.0:
 		s.border_color = border
 		s.set_border_width_all(bw)
-	s.content_margin_left = 10
-	s.content_margin_right = 10
-	s.content_margin_top = 6
-	s.content_margin_bottom = 6
+	s.content_margin_left = pad + 4.0
+	s.content_margin_right = pad + 4.0
+	s.content_margin_top = pad
+	s.content_margin_bottom = pad
+	s.anti_aliasing = true
 	return s
 
-func _label(text: String, size: int = 17, color: Color = C_TEXT, outline: bool = false) -> Label:
+func _make_theme() -> Theme:
+	var th := Theme.new()
+	th.default_font = f_body
+	th.default_font_size = 17
+	th.set_color("font_color", "Label", C_TEXT)
+	# кнопки: плоские, подсветка рамкой
+	th.set_font("font", "Button", f_bold)
+	th.set_color("font_color", "Button", C_TEXT)
+	th.set_color("font_hover_color", "Button", Color.WHITE)
+	th.set_color("font_pressed_color", "Button", Color.WHITE)
+	th.set_color("font_disabled_color", "Button", Color(1, 1, 1, 0.3))
+	th.set_color("icon_disabled_color", "Button", Color(1, 1, 1, 0.35))
+	th.set_stylebox("normal", "Button", _sb(Color(1, 1, 1, 0.06), 8, Color(1, 1, 1, 0.08), 1, 9))
+	th.set_stylebox("hover", "Button", _sb(Color(1, 1, 1, 0.11), 8, Color(C_ACC, 0.7), 1, 9))
+	th.set_stylebox("pressed", "Button", _sb(Color(C_ACC, 0.25), 8, C_ACC, 1, 9))
+	th.set_stylebox("disabled", "Button", _sb(Color(1, 1, 1, 0.03), 8, Color(1, 1, 1, 0.04), 1, 9))
+	th.set_stylebox("focus", "Button", StyleBoxEmpty.new())
+	th.set_constant("h_separation", "Button", 8)
+	# основная (акцентная) кнопка
+	th.set_type_variation("Primary", "Button")
+	th.set_stylebox("normal", "Primary", _sb(C_ACC, 8, Color.TRANSPARENT, 0, 11))
+	th.set_stylebox("hover", "Primary", _sb(C_ACC.lightened(0.15), 8, Color.TRANSPARENT, 0, 11))
+	th.set_stylebox("pressed", "Primary", _sb(C_ACC.darkened(0.15), 8, Color.TRANSPARENT, 0, 11))
+	th.set_stylebox("disabled", "Primary", _sb(Color(C_ACC, 0.3), 8, Color.TRANSPARENT, 0, 11))
+	th.set_color("font_color", "Primary", Color(0.1, 0.07, 0.03))
+	th.set_color("font_hover_color", "Primary", Color(0.05, 0.03, 0.0))
+	th.set_color("font_pressed_color", "Primary", Color(0.05, 0.03, 0.0))
+	# пункт меню: без фона, подсветка полоской
+	th.set_type_variation("MenuItem", "Button")
+	var mi := StyleBoxFlat.new()
+	mi.bg_color = Color(0, 0, 0, 0)
+	mi.content_margin_left = 18
+	mi.content_margin_top = 8
+	mi.content_margin_bottom = 8
+	th.set_stylebox("normal", "MenuItem", mi)
+	var mih := mi.duplicate() as StyleBoxFlat
+	mih.bg_color = Color(1, 1, 1, 0.05)
+	mih.border_color = C_ACC
+	mih.border_width_left = 3
+	th.set_stylebox("hover", "MenuItem", mih)
+	th.set_stylebox("pressed", "MenuItem", mih)
+	th.set_stylebox("focus", "MenuItem", StyleBoxEmpty.new())
+	th.set_font("font", "MenuItem", f_title)
+	th.set_font_size("font_size", "MenuItem", 26)
+	th.set_color("font_hover_color", "MenuItem", C_ACC)
+	th.set_color("font_pressed_color", "MenuItem", C_ACC)
+	# слот предмета
+	th.set_type_variation("Slot", "Button")
+	th.set_stylebox("normal", "Slot", _sb(C_SLOT, 10, C_FAINT, 1, 4))
+	th.set_stylebox("hover", "Slot", _sb(C_SLOT_HI, 10, Color(C_ACC, 0.6), 1, 4))
+	th.set_stylebox("pressed", "Slot", _sb(C_SLOT_HI, 10, C_ACC, 2, 4))
+	th.set_stylebox("disabled", "Slot", _sb(Color(C_SLOT, 0.5), 10, C_FAINT, 1, 4))
+	th.set_stylebox("focus", "Slot", StyleBoxEmpty.new())
+	th.set_type_variation("SlotActive", "Button")
+	th.set_stylebox("normal", "SlotActive", _sb(C_SLOT_HI, 10, C_ACC, 2, 4))
+	th.set_stylebox("hover", "SlotActive", _sb(C_SLOT_HI, 10, C_ACC.lightened(0.2), 2, 4))
+	th.set_stylebox("pressed", "SlotActive", _sb(C_SLOT_HI, 10, C_ACC, 2, 4))
+	th.set_stylebox("focus", "SlotActive", StyleBoxEmpty.new())
+	# панели
+	th.set_stylebox("panel", "PanelContainer", _sb(C_GLASS, 14, C_FAINT, 1, 18))
+	th.set_type_variation("Chip", "PanelContainer")
+	th.set_stylebox("panel", "Chip", _sb(Color(0.05, 0.055, 0.06, 0.72), 9, C_FAINT, 1, 6))
+	th.set_type_variation("Card", "PanelContainer")
+	th.set_stylebox("panel", "Card", _sb(Color(1, 1, 1, 0.035), 10, C_FAINT, 1, 10))
+	# поля ввода и слайдеры
+	th.set_stylebox("normal", "LineEdit", _sb(Color(0, 0, 0, 0.35), 8, Color(1, 1, 1, 0.1), 1, 8))
+	th.set_stylebox("focus", "LineEdit", _sb(Color(0, 0, 0, 0.35), 8, C_ACC, 1, 8))
+	th.set_color("font_color", "LineEdit", C_TEXT)
+	th.set_color("caret_color", "LineEdit", C_ACC)
+	var track := _sb(Color(1, 1, 1, 0.12), 3, Color.TRANSPARENT, 0, 0)
+	track.content_margin_top = 3
+	track.content_margin_bottom = 3
+	th.set_stylebox("slider", "HSlider", track)
+	var fill := _sb(C_ACC, 3, Color.TRANSPARENT, 0, 0)
+	fill.content_margin_top = 3
+	fill.content_margin_bottom = 3
+	th.set_stylebox("grabber_area", "HSlider", fill)
+	th.set_stylebox("grabber_area_highlight", "HSlider", fill)
+	th.set_icon("grabber", "HSlider", _dot_tex(16, C_TEXT))
+	th.set_icon("grabber_highlight", "HSlider", _dot_tex(18, C_ACC))
+	th.set_stylebox("normal", "OptionButton", _sb(Color(0, 0, 0, 0.35), 8, Color(1, 1, 1, 0.1), 1, 8))
+	th.set_stylebox("hover", "OptionButton", _sb(Color(0, 0, 0, 0.45), 8, Color(C_ACC, 0.6), 1, 8))
+	th.set_stylebox("pressed", "OptionButton", _sb(Color(0, 0, 0, 0.45), 8, C_ACC, 1, 8))
+	th.set_stylebox("focus", "OptionButton", StyleBoxEmpty.new())
+	th.set_stylebox("panel", "PopupMenu", _sb(Color(0.08, 0.085, 0.09, 0.98), 8, C_FAINT, 1, 6))
+	th.set_stylebox("hover", "PopupMenu", _sb(Color(C_ACC, 0.25), 6, Color.TRANSPARENT, 0, 4))
+	th.set_stylebox("panel", "TooltipPanel", _sb(Color(0.06, 0.065, 0.07, 0.97), 8, Color(C_ACC, 0.4), 1, 8))
+	th.set_color("font_color", "TooltipLabel", C_TEXT)
+	th.set_font("font", "TooltipLabel", f_body)
+	th.set_font_size("font_size", "TooltipLabel", 15)
+	# скролл
+	th.set_stylebox("scroll", "VScrollBar", _sb(Color(1, 1, 1, 0.04), 4, Color.TRANSPARENT, 0, 2))
+	th.set_stylebox("grabber", "VScrollBar", _sb(Color(1, 1, 1, 0.18), 4, Color.TRANSPARENT, 0, 2))
+	th.set_stylebox("grabber_highlight", "VScrollBar", _sb(Color(C_ACC, 0.6), 4, Color.TRANSPARENT, 0, 2))
+	th.set_stylebox("grabber_pressed", "VScrollBar", _sb(C_ACC, 4, Color.TRANSPARENT, 0, 2))
+	return th
+
+static func _dot_tex(sz: int, c: Color) -> ImageTexture:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var r := sz / 2.0
+	for y in sz:
+		for x in sz:
+			var d := Vector2(x + 0.5 - r, y + 0.5 - r).length()
+			img.set_pixel(x, y, Color(c, clampf(r - d, 0.0, 1.0)))
+	return ImageTexture.create_from_image(img)
+
+func _label(text: String, size: int = 17, color: Color = C_TEXT, f: Font = null, outline: bool = false) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
+	if f != null:
+		l.add_theme_font_override("font", f)
 	if outline:
 		l.add_theme_constant_override("outline_size", 5)
-		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
-func _button(text: String, cb: Callable, size: int = 17) -> Button:
+func _button(text: String, cb: Callable, size: int = 17, variation: String = "") -> Button:
 	var b := Button.new()
 	b.text = text
 	b.add_theme_font_size_override("font_size", size)
 	b.pressed.connect(cb)
 	b.focus_mode = Control.FOCUS_NONE
+	if variation != "":
+		b.theme_type_variation = variation
+	b.mouse_entered.connect(_hover_sfx)
 	return b
+
+func _hover_sfx() -> void:
+	pass
+
+func _gap(h: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(0, h)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+func _sep() -> ColorRect:
+	var c := ColorRect.new()
+	c.color = C_FAINT
+	c.custom_minimum_size = Vector2(0, 1)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
 
 func _screen(name: String, dim: float = 0.55) -> Control:
 	var s := Control.new()
@@ -142,37 +305,68 @@ func _screen(name: String, dim: float = 0.55) -> Control:
 	s.set_anchors_preset(Control.PRESET_FULL_RECT)
 	s.mouse_filter = Control.MOUSE_FILTER_STOP
 	var bg := ColorRect.new()
-	bg.color = Color(0, 0, 0, dim)
+	bg.color = Color(0.01, 0.015, 0.02, dim)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	s.add_child(bg)
 	s.visible = false
 	root.add_child(s)
 	panels[name] = s
 	return s
 
-func _window(parent: Control, title: String, min_size: Vector2, closable: bool = true) -> VBoxContainer:
+## Окно по центру: заголовок (иконка + название + крестик), разделитель, содержимое
+func _window(parent: Control, title: String, min_size: Vector2, closable: bool = true, icon_id: String = "") -> VBoxContainer:
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(center)
 	var pc := PanelContainer.new()
 	pc.custom_minimum_size = min_size
 	center.add_child(pc)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 12)
 	pc.add_child(vb)
 	var head := HBoxContainer.new()
+	head.name = "Head"
+	head.add_theme_constant_override("separation", 10)
 	vb.add_child(head)
-	var t := _label(title, 26, C_ACC)
-	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if icon_id != "" and Icons.has(icon_id):
+		head.add_child(Icons.rect(icon_id, 38))
+	var t := _label(title, 26, C_TEXT, f_title)
 	t.name = "Title"
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	head.add_child(t)
 	if closable:
-		var xb := _button("✕", func(): close_panel(), 18)
+		var xb := _button("✕", close_panel.bind(false), 18)
+		xb.custom_minimum_size = Vector2(40, 40)
+		xb.tooltip_text = "Закрыть (Esc)"
 		if Icons.has("ui_close"):
 			xb.text = ""
-			Icons.set_button(xb, "ui_close", 26)
+			Icons.set_button(xb, "ui_close", 22)
+			xb.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		head.add_child(xb)
+	vb.add_child(_sep())
 	return vb
+
+## Слот предмета: иконка + счётчик в углу
+func _slot(id: String, count: int, size: float, cb: Callable, active: bool = false) -> Button:
+	var b := Button.new()
+	b.theme_type_variation = "SlotActive" if active else "Slot"
+	b.custom_minimum_size = Vector2(size, size)
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(cb)
+	var ic := Icons.rect(id, size * 0.74)
+	ic.position = Vector2(size, size) * 0.13
+	ic.size = Vector2(size, size) * 0.74
+	b.add_child(ic)
+	if count > 1:
+		var c := _label("×%d" % count if count < 1000 else str(count), 14, C_TEXT, f_bold, true)
+		c.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		c.position = Vector2(4, size - 24)
+		c.size = Vector2(size - 10, 20)
+		b.add_child(c)
+	return b
 
 # ================= HUD =================
 func _build_hud() -> void:
@@ -185,7 +379,7 @@ func _build_hud() -> void:
 	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
 	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var vs := Shader.new()
-	vs.code = "shader_type canvas_item;\nuniform float amount = 0.0;\nuniform vec3 tint = vec3(0.7, 0.0, 0.0);\nvoid fragment(){ float d = distance(UV, vec2(0.5)); COLOR = vec4(tint, smoothstep(0.35, 0.75, d) * amount); }"
+	vs.code = "shader_type canvas_item;\nuniform float amount = 0.0;\nuniform float base = 0.0;\nvoid fragment(){ float d = distance(UV, vec2(0.5)); float a = smoothstep(0.42, 0.85, d); COLOR = vec4(mix(vec3(0.0), vec3(0.65, 0.0, 0.0), clamp(amount * 2.0, 0.0, 1.0)), a * max(base, amount)); }"
 	var vm := ShaderMaterial.new()
 	vm.shader = vs
 	vignette.material = vm
@@ -202,227 +396,338 @@ func _build_hud() -> void:
 	crosshair.draw.connect(_draw_crosshair)
 	hud_root.add_child(crosshair)
 
-	prompt_lbl = _label("", 20, C_TEXT, true)
-	prompt_lbl.set_anchors_preset(Control.PRESET_CENTER)
-	prompt_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	prompt_lbl.position = Vector2(-300, 60)
-	prompt_lbl.size = Vector2(600, 30)
-	hud_root.add_child(prompt_lbl)
+	# подсказка действия: клавиша + текст
+	prompt_box = HBoxContainer.new()
+	prompt_box.set_anchors_preset(Control.PRESET_CENTER)
+	prompt_box.position = Vector2(-300, 54)
+	prompt_box.size = Vector2(600, 36)
+	prompt_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	prompt_box.add_theme_constant_override("separation", 10)
+	prompt_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(prompt_box)
+	prompt_key = PanelContainer.new()
+	prompt_key.add_theme_stylebox_override("panel", _sb(Color(0.95, 0.94, 0.9, 0.95), 6, Color.TRANSPARENT, 0, 2))
+	prompt_key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var kl := _label("E", 18, Color(0.08, 0.08, 0.08), f_title)
+	kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	kl.custom_minimum_size = Vector2(16, 0)
+	prompt_key.add_child(kl)
+	prompt_box.add_child(prompt_key)
+	prompt_lbl = _label("", 19, C_TEXT, f_bold, true)
+	prompt_box.add_child(prompt_lbl)
 
-	msg_box = VBoxContainer.new()
-	msg_box.position = Vector2(20, 90)
-	msg_box.size = Vector2(620, 300)
-	msg_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_root.add_child(msg_box)
-
-	var clock := PanelContainer.new()
-	clock.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	clock.position = Vector2(-230, 14)
-	clock.custom_minimum_size = Vector2(212, 0)
-	clock.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_root.add_child(clock)
-	var ch := HBoxContainer.new()
-	clock.add_child(ch)
-	clock_lbl = _label("День 1  08:00", 19)
-	clock_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ch.add_child(clock_lbl)
-	phase_lbl = _label("☀", 20, C_ACC)
-	ch.add_child(phase_lbl)
-	phase_icon = TextureRect.new()
-	phase_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	phase_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	phase_icon.custom_minimum_size = Vector2(30, 30)
-	phase_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ch.add_child(phase_icon)
-
-	minimap = Control.new()
-	minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	minimap.position = Vector2(-212, 62)
-	minimap.size = Vector2(194, 194)
-	minimap.clip_contents = true
-	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	minimap.draw.connect(_draw_minimap)
-	hud_root.add_child(minimap)
-
-	nightwarn_lbl = _label("", 22, C_WARN, true)
-	nightwarn_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	nightwarn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	nightwarn_lbl.position = Vector2(-300, 52)
-	nightwarn_lbl.size = Vector2(600, 30)
-	hud_root.add_child(nightwarn_lbl)
-	save_box = HBoxContainer.new()
-	save_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	save_box.position = Vector2(-110, 86)
-	save_box.size = Vector2(220, 30)
-	save_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	save_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	save_box.visible = false
-	hud_root.add_child(save_box)
-	save_box.add_child(Icons.rect("ui_save", 26))
-	save_lbl = _label("Игра сохранена", 16, C_DIM, true)
-	save_box.add_child(save_lbl)
-
+	# компас
 	compass = Control.new()
 	compass.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	compass.position = Vector2(-200, 12)
-	compass.size = Vector2(400, 32)
+	compass.position = Vector2(-230, 14)
+	compass.size = Vector2(460, 44)
 	compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	compass.draw.connect(_draw_compass)
 	hud_root.add_child(compass)
+	nightwarn_lbl = _label("", 19, C_WARN, f_title, true)
+	nightwarn_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	nightwarn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	nightwarn_lbl.position = Vector2(-300, 64)
+	nightwarn_lbl.size = Vector2(600, 28)
+	hud_root.add_child(nightwarn_lbl)
 
-	var stats := PanelContainer.new()
-	stats.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	stats.position = Vector2(16, -150)
-	stats.custom_minimum_size = Vector2(250, 0)
-	stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_root.add_child(stats)
-	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 5)
-	stats.add_child(sv)
-	for def in [["hp", "Здоровье", Color(0.85, 0.2, 0.2), "ui_health"], ["food", "Сытость", Color(0.9, 0.6, 0.2), "ui_food"], ["water", "Жажда", Color(0.25, 0.6, 0.95), "ui_thirst"], ["stamina", "Выносливость", Color(0.9, 0.85, 0.3), "ui_stamina"]]:
+	# правый верх: часы, миникарта, компоненты, сохранение
+	var topr := VBoxContainer.new()
+	topr.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	topr.position = Vector2(-226, 16)
+	topr.custom_minimum_size = Vector2(210, 0)
+	topr.add_theme_constant_override("separation", 8)
+	topr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(topr)
+	var clock := PanelContainer.new()
+	clock.theme_type_variation = "Chip"
+	clock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	topr.add_child(clock)
+	phase_box = HBoxContainer.new()
+	phase_box.add_theme_constant_override("separation", 8)
+	clock.add_child(phase_box)
+	clock_lbl = _label("День 1 · 08:00", 18, C_TEXT, f_title)
+	clock_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	phase_box.add_child(clock_lbl)
+	minimap = Control.new()
+	minimap.custom_minimum_size = Vector2(210, 210)
+	minimap.clip_contents = true
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.draw.connect(_draw_minimap)
+	topr.add_child(minimap)
+	var chips := HBoxContainer.new()
+	chips.alignment = BoxContainer.ALIGNMENT_END
+	chips.add_theme_constant_override("separation", 8)
+	chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	topr.add_child(chips)
+	save_box = HBoxContainer.new()
+	save_box.add_theme_constant_override("separation", 4)
+	save_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	save_box.visible = false
+	chips.add_child(save_box)
+	save_box.add_child(Icons.rect("ui_save", 22))
+	save_box.add_child(_label("Сохранено", 14, C_DIM, f_bold, true))
+	var sc := PanelContainer.new()
+	sc.theme_type_variation = "Chip"
+	sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sc.tooltip_text = "Ржавые компоненты"
+	chips.add_child(sc)
+	var srow := HBoxContainer.new()
+	srow.add_theme_constant_override("separation", 6)
+	sc.add_child(srow)
+	srow.add_child(Icons.rect("scrap", 26, C_ACC))
+	scrap_lbl = _label("0", 18, C_ACC, f_title)
+	scrap_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	srow.add_child(scrap_lbl)
+
+	# левый низ: сообщения над показателями
+	msg_box = VBoxContainer.new()
+	msg_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	msg_box.position = Vector2(20, -420)
+	msg_box.size = Vector2(560, 250)
+	msg_box.alignment = BoxContainer.ALIGNMENT_END
+	msg_box.add_theme_constant_override("separation", 4)
+	msg_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(msg_box)
+
+	var vit := VBoxContainer.new()
+	vit.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	vit.position = Vector2(20, -150)
+	vit.size = Vector2(250, 130)
+	vit.alignment = BoxContainer.ALIGNMENT_END
+	vit.add_theme_constant_override("separation", 7)
+	vit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(vit)
+	for def in VITALS:
 		var row := HBoxContainer.new()
-		sv.add_child(row)
-		row.add_child(Icons.rect(def[3], 22, def[2]))
-		var l := _label(def[1], 14, C_DIM)
-		l.custom_minimum_size = Vector2(96, 0)
-		row.add_child(l)
+		row.add_theme_constant_override("separation", 8)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vit.add_child(row)
+		var ic := Icons.rect(def[3], 26, def[2])
+		row.add_child(ic)
 		var pb := ProgressBar.new()
 		pb.max_value = 100
 		pb.show_percentage = false
-		pb.custom_minimum_size = Vector2(130, 14)
+		pb.custom_minimum_size = Vector2(160, 8)
 		pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		pb.add_theme_stylebox_override("background", _sb(Color(0.15, 0.15, 0.15, 0.9), 3))
-		var fill := _sb(def[2], 3)
-		fill.content_margin_top = 0
-		fill.content_margin_bottom = 0
-		pb.add_theme_stylebox_override("fill", fill)
+		var bgs := _sb(Color(0, 0, 0, 0.45), 4, Color(1, 1, 1, 0.06), 1, 0)
+		bgs.content_margin_left = 0
+		bgs.content_margin_right = 0
+		pb.add_theme_stylebox_override("background", bgs)
+		var fs := _sb(def[2], 4, Color.TRANSPARENT, 0, 0)
+		fs.content_margin_left = 0
+		fs.content_margin_right = 0
+		pb.add_theme_stylebox_override("fill", fs)
 		pb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(pb)
-		bars[def[0]] = pb
+		var val := _label("100", 15, C_TEXT, f_bold, true)
+		val.custom_minimum_size = Vector2(34, 0)
+		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(val)
+		bars[def[0]] = {"row": row, "bar": pb, "val": val, "icon": ic, "color": def[2]}
 
-	var right := VBoxContainer.new()
-	right.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	right.position = Vector2(-280, -150)
-	right.custom_minimum_size = Vector2(260, 0)
-	right.alignment = BoxContainer.ALIGNMENT_END
-	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_root.add_child(right)
-	var srow := HBoxContainer.new()
-	srow.alignment = BoxContainer.ALIGNMENT_END
-	srow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right.add_child(srow)
-	srow.add_child(Icons.rect("scrap", 34, C_ACC))
-	scrap_lbl = _label("0", 24, C_ACC, true)
-	scrap_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	srow.add_child(scrap_lbl)
-	wname_lbl = _label("", 20, C_TEXT, true)
-	wname_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	right.add_child(wname_lbl)
-	wammo_lbl = _label("", 30, C_TEXT, true)
-	wammo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	right.add_child(wammo_lbl)
-
+	# низ по центру: хотбар
+	wname_lbl = _label("", 18, C_TEXT, f_title, true)
+	wname_lbl.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	wname_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	wname_lbl.position = Vector2(-200, -126)
+	wname_lbl.size = Vector2(400, 26)
+	hud_root.add_child(wname_lbl)
 	hotbar = HBoxContainer.new()
 	hotbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	hotbar.position = Vector2(-300, -64)
-	hotbar.size = Vector2(600, 50)
+	hotbar.position = Vector2(-237, -92)
+	hotbar.size = Vector2(474, 72)
 	hotbar.alignment = BoxContainer.ALIGNMENT_CENTER
-	hotbar.add_theme_constant_override("separation", 6)
+	hotbar.add_theme_constant_override("separation", 8)
 	hotbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_root.add_child(hotbar)
+	var slots := Items.WEAPONS.keys()
+	slots.sort_custom(func(a, b): return Items.WEAPONS[a]["slot"] < Items.WEAPONS[b]["slot"])
+	for wid in slots:
+		var pc := PanelContainer.new()
+		pc.custom_minimum_size = Vector2(72, 72)
+		pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hotbar.add_child(pc)
+		var holder := Control.new()
+		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pc.add_child(holder)
+		var num := _label(str(Items.WEAPONS[wid]["slot"]), 12, C_DIM, f_bold)
+		pc.add_child(num)
+		var am := _label("", 13, C_TEXT, f_bold, true)
+		am.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		am.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		pc.add_child(am)
+		hot_slots.append({"panel": pc, "holder": holder, "num": num, "ammo": am, "wid": wid, "shown": ""})
+
+	# правый низ: патроны
+	ammo_box = VBoxContainer.new()
+	ammo_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	ammo_box.position = Vector2(-250, -122)
+	ammo_box.size = Vector2(226, 100)
+	ammo_box.alignment = BoxContainer.ALIGNMENT_END
+	ammo_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(ammo_box)
+	var arow := HBoxContainer.new()
+	arow.alignment = BoxContainer.ALIGNMENT_END
+	arow.add_theme_constant_override("separation", 6)
+	arow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ammo_box.add_child(arow)
+	ammo_icon_holder = HBoxContainer.new()
+	ammo_icon_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	arow.add_child(ammo_icon_holder)
+	ammo_mag = _label("0", 44, C_TEXT, f_title, true)
+	arow.add_child(ammo_mag)
+	ammo_res = _label("/ 0", 20, C_DIM, f_title, true)
+	ammo_res.size_flags_vertical = Control.SIZE_SHRINK_END
+	arow.add_child(ammo_res)
+	reload_bar = ProgressBar.new()
+	reload_bar.show_percentage = false
+	reload_bar.custom_minimum_size = Vector2(140, 4)
+	reload_bar.size_flags_horizontal = Control.SIZE_SHRINK_END
+	reload_bar.add_theme_stylebox_override("background", _sb(Color(1, 1, 1, 0.1), 2, Color.TRANSPARENT, 0, 0))
+	reload_bar.add_theme_stylebox_override("fill", _sb(C_ACC, 2, Color.TRANSPARENT, 0, 0))
+	reload_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ammo_box.add_child(reload_bar)
 
 func _draw_crosshair() -> void:
-	var c := Color(1, 1, 1, 0.85)
-	var g := 4.0
-	var l := 9.0
-	crosshair.draw_line(Vector2(-g - l, 0), Vector2(-g, 0), c, 2.0)
-	crosshair.draw_line(Vector2(g, 0), Vector2(g + l, 0), c, 2.0)
-	crosshair.draw_line(Vector2(0, -g - l), Vector2(0, -g), c, 2.0)
-	crosshair.draw_line(Vector2(0, g), Vector2(0, g + l), c, 2.0)
+	var p = game.player
+	var spread := 0.0
+	if p != null:
+		spread = clampf(float(p.speed_now) / 7.0, 0.0, 1.0) * 6.0
+	var c := Color(1, 1, 1, 0.9)
+	var sh := Color(0, 0, 0, 0.45)
+	crosshair.draw_circle(Vector2.ZERO, 2.6, sh)
+	crosshair.draw_circle(Vector2.ZERO, 1.6, c)
+	var g := 7.0 + spread
+	var l := 6.0
+	for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		crosshair.draw_line(d * g, d * (g + l), sh, 3.5)
+		crosshair.draw_line(d * g, d * (g + l), c, 1.6)
 	if hit_t > 0.0:
-		var hc := Color(1, 0.2, 0.2, hit_t * 4.0) if hit_head else Color(1, 1, 1, hit_t * 4.0)
+		var hc := Color(1, 0.25, 0.2, hit_t * 4.0) if hit_head else Color(1, 1, 1, hit_t * 4.0)
 		for s in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-			crosshair.draw_line(s * 7.0, s * 15.0, hc, 2.5)
-
-const MON_ICONS := {
-	"wreck": ["⚓", Color(0.9, 0.9, 0.9)], "village": ["⌂", Color(0.5, 1.0, 0.5)], "bandit_base": ["☠", Color(1.0, 0.35, 0.3)],
-	"lighthouse": ["♜", Color(1.0, 0.95, 0.6)], "radio": ["⚡", Color(1.0, 0.8, 0.4)], "military": ["✪", Color(0.7, 0.85, 0.5)],
-	"ruins": ["▙", Color(0.85, 0.75, 0.6)], "plane": ["✈", Color(0.8, 0.9, 1.0)],
-}
+			crosshair.draw_line(s * 8.0, s * 15.0, hc, 2.5)
 
 func _w2map(p: Vector3) -> Vector2:
 	return Vector2((p.x + Terrain.WORLD_SIZE / 2.0) / Terrain.WORLD_SIZE * 512.0, (p.z + Terrain.WORLD_SIZE / 2.0) / Terrain.WORLD_SIZE * 512.0)
 
 func _draw_minimap() -> void:
+	var sz := minimap.size
+	minimap.draw_style_box(_sb(Color(0.03, 0.12, 0.18, 0.9), 12, Color.TRANSPARENT, 0, 0), Rect2(Vector2.ZERO, sz))
 	if map_tex == null or game.player == null:
 		return
-	var sz := minimap.size
 	var pp: Vector3 = game.player.position
 	var mp := _w2map(pp)
 	var span := 110.0
 	var src := Rect2(mp - Vector2(span, span) / 2.0, Vector2(span, span))
-	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.08, 0.2, 0.3))
-	minimap.draw_texture_rect_region(map_tex, Rect2(Vector2.ZERO, sz), src)
-	var k := sz.x / span
+	var inner := Rect2(Vector2(3, 3), sz - Vector2(6, 6))
+	minimap.draw_texture_rect_region(map_tex, inner, src, Color(1, 1, 1, 0.95))
+	var k := inner.size.x / span
 	for m in game.world.monuments:
-		var q := (_w2map(Vector3(m["x"], 0, m["z"])) - src.position) * k
+		var q := inner.position + (_w2map(Vector3(m["x"], 0, m["z"])) - src.position) * k
 		if q.x < -10 or q.y < -10 or q.x > sz.x + 10 or q.y > sz.y + 10:
 			continue
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
-		minimap.draw_circle(q, 11, Color(0, 0, 0, 0.45))
-		if not Icons.draw_at(minimap, "map_" + String(m["type"]), q, 24.0):
+		minimap.draw_circle(q, 13, Color(0, 0, 0, 0.4))
+		if not Icons.draw_at(minimap, "map_" + String(m["type"]), q, 26.0):
 			minimap.draw_string(font, q + Vector2(-7, 6), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 14, 15, ic[1])
 	_draw_arrow(minimap, sz / 2.0, game.player.yaw, 8.0)
-	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.45, 0.38, 0.28), false, 2.0)
+	# рамка со скруглением поверх (углы закрываются цветом рамки)
+	minimap.draw_style_box(_sb(Color.TRANSPARENT, 12, Color(0.05, 0.055, 0.06, 0.95), 4, 0), Rect2(Vector2(-1, -1), sz + Vector2(2, 2)))
+	minimap.draw_style_box(_sb(Color.TRANSPARENT, 12, Color(1, 1, 1, 0.1), 1, 0), Rect2(Vector2(2, 2), sz - Vector2(4, 4)))
 
 func _draw_arrow(c: Control, at: Vector2, yaw: float, s: float) -> void:
-	if Icons.draw_at(c, "map_player", at, s * 3.0, -yaw):
+	if Icons.draw_at(c, "map_player", at, s * 3.2, -yaw):
 		return
 	var f := Vector2(-sin(yaw), -cos(yaw))
 	var r := Vector2(-f.y, f.x)
 	var pts := PackedVector2Array([at + f * s * 1.4, at - f * s * 0.8 + r * s * 0.9, at - f * s * 0.3, at - f * s * 0.8 - r * s * 0.9])
-	c.draw_colored_polygon(pts, Color(1, 0.9, 0.3))
+	c.draw_colored_polygon(pts, C_ACC)
 	c.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0, 0, 0), 1.5)
 
 func _draw_compass() -> void:
-	if game.player == null:
+	if game.player == null or game.world == null:
 		return
 	var w := compass.size.x
-	compass.draw_rect(Rect2(Vector2.ZERO, compass.size), Color(0, 0, 0, 0.35))
+	var cy := 14.0
 	var heading := fposmod(rad_to_deg(-game.player.yaw), 360.0)
 	var names := {0: "С", 45: "СВ", 90: "В", 135: "ЮВ", 180: "Ю", 225: "ЮЗ", 270: "З", 315: "СЗ"}
+	var fov := 75.0
 	for deg in range(0, 360, 15):
 		var d := wrapf(float(deg) - heading, -180.0, 180.0)
-		if absf(d) > 70.0:
+		if absf(d) > fov:
 			continue
-		var x := w / 2.0 + d / 70.0 * (w / 2.0)
+		var x := w / 2.0 + d / fov * (w / 2.0)
+		var a := 1.0 - pow(absf(d) / fov, 2.0)
 		if names.has(deg):
 			var col := C_ACC if deg == 0 else C_TEXT
-			compass.draw_string(font, Vector2(x - 20, 22), names[deg], HORIZONTAL_ALIGNMENT_CENTER, 40, 16, col)
+			var big: bool = deg % 90 == 0
+			compass.draw_string_outline(f_title, Vector2(x - 20, cy + 7), names[deg], HORIZONTAL_ALIGNMENT_CENTER, 40, 18 if big else 14, 4, Color(0, 0, 0, 0.5 * a))
+			compass.draw_string(f_title, Vector2(x - 20, cy + 7), names[deg], HORIZONTAL_ALIGNMENT_CENTER, 40, 18 if big else 14, Color(col, a))
 		else:
-			compass.draw_line(Vector2(x, 20), Vector2(x, 28), Color(1, 1, 1, 0.5), 1.0)
-	compass.draw_line(Vector2(w / 2.0, 0), Vector2(w / 2.0, 6), C_ACC, 2.0)
+			compass.draw_line(Vector2(x, cy - 3), Vector2(x, cy + 4), Color(1, 1, 1, 0.45 * a), 1.5)
+	# монументы на компасе (в пределах 300 м)
+	var pp: Vector3 = game.player.position
+	for m in game.world.monuments:
+		var dx: float = float(m["x"]) - pp.x
+		var dz: float = float(m["z"]) - pp.z
+		var dist := sqrt(dx * dx + dz * dz)
+		if dist > 300.0 or dist < 25.0:
+			continue
+		var hb := fposmod(rad_to_deg(-atan2(-dx, -dz)), 360.0)
+		var d := wrapf(hb - heading, -180.0, 180.0)
+		if absf(d) > fov:
+			continue
+		var x := w / 2.0 + d / fov * (w / 2.0)
+		var a := 1.0 - pow(absf(d) / fov, 2.0)
+		var at := Vector2(x, cy + 22)
+		if not Icons.draw_at(compass, "map_" + String(m["type"]), at, 20.0):
+			var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
+			compass.draw_string(font, at + Vector2(-8, 6), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 16, 14, Color(ic[1], a))
+		compass.draw_string_outline(f_bold, at + Vector2(-30, 22), "%d м" % int(dist), HORIZONTAL_ALIGNMENT_CENTER, 60, 11, 3, Color(0, 0, 0, 0.6 * a))
+		compass.draw_string(f_bold, at + Vector2(-30, 22), "%d м" % int(dist), HORIZONTAL_ALIGNMENT_CENTER, 60, 11, Color(1, 1, 1, 0.75 * a))
+	var mid := Vector2(w / 2.0, cy - 9)
+	compass.draw_colored_polygon(PackedVector2Array([mid + Vector2(-5, -4), mid + Vector2(5, -4), mid + Vector2(0, 3)]), C_ACC)
 
 func message(text: String, kind: String = "info") -> void:
 	var col := C_TEXT
+	var stripe := Color(1, 1, 1, 0.35)
 	match kind:
-		"good": col = C_GOOD
-		"warn": col = C_WARN
+		"good":
+			col = Color(0.85, 0.97, 0.8)
+			stripe = C_GOOD
+		"warn":
+			col = Color(1.0, 0.86, 0.82)
+			stripe = C_WARN
+	var pc := PanelContainer.new()
+	var sb := _sb(Color(0.04, 0.045, 0.05, 0.66), 6, Color.TRANSPARENT, 0, 5)
+	sb.border_color = stripe
+	sb.border_width_left = 3
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pc.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var l := RichTextLabel.new()
 	l.bbcode_enabled = true
 	l.fit_content = true
 	l.scroll_active = false
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size = Vector2(600, 0)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_font_size_override("normal_font_size", 18)
+	l.add_theme_font_override("normal_font", f_body)
+	l.add_theme_font_size_override("normal_font_size", 16)
 	l.add_theme_color_override("default_color", col)
-	l.add_theme_constant_override("outline_size", 4)
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	l.text = Icons.rich(text, 22)
-	l.set_meta("t", 6.0)
-	msg_box.add_child(l)
-	while msg_box.get_child_count() > 6:
+	l.text = Icons.rich(text, 20)
+	# ширина по тексту (до 540 px), длинные строки переносятся
+	var w := f_body.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 30.0
+	if w > 540.0:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size = Vector2(540, 0)
+	else:
+		l.custom_minimum_size = Vector2(w, 0)
+	pc.add_child(l)
+	pc.set_meta("t", 6.0)
+	msg_box.add_child(pc)
+	while msg_box.get_child_count() > 5:
 		var c := msg_box.get_child(0)
 		msg_box.remove_child(c)
 		c.queue_free()
@@ -438,69 +743,108 @@ func flash_near_miss() -> void:
 	nearmiss_t = 0.15
 
 func set_prompt(t: String) -> void:
-	prompt_lbl.text = t
+	if t == _last_prompt:
+		return
+	_last_prompt = t
+	var has_key := t.begins_with("[E]")
+	prompt_key.visible = has_key
+	var txt := t.substr(4) if has_key else t
+	prompt_lbl.text = txt
+	prompt_lbl.add_theme_color_override("font_color", C_TEXT if has_key else C_DIM)
+	prompt_box.visible = t != ""
 
 func update_hotbar() -> void:
 	if hotbar == null or game.player == null:
 		return
 	var p = game.player
-	for c in hotbar.get_children():
-		hotbar.remove_child(c)
-		c.queue_free()
-	for wid in p.sorted_weapons():
-		var def: Dictionary = Items.WEAPONS[wid]
-		var pc := PanelContainer.new()
+	for s in hot_slots:
+		var wid: String = s["wid"]
+		var owned: bool = p.weapons.has(wid)
 		var active: bool = wid == p.weapon
-		pc.add_theme_stylebox_override("panel", _sb(Color(0.3, 0.24, 0.14, 0.9) if active else Color(0.08, 0.08, 0.07, 0.7), 6, C_ACC if active else Color(0.3, 0.27, 0.22), 2))
-		pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var hb := HBoxContainer.new()
-		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hb.add_theme_constant_override("separation", 4)
-		pc.add_child(hb)
-		hb.add_child(_label(str(def["slot"]), 13, C_ACC if active else C_DIM))
-		if Icons.has(wid):
-			var ic := Icons.rect(wid, 40)
-			ic.modulate = Color.WHITE if active else Color(0.75, 0.75, 0.75, 0.8)
-			hb.add_child(ic)
-			pc.tooltip_text = def["name"]
-		else:
-			hb.add_child(_label(def["name"], 14, C_TEXT if active else C_DIM))
-		hotbar.add_child(pc)
-	scrap_lbl.text = str(p.count("scrap"))
+		var pc: PanelContainer = s["panel"]
+		pc.add_theme_stylebox_override("panel", _sb(Color(0.13, 0.12, 0.1, 0.9) if active else Color(0.05, 0.055, 0.06, 0.62 if owned else 0.35), 10, C_ACC if active else C_FAINT, 2 if active else 1, 4))
+		var key := "%s|%s" % [owned, active]
+		if s["shown"] != key:
+			s["shown"] = key
+			var holder: Control = s["holder"]
+			for c in holder.get_children():
+				c.queue_free()
+			if owned:
+				var ic := Icons.rect(wid, 52)
+				ic.position = Vector2(2, 6)
+				ic.size = Vector2(52, 52)
+				ic.modulate = Color.WHITE if active else Color(0.82, 0.82, 0.82, 0.85)
+				holder.add_child(ic)
+				pc.tooltip_text = Items.WEAPONS[wid]["name"]
+			(s["num"] as Label).add_theme_color_override("font_color", C_ACC if active else (C_DIM if owned else Color(1, 1, 1, 0.18)))
+	if p.weapon != _last_weapon:
+		_last_weapon = p.weapon
+		wname_lbl.text = Items.WEAPONS[p.weapon]["name"]
+		wname_t = 2.0
 
 func update_hud(dt: float) -> void:
 	var p = game.player
-	bars["hp"].value = p.hp
-	bars["food"].value = p.food
-	bars["water"].value = p.water
-	bars["stamina"].value = p.stamina
+	pulse += dt
+	var vals := {"hp": float(p.hp), "food": float(p.food), "water": float(p.water), "stamina": float(p.stamina)}
+	for k in bars:
+		var b: Dictionary = bars[k]
+		var v: float = vals[k]
+		(b["bar"] as ProgressBar).value = v
+		(b["val"] as Label).text = str(int(ceil(v)))
+		var low: float = 30.0 if k == "hp" else 20.0
+		var row: Control = b["row"]
+		if k == "stamina":
+			row.modulate.a = move_toward(row.modulate.a, 1.0 if v < 98.0 else 0.0, dt * 3.0)
+		elif v < low:
+			row.modulate = Color(1, 1, 1, 0.55 + 0.45 * absf(sin(pulse * 5.0)))
+		else:
+			row.modulate = Color.WHITE
 	var hr: float = game.hour
-	clock_lbl.text = "День %d   %02d:%02d" % [game.day, int(hr), int(fmod(hr, 1.0) * 60.0)]
+	clock_lbl.text = "День %d · %02d:%02d" % [game.day, int(hr), int(fmod(hr, 1.0) * 60.0)]
 	var night: bool = game.is_night()
-	phase_lbl.text = "☾" if night else "☀"
+	var pid := "ui_night" if night else "ui_day"
+	if phase_icon == null or phase_icon.get_meta("id", "") != pid:
+		if phase_icon != null:
+			phase_icon.queue_free()
+		phase_icon = Icons.rect(pid, 26, C_ACC)
+		phase_icon.set_meta("id", pid)
+		phase_box.add_child(phase_icon)
 	if not night and hr > 18.5 and hr < 20.3:
-		nightwarn_lbl.text = "Скоро ночь — найдите укрытие!"
+		nightwarn_lbl.text = "Скоро ночь — найдите укрытие"
 	elif night and (hr < 5.6 and hr > 4.6):
-		nightwarn_lbl.text = "Скоро рассвет..."
+		nightwarn_lbl.text = "Скоро рассвет"
 	else:
 		nightwarn_lbl.text = ""
+	nightwarn_lbl.modulate.a = 0.6 + 0.4 * absf(sin(pulse * 2.0))
 	var def: Dictionary = Items.WEAPONS[p.weapon]
-	wname_lbl.text = def["name"]
 	if def["melee"]:
-		wammo_lbl.text = ""
+		ammo_box.visible = false
 	else:
-		var txt := "%d / %d" % [p.mag[p.weapon], p.count(def["ammo"])]
+		ammo_box.visible = true
+		ammo_mag.text = str(p.mag[p.weapon])
+		ammo_res.text = "/ %d" % p.count(def["ammo"])
+		ammo_mag.add_theme_color_override("font_color", C_WARN if int(p.mag[p.weapon]) == 0 else C_TEXT)
+		if ammo_icon_holder.get_meta("id", "") != def["ammo"]:
+			ammo_icon_holder.set_meta("id", def["ammo"])
+			for c in ammo_icon_holder.get_children():
+				c.queue_free()
+			ammo_icon_holder.add_child(Icons.rect(def["ammo"], 40))
 		if p.reloading > 0.0:
-			txt = "перезарядка..."
-		wammo_lbl.text = txt
+			reload_bar.visible = true
+			reload_bar.value = 100.0 * (1.0 - float(p.reloading) / float(def["reload"]))
+		else:
+			reload_bar.visible = false
+	for s in hot_slots:
+		var wid: String = s["wid"]
+		var wd: Dictionary = Items.WEAPONS[wid]
+		var am: Label = s["ammo"]
+		am.text = "" if wd["melee"] or not p.weapons.has(wid) else str(p.mag[wid])
 	scrap_lbl.text = str(p.count("scrap"))
 	var st: float = game.save_msg_t
 	save_box.visible = st > 0.0
 	save_box.modulate.a = clampf(st, 0.0, 1.0)
-	var ptex := Icons.tex("ui_night" if game.is_night() else "ui_day")
-	phase_icon.texture = ptex
-	phase_icon.visible = ptex != null
-	phase_lbl.visible = ptex == null
+	wname_t = maxf(0.0, wname_t - dt)
+	wname_lbl.modulate.a = clampf(wname_t, 0.0, 1.0)
 	for c in msg_box.get_children():
 		var t: float = c.get_meta("t") - dt
 		c.set_meta("t", t)
@@ -510,8 +854,10 @@ func update_hud(dt: float) -> void:
 			c.queue_free()
 	hit_t = maxf(0.0, hit_t - dt)
 	hurt_v = maxf(0.0, hurt_v - dt * 0.8)
-	var low := clampf((35.0 - p.hp) / 35.0, 0.0, 1.0) * 0.6
-	(vignette.material as ShaderMaterial).set_shader_parameter("amount", maxf(hurt_v, low))
+	var low_hp := clampf((35.0 - float(p.hp)) / 35.0, 0.0, 1.0) * (0.45 + 0.15 * sin(pulse * 4.0))
+	var vmat := vignette.material as ShaderMaterial
+	vmat.set_shader_parameter("amount", maxf(hurt_v, low_hp))
+	vmat.set_shader_parameter("base", 0.35)
 	nearmiss_t = maxf(0.0, nearmiss_t - dt)
 	nearmiss.color = Color(1, 1, 1, nearmiss_t * 0.6)
 	crosshair.queue_redraw()
@@ -527,6 +873,7 @@ func open_panel(name: String) -> void:
 	panel = name
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_prompt("")
+	crosshair.visible = false
 
 func close_panel(force: bool = false) -> void:
 	if panel == "death" and not force:
@@ -534,164 +881,374 @@ func close_panel(force: bool = false) -> void:
 	for k in panels:
 		panels[k].visible = false
 	panel = ""
+	crosshair.visible = true
 	if game.running and game.player and game.player.alive:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+# ---------------- главное меню ----------------
 func _build_menu() -> void:
-	var s := _screen("menu", 0.35)
-	var vb := _window(s, "Выживание на острове", Vector2(560, 0), false)
-	vb.add_child(_label("Вы — единственный выживший после кораблекрушения.\nКаждую ночь из земли лезут мертвецы. Продержитесь как можно дольше.", 16, C_DIM))
-	menu_continue = _button("Продолжить", func(): game.continue_game(), 24)
-	vb.add_child(menu_continue)
+	var s := _screen("menu", 0.0)
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = """shader_type canvas_item;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void fragment(){
+	vec2 uv = UV;
+	vec3 top = vec3(0.03, 0.07, 0.10);
+	vec3 bot = vec3(0.10, 0.06, 0.04);
+	vec3 c = mix(top, bot, smoothstep(0.2, 1.0, uv.y));
+	// тёплое зарево у горизонта справа
+	c += vec3(0.45, 0.2, 0.05) * pow(max(0.0, 1.0 - distance(uv, vec2(0.78, 0.72)) * 1.6), 3.0) * 0.6;
+	// звёзды
+	vec2 g = floor(uv * vec2(160.0, 90.0));
+	float st = step(0.996, hash(g)) * (1.0 - uv.y) * (0.5 + 0.5 * sin(TIME * 2.0 + hash(g) * 30.0));
+	c += vec3(st) * 0.8;
+	// силуэт острова
+	float x = uv.x;
+	float h = 0.74 - 0.10 * exp(-pow((x - 0.7) * 4.0, 2.0)) - 0.05 * exp(-pow((x - 0.88) * 7.0, 2.0)) + 0.01 * sin(x * 40.0);
+	c = mix(c, vec3(0.015, 0.02, 0.022), smoothstep(h, h + 0.003, uv.y));
+	// вода
+	float sea = 0.8;
+	if (uv.y > sea) { c = mix(vec3(0.02, 0.05, 0.07), vec3(0.01, 0.02, 0.03), (uv.y - sea) * 4.0) + vec3(0.3, 0.15, 0.05) * 0.15 * sin(uv.y * 300.0 + TIME) * (1.0 - abs(uv.x - 0.75) * 3.0); }
+	// виньетка
+	c *= 1.0 - 0.55 * pow(distance(uv, vec2(0.5)), 2.0);
+	COLOR = vec4(c, 1.0);
+}"""
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	bg.material = mat
+	s.add_child(bg)
+
+	var left := VBoxContainer.new()
+	left.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	left.position = Vector2(110, 0)
+	left.custom_minimum_size = Vector2(520, 0)
+	left.alignment = BoxContainer.ALIGNMENT_CENTER
+	left.add_theme_constant_override("separation", 6)
+	s.add_child(left)
+	var t1 := _label("ВЫЖИВАНИЕ", 70, C_TEXT, f_title, true)
+	left.add_child(t1)
+	var t2 := _label("НА ОСТРОВЕ", 40, C_ACC, f_title, true)
+	left.add_child(t2)
+	left.add_child(_label("Каждую ночь из земли встают мертвецы. Продержитесь.", 17, C_DIM))
+	left.add_child(_gap(30))
+	menu_continue = _button("Продолжить", Callable(game, "continue_game"), 26, "MenuItem")
+	menu_continue.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	left.add_child(menu_continue)
 	menu_save_info = _label("", 14, C_DIM)
-	vb.add_child(menu_save_info)
-	vb.add_child(_button("Новая игра", func(): game.start_game(), 22))
-	menu_new_note = _label("Новая игра перезапишет сохранение при первом автосохранении.", 13, C_WARN)
-	vb.add_child(menu_new_note)
+	menu_save_info.custom_minimum_size = Vector2(0, 0)
+	var info_pad := MarginContainer.new()
+	info_pad.add_theme_constant_override("margin_left", 21)
+	info_pad.add_child(menu_save_info)
+	info_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left.add_child(info_pad)
+	menu_save_info.set_meta("pad", info_pad)
+	for e in [["new", "Новая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
+		var b := _button(e[1], _menu_card.bind(e[0]), 26, "MenuItem")
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		left.add_child(b)
+	var qb := _button("Выход", Callable(game.get_tree(), "quit"), 26, "MenuItem")
+	qb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	left.add_child(qb)
+	left.add_child(_gap(18))
+	loading_lbl = _label("", 20, C_ACC, f_title)
+	left.add_child(loading_lbl)
+
+	var ver := _label("v%s" % ProjectSettings.get_setting("application/config/version", ""), 13, Color(1, 1, 1, 0.25))
+	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	ver.position = Vector2(-80, -34)
+	s.add_child(ver)
+
+	# правые карточки: новая игра / настройки / управление
+	var holder := Control.new()
+	holder.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	holder.position = Vector2(-640, -250)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	s.add_child(holder)
+
+	var cn := _menu_card_panel(holder, "new", "Новый остров")
+	cn.add_child(_label("Сид острова — одинаковый сид даёт одинаковый остров.", 15, C_DIM))
 	var row := HBoxContainer.new()
-	vb.add_child(row)
-	row.add_child(_label("Сид острова:", 16))
+	row.add_theme_constant_override("separation", 8)
+	cn.add_child(row)
 	menu_seed = LineEdit.new()
 	menu_seed.text = str(randi() % 99999)
 	menu_seed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_seed.add_theme_font_override("font", f_title)
+	menu_seed.add_theme_font_size_override("font_size", 22)
 	row.add_child(menu_seed)
-	var dice := _button("🎲", func(): menu_seed.text = str(randi() % 99999))
+	var dice := _button("🎲", _random_seed, 20)
+	dice.tooltip_text = "Случайный сид"
+	dice.custom_minimum_size = Vector2(52, 0)
 	if Icons.has("ui_dice"):
 		dice.text = ""
-		Icons.set_button(dice, "ui_dice", 26)
+		Icons.set_button(dice, "ui_dice", 30)
+		dice.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(dice)
+	menu_new_note = _label("Текущее сохранение будет перезаписано при первом автосохранении.", 14, C_WARN)
+	menu_new_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cn.add_child(menu_new_note)
+	var start := _button("Начать", Callable(game, "start_game"), 22, "Primary")
+	cn.add_child(start)
+
+	var cs := _menu_card_panel(holder, "settings", "Настройки")
 	var grid := GridContainer.new()
 	grid.columns = 2
-	vb.add_child(grid)
+	grid.add_theme_constant_override("h_separation", 20)
+	grid.add_theme_constant_override("v_separation", 16)
+	cs.add_child(grid)
 	grid.add_child(_label("Чувствительность мыши", 16))
 	menu_sens = HSlider.new()
 	menu_sens.min_value = 0.3
 	menu_sens.max_value = 3.0
 	menu_sens.step = 0.1
-	menu_sens.custom_minimum_size = Vector2(220, 24)
-	menu_sens.value_changed.connect(func(_v): game.save_settings())
+	menu_sens.custom_minimum_size = Vector2(240, 24)
+	menu_sens.value_changed.connect(_settings_changed)
 	grid.add_child(menu_sens)
 	grid.add_child(_label("Громкость", 16))
 	menu_vol = HSlider.new()
 	menu_vol.min_value = 0.0
 	menu_vol.max_value = 1.0
 	menu_vol.step = 0.05
-	menu_vol.custom_minimum_size = Vector2(220, 24)
-	menu_vol.value_changed.connect(func(_v): game.save_settings())
+	menu_vol.custom_minimum_size = Vector2(240, 24)
+	menu_vol.value_changed.connect(_settings_changed)
 	grid.add_child(menu_vol)
 	grid.add_child(_label("Качество графики", 16))
 	menu_quality = OptionButton.new()
 	menu_quality.add_item("Низкое")
 	menu_quality.add_item("Среднее")
 	menu_quality.add_item("Высокое")
-	menu_quality.item_selected.connect(func(_i): game.save_settings())
+	menu_quality.item_selected.connect(_quality_changed)
 	grid.add_child(menu_quality)
-	vb.add_child(_label("Управление: WASD — ходьба, Shift — бег, Ctrl/C — присесть, Пробел — прыжок,\nЛКМ — атака, R — перезарядка, E — действие, F — фонарик, 1–6 / колесо — оружие,\nH — лечение, Q — поесть, V — попить, Tab/I — инвентарь, M — карта, Esc — пауза,\nF5 — сохранить, F9 — загрузить (автосохранение каждые 2 минуты и на рассвете)", 13, C_DIM))
-	loading_lbl = _label("", 20, C_ACC)
-	vb.add_child(loading_lbl)
-	vb.add_child(_button("Выход", func(): game.get_tree().quit()))
 
+	var cc := _menu_card_panel(holder, "controls", "Управление")
+	var kg := GridContainer.new()
+	kg.columns = 2
+	kg.add_theme_constant_override("h_separation", 18)
+	kg.add_theme_constant_override("v_separation", 7)
+	cc.add_child(kg)
+	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "атака"], ["R", "перезарядка"],
+			["E", "действие"], ["F", "фонарик"], ["1–6, колесо", "оружие"], ["H / Q / V", "лечение / еда / вода"],
+			["Tab / I", "инвентарь"], ["M", "карта"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
+		kg.add_child(_keycap(kv[0]))
+		kg.add_child(_label(kv[1], 16, C_DIM))
+	_menu_card("new")
+
+func _keycap(t: String) -> Control:
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", _sb(Color(1, 1, 1, 0.08), 5, Color(1, 1, 1, 0.14), 1, 3))
+	pc.size_flags_horizontal = Control.SIZE_SHRINK_END
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pc.add_child(_label(t, 14, C_TEXT, f_bold))
+	return pc
+
+func _menu_card_panel(holder: Control, id: String, title: String) -> VBoxContainer:
+	var pc := PanelContainer.new()
+	pc.custom_minimum_size = Vector2(500, 0)
+	holder.add_child(pc)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 14)
+	pc.add_child(vb)
+	vb.add_child(_label(title, 24, C_TEXT, f_title))
+	vb.add_child(_sep())
+	menu_cards[id] = pc
+	return vb
+
+func _menu_card(id: String) -> void:
+	for k in menu_cards:
+		(menu_cards[k] as Control).visible = k == id
+
+func _random_seed() -> void:
+	menu_seed.text = str(randi() % 99999)
+
+func _settings_changed(_v: float) -> void:
+	game.save_settings()
+
+func _quality_changed(_i: int) -> void:
+	game.save_settings()
+
+# ---------------- пауза ----------------
 func _build_pause() -> void:
-	var s := _screen("pause")
-	var vb := _window(s, "Пауза", Vector2(380, 0), false)
-	vb.add_child(_button("Продолжить", func(): close_panel(), 22))
-	vb.add_child(_button("Сохранить игру  (F5)", func(): game.save_game(true)))
-	vb.add_child(_button("Загрузить сохранение  (F9)", func(): game.continue_game()))
-	vb.add_child(_button("Сохранить и выйти в меню", func(): game.back_to_menu()))
-	vb.add_child(_button("Сохранить и выйти из игры", func(): game.quit_game()))
+	var s := _screen("pause", 0.6)
+	var vb := _window(s, "Пауза", Vector2(420, 0), false)
+	vb.add_child(_button("Продолжить", close_panel.bind(false), 20, "Primary"))
+	vb.add_child(_gap(4))
+	for e in [["Сохранить игру", "F5", "save"], ["Загрузить сохранение", "F9", "load"], ["Карта", "M", "map"], ["Инвентарь", "Tab", "inv"]]:
+		var b := _button(e[0], _pause_action.bind(e[2]), 17)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var kc := _keycap(e[1])
+		kc.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+		kc.position = Vector2(-56, -13)
+		b.add_child(kc)
+		vb.add_child(b)
+	vb.add_child(_sep())
+	vb.add_child(_button("Сохранить и выйти в меню", Callable(game, "back_to_menu"), 16))
+	vb.add_child(_button("Сохранить и выйти из игры", Callable(game, "quit_game"), 16))
 
+func _pause_action(a: String) -> void:
+	match a:
+		"save":
+			game.save_game(true)
+		"load":
+			game.continue_game()
+		"map":
+			open_map()
+		"inv":
+			open_inventory()
+
+# ---------------- инвентарь ----------------
 func _build_inventory() -> void:
 	var s := _screen("inventory")
-	var vb := _window(s, "Инвентарь", Vector2(860, 520))
+	var vb := _window(s, "Инвентарь", Vector2(900, 0))
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 20)
-	hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hb.add_theme_constant_override("separation", 22)
 	vb.add_child(hb)
 	var left := VBoxContainer.new()
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", 10)
 	hb.add_child(left)
-	left.add_child(_label("Предметы (клик — использовать)", 16, C_DIM))
-	var sc := ScrollContainer.new()
-	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sc.custom_minimum_size = Vector2(500, 420)
-	left.add_child(sc)
-	inv_items = GridContainer.new()
-	inv_items.columns = 2
-	inv_items.add_theme_constant_override("h_separation", 6)
-	inv_items.add_theme_constant_override("v_separation", 6)
-	sc.add_child(inv_items)
-	var right := VBoxContainer.new()
-	right.custom_minimum_size = Vector2(300, 0)
-	hb.add_child(right)
-	right.add_child(_label("Оружие (клик — взять)", 16, C_DIM))
-	inv_weapons = VBoxContainer.new()
-	right.add_child(inv_weapons)
-	right.add_child(_label("Статистика", 16, C_DIM))
-	inv_stats = VBoxContainer.new()
-	right.add_child(inv_stats)
+	left.add_child(_label("ОРУЖИЕ", 13, C_DIM, f_bold))
+	inv_weapons = HBoxContainer.new()
+	inv_weapons.add_theme_constant_override("separation", 8)
+	left.add_child(inv_weapons)
+	left.add_child(_gap(4))
+	left.add_child(_label("ПРЕДМЕТЫ", 13, C_DIM, f_bold))
+	inv_grid = GridContainer.new()
+	inv_grid.columns = 6
+	inv_grid.add_theme_constant_override("h_separation", 8)
+	inv_grid.add_theme_constant_override("v_separation", 8)
+	left.add_child(inv_grid)
+	inv_stats = _label("", 14, C_DIM)
+	left.add_child(_gap(4))
+	left.add_child(inv_stats)
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	card.custom_minimum_size = Vector2(300, 380)
+	hb.add_child(card)
+	inv_detail = VBoxContainer.new()
+	inv_detail.add_theme_constant_override("separation", 10)
+	card.add_child(inv_detail)
 
 func open_inventory() -> void:
+	inv_sel = ""
 	refresh_inventory()
 	open_panel("inventory")
 
 func refresh_inventory() -> void:
 	var p = game.player
-	for c in inv_items.get_children():
+	for c in inv_grid.get_children():
 		c.queue_free()
 	for c in inv_weapons.get_children():
 		c.queue_free()
-	for c in inv_stats.get_children():
-		c.queue_free()
+	var slots := Items.WEAPONS.keys()
+	slots.sort_custom(func(a, b): return Items.WEAPONS[a]["slot"] < Items.WEAPONS[b]["slot"])
+	for wid in slots:
+		var owned: bool = p.weapons.has(wid)
+		var b := _slot(wid, 0, 76, _inv_select.bind("w:" + wid), wid == p.weapon)
+		b.disabled = not owned
+		if not owned:
+			b.modulate = Color(1, 1, 1, 0.25)
+		b.tooltip_text = Items.WEAPONS[wid]["name"]
+		inv_weapons.add_child(b)
+	var n := 0
 	for id in p.inv:
 		if not Items.ITEMS.has(id):
 			continue
-		var it: Dictionary = Items.ITEMS[id]
-		var use_cb := func() -> void:
-			if it.has("use"):
-				p.use_item(id)
-				refresh_inventory()
-		var b := _button("%s ×%d" % [it["name"], p.inv[id]], use_cb, 14)
-		if Icons.has(id):
-			Icons.set_button(b, id, 36)
-		else:
-			b.text = "%s %s" % [it["icon"], b.text]
-		b.tooltip_text = it["desc"]
-		b.custom_minimum_size = Vector2(245, 46)
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.clip_text = true
-		inv_items.add_child(b)
-	if p.inv.is_empty():
-		inv_items.add_child(_label("Пусто", 15, C_DIM))
-	for wid in p.sorted_weapons():
-		var def: Dictionary = Items.WEAPONS[wid]
-		var txt: String = "%d. %s" % [def["slot"], def["name"]]
-		if not def["melee"]:
-			txt += "  (%d/%d, запас %d)" % [p.mag[wid], def["mag"], p.count(def["ammo"])]
-		if wid == p.weapon:
-			txt = "▶ " + txt
-		var eq_cb := func() -> void:
-			p.set_weapon(wid)
-			refresh_inventory()
-		var wb := _button(txt, eq_cb, 14)
-		wb.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		Icons.set_button(wb, wid, 34)
-		inv_weapons.add_child(wb)
+		var b := _slot(id, int(p.inv[id]), 76, _inv_select.bind(id), inv_sel == id)
+		b.tooltip_text = Items.ITEMS[id]["name"]
+		inv_grid.add_child(b)
+		n += 1
+	# пустые ячейки — чтобы сетка выглядела цельно
+	for i in maxi(0, 18 - n):
+		var e := Panel.new()
+		e.custom_minimum_size = Vector2(76, 76)
+		e.add_theme_stylebox_override("panel", _sb(Color(1, 1, 1, 0.025), 10, Color(1, 1, 1, 0.04), 1, 0))
+		e.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inv_grid.add_child(e)
 	var st: Dictionary = game.stats
-	for line in ["Зомби убито: %d" % st["zombies"], "Бандитов убито: %d" % st["bandits"], "Спасено жителей: %d" % st["rescued"], "Броня: %s" % ("есть (−35% урона)" if p.has_armor() else "нет")]:
-		inv_stats.add_child(_label(line, 15))
+	inv_stats.text = "Зомби: %d   ·   Бандиты: %d   ·   Спасено жителей: %d   ·   Броня: %s" % [st["zombies"], st["bandits"], st["rescued"], "−35% урона" if p.has_armor() else "нет"]
+	_refresh_detail()
 
+func _inv_select(id: String) -> void:
+	var p = game.player
+	if id.begins_with("w:"):
+		var wid := id.substr(2)
+		if p.weapons.has(wid):
+			p.set_weapon(wid)
+	inv_sel = id
+	refresh_inventory()
+
+func _refresh_detail() -> void:
+	for c in inv_detail.get_children():
+		c.queue_free()
+	var p = game.player
+	var id := inv_sel
+	if id == "" or (not id.begins_with("w:") and not p.inv.has(id)):
+		id = "w:" + String(p.weapon)
+	var is_w := id.begins_with("w:")
+	var key := id.substr(2) if is_w else id
+	var center := CenterContainer.new()
+	center.add_child(Icons.rect(key, 120))
+	inv_detail.add_child(center)
+	if is_w:
+		var wd: Dictionary = Items.WEAPONS[key]
+		inv_detail.add_child(_label(wd["name"], 22, C_TEXT, f_title))
+		var desc: String = Items.ITEMS[key]["desc"] if Items.ITEMS.has(key) else "Всегда при себе."
+		var dl := _label(desc, 15, C_DIM)
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		inv_detail.add_child(dl)
+		inv_detail.add_child(_stat_row("Урон", "%d%s" % [int(wd["damage"]), " ×%d" % int(wd["pellets"]) if int(wd.get("pellets", 1)) > 1 else ""]))
+		inv_detail.add_child(_stat_row("Дальность", "%d м" % int(wd["range"])))
+		if not wd["melee"]:
+			inv_detail.add_child(_stat_row("Магазин", "%d / %d" % [p.mag[key], wd["mag"]]))
+			inv_detail.add_child(_stat_row("Патроны в запасе", str(p.count(wd["ammo"]))))
+		if key == p.weapon:
+			inv_detail.add_child(_label("В руках", 15, C_ACC, f_bold))
+	else:
+		var it: Dictionary = Items.ITEMS[key]
+		inv_detail.add_child(_label(it["name"], 22, C_TEXT, f_title))
+		var dl := _label(it["desc"], 15, C_DIM)
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		inv_detail.add_child(dl)
+		inv_detail.add_child(_stat_row("Количество", str(p.inv[key])))
+		inv_detail.add_child(_stat_row("Цена у торговца", "%d" % Items.sell_price_of(key, 1)))
+		if it.has("use"):
+			var u: Dictionary = it["use"]
+			var parts: Array = []
+			if u.has("hp"):
+				parts.append("+%d здоровья" % u["hp"])
+			if u.has("food"):
+				parts.append("+%d сытости" % u["food"])
+			if u.has("water"):
+				parts.append("+%d воды" % u["water"])
+			inv_detail.add_child(_label(", ".join(parts), 15, C_GOOD, f_bold))
+			inv_detail.add_child(_button("Использовать", _inv_use.bind(key), 18, "Primary"))
+
+func _stat_row(k: String, v: String) -> Control:
+	var hb := HBoxContainer.new()
+	var a := _label(k, 15, C_DIM)
+	a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(a)
+	hb.add_child(_label(v, 15, C_TEXT, f_bold))
+	return hb
+
+func _inv_use(id: String) -> void:
+	game.player.use_item(id)
+	refresh_inventory()
+
+# ---------------- лут ----------------
 func _build_loot() -> void:
-	var s := _screen("loot")
-	var vb := _window(s, "Ящик", Vector2(460, 0))
-	loot_title = vb.get_child(0).get_node("Title")
-	var lhead: HBoxContainer = vb.get_child(0)
-	if Icons.has("chest"):
-		var ci := Icons.rect("chest", 40)
-		lhead.add_child(ci)
-		lhead.move_child(ci, 0)
-	loot_list = VBoxContainer.new()
-	vb.add_child(loot_list)
-	vb.add_child(_button("Забрать всё (E)", func(): loot_all(), 20))
+	var s := _screen("loot", 0.35)
+	var vb := _window(s, "Ящик", Vector2(520, 0), true, "chest")
+	loot_title = vb.get_node("Head/Title")
+	loot_grid = GridContainer.new()
+	loot_grid.columns = 5
+	loot_grid.add_theme_constant_override("h_separation", 8)
+	loot_grid.add_theme_constant_override("v_separation", 8)
+	vb.add_child(loot_grid)
+	vb.add_child(_label("Нажмите на предмет, чтобы забрать его", 14, C_DIM))
+	vb.add_child(_button("Забрать всё   [E]", loot_all, 19, "Primary"))
 
 func open_loot(cont: Dictionary) -> void:
 	loot_cont = cont
@@ -701,22 +1258,16 @@ func open_loot(cont: Dictionary) -> void:
 	open_panel("loot")
 
 func refresh_loot() -> void:
-	for c in loot_list.get_children():
+	for c in loot_grid.get_children():
 		c.queue_free()
 	var items: Dictionary = loot_cont.get("items", {})
 	for id in items:
 		if int(items[id]) <= 0:
 			continue
-		var row := HBoxContainer.new()
-		var it: Dictionary = Items.ITEMS.get(id, {"icon": "?", "name": id})
-		row.add_child(Icons.rect(id, 36))
-		var l := _label("%s ×%d" % [it["name"], items[id]], 17)
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(l)
-		row.add_child(_button("Взять", func(): take_loot(id), 15))
-		loot_list.add_child(row)
-	if loot_list.get_child_count() == 0:
-		loot_list.add_child(_label("Пусто", 16, C_DIM))
+		var b := _slot(id, int(items[id]), 86, take_loot.bind(id))
+		var it: Dictionary = Items.ITEMS.get(id, {"name": id, "desc": ""})
+		b.tooltip_text = "%s\n%s" % [it["name"], it.get("desc", "")]
+		loot_grid.add_child(b)
 
 func take_loot(id: String) -> void:
 	var items: Dictionary = loot_cont["items"]
@@ -740,37 +1291,43 @@ func loot_all() -> void:
 		if panel != "loot":
 			break
 
+# ---------------- торговля ----------------
 func _build_trade() -> void:
 	var s := _screen("trade")
-	var vb := _window(s, "Торговец", Vector2(820, 520))
-	trade_title = vb.get_child(0).get_node("Title")
+	var vb := _window(s, "Торговец", Vector2(920, 0))
+	trade_title = vb.get_node("Head/Title")
 	trade_greet = _label("", 16, C_DIM)
 	vb.add_child(trade_greet)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 24)
-	hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hb.add_theme_constant_override("separation", 20)
 	vb.add_child(hb)
 	for side in ["buy", "sell"]:
 		var col := VBoxContainer.new()
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_theme_constant_override("separation", 8)
 		hb.add_child(col)
-		col.add_child(_label("Купить" if side == "buy" else "Продать", 20, C_ACC))
+		col.add_child(_label("КУПИТЬ" if side == "buy" else "ПРОДАТЬ", 13, C_DIM, f_bold))
 		var sc := ScrollContainer.new()
-		sc.custom_minimum_size = Vector2(380, 360)
-		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		sc.custom_minimum_size = Vector2(430, 420)
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		col.add_child(sc)
 		var list := VBoxContainer.new()
 		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		list.add_theme_constant_override("separation", 6)
 		sc.add_child(list)
 		if side == "buy":
 			trade_buy = list
 		else:
 			trade_sell = list
+	vb.add_child(_sep())
 	var tsr := HBoxContainer.new()
+	tsr.add_theme_constant_override("separation", 8)
 	vb.add_child(tsr)
 	tsr.add_child(Icons.rect("scrap", 30, C_ACC))
-	trade_scrap = _label("", 18, C_ACC)
+	trade_scrap = _label("", 20, C_ACC, f_title)
+	trade_scrap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	tsr.add_child(trade_scrap)
+	tsr.add_child(_label("ржавых компонентов", 15, C_DIM))
 
 func open_trade(npc) -> void:
 	trade_npc = npc
@@ -779,6 +1336,36 @@ func open_trade(npc) -> void:
 	trade_greet.text = "«%s»" % shop["greet"]
 	refresh_trade()
 	open_panel("trade")
+
+func _trade_row(id: String, title: String, sub: String, btn: Button) -> PanelContainer:
+	var pc := PanelContainer.new()
+	pc.theme_type_variation = "Card"
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
+	pc.add_child(hb)
+	hb.add_child(Icons.rect(id, 46))
+	var tv := VBoxContainer.new()
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_theme_constant_override("separation", 0)
+	tv.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_child(tv)
+	tv.add_child(_label(title, 16, C_TEXT, f_bold))
+	if sub != "":
+		var sl := _label(sub, 13, C_DIM)
+		sl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		sl.custom_minimum_size = Vector2(200, 0)
+		tv.add_child(sl)
+	btn.custom_minimum_size = Vector2(96, 40)
+	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(btn)
+	return pc
+
+func _price_button(text: String, cb: Callable, primary: bool) -> Button:
+	var b := _button(text, cb, 16, "Primary" if primary else "")
+	Icons.set_button(b, "scrap", 20)
+	if not Icons.has("scrap"):
+		b.text = text + " ⚙"
+	return b
 
 func refresh_trade() -> void:
 	var p = game.player
@@ -793,42 +1380,27 @@ func refresh_trade() -> void:
 		var it: Dictionary = Items.ITEMS[id]
 		var price := Items.price_of(id, n)
 		var owned: bool = it.get("weapon", false) and p.weapons.has(id)
-		var row := HBoxContainer.new()
-		row.add_child(Icons.rect(id, 34))
-		var l := _label("%s%s" % [it["name"], (" ×%d" % n) if n > 1 else ""], 15)
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l.tooltip_text = it["desc"]
-		l.mouse_filter = Control.MOUSE_FILTER_PASS
-		row.add_child(l)
-		var b := _button("есть" if owned else "%d ⚙" % price, func(): buy(id, n, price), 15)
-		if not owned and Icons.has("scrap"):
-			b.text = str(price)
-			Icons.set_button(b, "scrap", 22)
-		b.disabled = owned or p.count("scrap") < price
-		b.custom_minimum_size = Vector2(90, 0)
-		row.add_child(b)
+		var b: Button
+		if owned:
+			b = _button("Есть", buy.bind(id, n, price), 15)
+			b.disabled = true
+		else:
+			b = _price_button(str(price), buy.bind(id, n, price), true)
+			b.disabled = p.count("scrap") < price
+		var title: String = it["name"] + ((" ×%d" % n) if n > 1 else "")
+		var row := _trade_row(id, title, it["desc"], b)
+		row.tooltip_text = it["desc"]
 		trade_buy.add_child(row)
 	for id in p.inv:
 		if id == "scrap" or not Items.ITEMS.has(id):
 			continue
 		var it: Dictionary = Items.ITEMS[id]
-		var have: int = p.inv[id]
 		var unit := Items.sell_price_of(id, 1)
-		var row := HBoxContainer.new()
-		row.add_child(Icons.rect(id, 34))
-		var l := _label("%s ×%d" % [it["name"], have], 15)
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(l)
-		var sb := _button("+%d ⚙" % unit, func(): sell(id), 15)
-		if Icons.has("scrap"):
-			sb.text = "+%d" % unit
-			Icons.set_button(sb, "scrap", 22)
-		sb.custom_minimum_size = Vector2(90, 0)
-		row.add_child(sb)
-		trade_sell.add_child(row)
+		var b := _price_button("+%d" % unit, sell.bind(id), false)
+		trade_sell.add_child(_trade_row(id, it["name"], "В наличии: %d" % int(p.inv[id]), b))
 	if trade_sell.get_child_count() == 0:
 		trade_sell.add_child(_label("Нечего продать", 15, C_DIM))
-	trade_scrap.text = "У вас: %d ржавых компонентов" % p.count("scrap")
+	trade_scrap.text = str(p.count("scrap"))
 
 func buy(id: String, n: int, price: int) -> void:
 	var p = game.player
@@ -848,11 +1420,12 @@ func sell(id: String) -> void:
 	game.sfx.play("coin")
 	refresh_trade()
 
+# ---------------- карта ----------------
 func _build_map() -> void:
-	var s := _screen("map")
-	var vb := _window(s, "Карта острова", Vector2(720, 0))
+	var s := _screen("map", 0.7)
+	var vb := _window(s, "Карта острова", Vector2(760, 0))
 	bigmap = Control.new()
-	bigmap.custom_minimum_size = Vector2(700, 700)
+	bigmap.custom_minimum_size = Vector2(720, 720)
 	bigmap.draw.connect(_draw_bigmap)
 	vb.add_child(bigmap)
 
@@ -869,22 +1442,44 @@ func _draw_bigmap() -> void:
 	for m in game.world.monuments:
 		var q := _w2map(Vector3(m["x"], 0, m["z"])) * k
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
-		bigmap.draw_circle(q, 17, Color(0, 0, 0, 0.5))
-		if not Icons.draw_at(bigmap, "map_" + String(m["type"]), q, 38.0):
+		bigmap.draw_circle(q, 21, Color(0, 0, 0, 0.45))
+		if not Icons.draw_at(bigmap, "map_" + String(m["type"]), q, 40.0):
 			bigmap.draw_string(font, q + Vector2(-10, 7), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 20, 19, ic[1])
-		bigmap.draw_string_outline(font, q + Vector2(-90, 32), m["name"], HORIZONTAL_ALIGNMENT_CENTER, 180, 14, 4, Color(0, 0, 0, 0.9))
-		bigmap.draw_string(font, q + Vector2(-90, 32), m["name"], HORIZONTAL_ALIGNMENT_CENTER, 180, 14, C_TEXT)
-	_draw_arrow(bigmap, _w2map(game.player.position) * k, game.player.yaw, 10.0)
+		bigmap.draw_string_outline(f_bold, q + Vector2(-100, 38), m["name"], HORIZONTAL_ALIGNMENT_CENTER, 200, 14, 5, Color(0, 0, 0, 0.85))
+		bigmap.draw_string(f_bold, q + Vector2(-100, 38), m["name"], HORIZONTAL_ALIGNMENT_CENTER, 200, 14, C_TEXT)
+	_draw_arrow(bigmap, _w2map(game.player.position) * k, game.player.yaw, 11.0)
+	bigmap.draw_style_box(_sb(Color.TRANSPARENT, 10, Color(0.05, 0.055, 0.06, 1.0), 4, 0), Rect2(Vector2(-2, -2), sz + Vector2(4, 4)))
 
+# ---------------- смерть ----------------
 func _build_death() -> void:
-	var s := _screen("death", 0.7)
-	var vb := _window(s, "Вы погибли", Vector2(460, 0), false)
-	death_stats = _label("", 17)
+	var s := _screen("death", 0.0)
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nvoid fragment(){ float d = distance(UV, vec2(0.5)); COLOR = vec4(mix(vec3(0.12, 0.0, 0.0), vec3(0.02, 0.0, 0.0), d * 1.4), 0.55 + d * 0.5); }"
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	bg.material = mat
+	s.add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	s.add_child(center)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	vb.custom_minimum_size = Vector2(480, 0)
+	center.add_child(vb)
+	var t := _label("ВЫ ПОГИБЛИ", 64, Color(0.95, 0.3, 0.25), f_title, true)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(t)
+	death_stats = _label("", 17, C_TEXT)
+	death_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(death_stats)
-	death_load = _button("Загрузить последнее сохранение", func(): game.continue_game(), 20)
+	vb.add_child(_gap(16))
+	death_load = _button("Загрузить последнее сохранение", Callable(game, "continue_game"), 19, "Primary")
 	vb.add_child(death_load)
-	vb.add_child(_button("Начать заново (новый остров)", func(): game.restart_random(), 20))
-	vb.add_child(_button("В главное меню", func(): game.back_to_menu()))
+	vb.add_child(_button("Новый остров", Callable(game, "restart_random"), 18))
+	vb.add_child(_button("В главное меню", Callable(game, "back_to_menu"), 18))
 
 ## Кнопки «Продолжить» в меню и «Загрузить» на экране смерти видны, только если есть сохранение
 func refresh_save_info() -> void:
@@ -892,7 +1487,7 @@ func refresh_save_info() -> void:
 	var has := not d.is_empty()
 	if menu_continue:
 		menu_continue.visible = has
-		menu_save_info.visible = has
+		(menu_save_info.get_meta("pad") as Control).visible = has
 		menu_new_note.visible = has
 		menu_save_info.text = SaveGame.summary(d)
 	if death_load:

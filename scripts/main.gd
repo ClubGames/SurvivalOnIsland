@@ -62,7 +62,7 @@ func _ready() -> void:
 		get_tree().create_timer(300.0).timeout.connect(_watchdog)
 		if not hud.menu_seed.text.is_valid_int() or not has_seed:
 			hud.menu_seed.text = "12345"
-		start_game()
+		_begin_autotest()
 	else:
 		hud.open_panel("menu")
 
@@ -877,6 +877,13 @@ func _look_at(target: Vector3) -> void:
 	player.rotation.y = player.yaw
 	player.camera.rotation.x = player.pitch
 
+func _begin_autotest() -> void:
+	if shots_dir != "":
+		hud.open_panel("menu")
+		await _frames(30)
+		await _shot("00_menu")
+	start_game()
+
 func _watchdog() -> void:
 	print("[autotest] WATCHDOG: сценарий не завершился за 300 с")
 	get_tree().quit(3)
@@ -1057,6 +1064,12 @@ func _run_autotest() -> void:
 	await _frames(8)
 	await _shot("06_inventory")
 	hud.close_panel(true)
+	hud.open_map()
+	await _frames(8)
+	await _shot("07_map")
+	hud.close_panel(true)
+	await _frames(4)
+	await _shot("08_hud")
 	var save_ok: bool = await _test_save_load()
 	if not save_ok:
 		_log("SAVE/LOAD FAIL")
