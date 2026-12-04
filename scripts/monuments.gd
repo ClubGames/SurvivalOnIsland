@@ -152,7 +152,7 @@ func crate(kind: String, lx: float, lz: float, ly: float = 0.0, ry: float = 0.0,
 	var gpos: Vector3 = root.transform * (t * Vector3(0, hh * 0.6, 0))
 	var cont := {
 		"type": "container", "kind": loot_kind, "name": CRATE_NAMES.get(loot_kind, "Ящик"), "node": node,
-		"pos": gpos, "items": Items.roll_loot(loot_kind), "respawn": 0.0 if opts.get("no_respawn", false) else (600.0 if kind == "military" else 420.0),
+		"pos": gpos, "items": Inv.from_dict(Items.roll_loot(loot_kind), 12), "respawn": 0.0 if opts.get("no_respawn", false) else (600.0 if kind == "military" else 420.0),
 		"timer": 0.0, "empty": false,
 	}
 	world.interactables.append(cont)

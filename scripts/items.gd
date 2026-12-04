@@ -2,54 +2,98 @@ class_name Items
 extends RefCounted
 ## Предметы, оружие, таблицы лута и ассортимент торговцев
 
+## stack — размер стопки в слоте; wear — слот одежды (head/chest/legs) и protect — доля поглощаемого урона;
+## deploy — размещаемый объект; tool — инструмент добычи (см. WEAPONS.gather)
 const ITEMS := {
-	"scrap": {"name": "Ржавые компоненты", "icon": "⚙", "desc": "Главная валюта острова.", "price": 1.0},
-	"bandage": {"name": "Бинт", "icon": "✚", "desc": "Восстанавливает 25 здоровья.", "use": {"hp": 25}, "price": 6.0},
-	"medkit": {"name": "Аптечка", "icon": "✙", "desc": "Восстанавливает 70 здоровья.", "use": {"hp": 70}, "price": 30.0},
-	"canned": {"name": "Консервы", "icon": "▣", "desc": "Сытость +40.", "use": {"food": 40}, "price": 8.0},
-	"coconut": {"name": "Кокос", "icon": "●", "desc": "Сытость +12, жажда +15.", "use": {"food": 12, "water": 15}, "price": 3.0},
-	"berries": {"name": "Ягоды", "icon": "❀", "desc": "Сытость +8, жажда +4.", "use": {"food": 8, "water": 4}, "price": 2.0},
-	"fish": {"name": "Жареная рыба", "icon": "◆", "desc": "Сытость +35.", "use": {"food": 35}, "price": 7.0},
-	"water": {"name": "Бутылка воды", "icon": "▼", "desc": "Жажда +45.", "use": {"water": 45}, "price": 5.0},
-	"ammo_pistol": {"name": "Патроны (пистолет)", "icon": "•", "desc": "Для самодельного пистолета.", "price": 1.2, "ammo": true},
-	"ammo_shell": {"name": "Дробь", "icon": "◉", "desc": "Для двустволки.", "price": 2.5, "ammo": true},
-	"ammo_rifle": {"name": "Патроны (винтовка)", "icon": "▸", "desc": "Для винтовки.", "price": 2.5, "ammo": true},
-	"armor": {"name": "Самодельная броня", "icon": "⛨", "desc": "Снижает урон на 35%. Надевается сама.", "price": 120.0},
-	"rope": {"name": "Верёвка", "icon": "∞", "desc": "Ценится у жителей.", "price": 6.0},
-	"gears": {"name": "Шестерёнки", "icon": "✲", "desc": "Старый механизм. Можно продать.", "price": 10.0},
-	"watch": {"name": "Золотые часы", "icon": "◷", "desc": "Ценная вещь. Можно продать.", "price": 35.0},
+	# --- валюта и ресурсы ---
+	"scrap": {"name": "Ржавые компоненты", "icon": "⚙", "desc": "Главная валюта острова. Нужны для торговли, изучения чертежей и верстаков.", "price": 1.0, "stack": 1000},
+	"wood": {"name": "Дерево", "icon": "≡", "desc": "Добывается из деревьев и пальм топором или булыжником. Топливо для печи.", "price": 0.1, "stack": 1000},
+	"stones": {"name": "Камни", "icon": "◒", "desc": "Добываются из каменных глыб киркой или булыжником.", "price": 0.1, "stack": 1000},
+	"metal_ore": {"name": "Металлическая руда", "icon": "◘", "desc": "Переплавьте в печи, чтобы получить металлические фрагменты.", "price": 0.3, "stack": 1000},
+	"sulfur_ore": {"name": "Серная руда", "icon": "◙", "desc": "Переплавьте в печи, чтобы получить серу.", "price": 0.3, "stack": 1000},
+	"metal_frag": {"name": "Металлические фрагменты", "icon": "▪", "desc": "Основной материал для оружия, инструментов и патронов.", "price": 0.6, "stack": 1000},
+	"sulfur": {"name": "Сера", "icon": "✦", "desc": "Вместе с углём идёт на порох.", "price": 0.5, "stack": 1000},
+	"charcoal": {"name": "Древесный уголь", "icon": "■", "desc": "Остаётся в печи, когда горят дрова. Нужен для пороха.", "price": 0.2, "stack": 1000},
+	"gunpowder": {"name": "Порох", "icon": "⁂", "desc": "Начинка для патронов.", "price": 1.0, "stack": 1000},
+	"cloth": {"name": "Ткань", "icon": "▒", "desc": "Собирается с кустов дикого хлопка. Бинты, одежда, верёвки.", "price": 0.5, "stack": 1000},
+	# --- компоненты ---
+	"rope": {"name": "Верёвка", "icon": "∞", "desc": "Компонент для брони и построек. Ценится у жителей.", "price": 6.0, "stack": 50},
+	"gears": {"name": "Шестерёнки", "icon": "✲", "desc": "Компонент для сложного оружия.", "price": 10.0, "stack": 50},
+	"pipe": {"name": "Металлическая труба", "icon": "║", "desc": "Компонент для огнестрельного оружия.", "price": 12.0, "stack": 50},
+	"spring": {"name": "Пружина", "icon": "§", "desc": "Компонент для огнестрельного оружия.", "price": 12.0, "stack": 50},
+	"watch": {"name": "Золотые часы", "icon": "◷", "desc": "Ценная вещь. Можно продать.", "price": 35.0, "stack": 10},
+	# --- еда и медицина ---
+	"bandage": {"name": "Бинт", "icon": "✚", "desc": "Восстанавливает 25 здоровья.", "use": {"hp": 25}, "price": 6.0, "stack": 10},
+	"medkit": {"name": "Аптечка", "icon": "✙", "desc": "Восстанавливает 70 здоровья.", "use": {"hp": 70}, "price": 30.0, "stack": 3},
+	"canned": {"name": "Консервы", "icon": "▣", "desc": "Сытость +40.", "use": {"food": 40}, "price": 8.0, "stack": 10},
+	"coconut": {"name": "Кокос", "icon": "●", "desc": "Сытость +12, жажда +15.", "use": {"food": 12, "water": 15}, "price": 3.0, "stack": 10},
+	"berries": {"name": "Ягоды", "icon": "❀", "desc": "Сытость +8, жажда +4.", "use": {"food": 8, "water": 4}, "price": 2.0, "stack": 20},
+	"fish": {"name": "Жареная рыба", "icon": "◆", "desc": "Сытость +35.", "use": {"food": 35}, "price": 7.0, "stack": 10},
+	"water": {"name": "Бутылка воды", "icon": "▼", "desc": "Жажда +45.", "use": {"water": 45}, "price": 5.0, "stack": 10},
+	# --- патроны ---
+	"ammo_pistol": {"name": "Патроны (пистолет)", "icon": "•", "desc": "Для самодельного пистолета.", "price": 1.2, "ammo": true, "stack": 128},
+	"ammo_shell": {"name": "Дробь", "icon": "◉", "desc": "Для двустволки.", "price": 2.5, "ammo": true, "stack": 64},
+	"ammo_rifle": {"name": "Патроны (винтовка)", "icon": "▸", "desc": "Для винтовки.", "price": 2.5, "ammo": true, "stack": 64},
+	# --- одежда ---
+	"burlap_hood": {"name": "Капюшон из мешковины", "icon": "◠", "desc": "Лёгкая защита головы.", "wear": "head", "protect": 0.08, "price": 4.0},
+	"helmet": {"name": "Самодельный шлем", "icon": "◓", "desc": "Шлем из металлолома.", "wear": "head", "protect": 0.18, "price": 45.0},
+	"burlap_shirt": {"name": "Рубаха из мешковины", "icon": "◫", "desc": "Лёгкая защита тела.", "wear": "chest", "protect": 0.1, "price": 6.0},
+	"wood_armor": {"name": "Деревянный нагрудник", "icon": "▥", "desc": "Доски, стянутые верёвкой.", "wear": "chest", "protect": 0.22, "price": 25.0},
+	"armor": {"name": "Самодельная броня", "icon": "⛨", "desc": "Металлические пластины на ремнях.", "wear": "chest", "protect": 0.35, "price": 120.0},
+	"burlap_pants": {"name": "Штаны из мешковины", "icon": "◧", "desc": "Лёгкая защита ног.", "wear": "legs", "protect": 0.08, "price": 6.0},
+	# --- инструменты и оружие ---
+	"rock": {"name": "Булыжник", "icon": "◍", "desc": "Первый инструмент выжившего: рубит дерево и колет камень. Медленно.", "weapon": true, "tool": true, "price": 1.0},
+	"stone_hatchet": {"name": "Каменный топор", "icon": "⚒", "desc": "Рубит деревья вдвое быстрее булыжника.", "weapon": true, "tool": true, "price": 12.0},
+	"stone_pickaxe": {"name": "Каменная кирка", "icon": "⛏", "desc": "Добывает камень и руду вдвое быстрее булыжника.", "weapon": true, "tool": true, "price": 12.0},
+	"hatchet": {"name": "Топор", "icon": "⚒", "desc": "Металлический топор — лучший инструмент для дерева.", "weapon": true, "tool": true, "price": 40.0},
+	"pickaxe": {"name": "Кирка", "icon": "⛏", "desc": "Металлическая кирка — лучший инструмент для руды.", "weapon": true, "tool": true, "price": 40.0},
 	"club": {"name": "Дубина", "icon": "╱", "desc": "Палка с ржавыми гвоздями.", "weapon": true, "price": 15.0},
 	"machete": {"name": "Мачете", "icon": "⟋", "desc": "Быстрое и смертоносное.", "weapon": true, "price": 45.0},
 	"pistol": {"name": "Самодельный пистолет", "icon": "⌐", "desc": "Ненадёжный, но стреляет.", "weapon": true, "price": 90.0},
 	"shotgun": {"name": "Двустволка", "icon": "═", "desc": "Разносит всё вблизи.", "weapon": true, "price": 170.0},
 	"rifle": {"name": "Винтовка", "icon": "━", "desc": "Точная и дальнобойная.", "weapon": true, "price": 280.0},
+	# --- размещаемое ---
+	"box": {"name": "Деревянный ящик", "icon": "▤", "desc": "Хранилище на 18 ячеек. Возьмите в руки и нажмите ЛКМ, чтобы поставить.", "deploy": "box", "price": 15.0},
+	"furnace": {"name": "Печь", "icon": "♨", "desc": "Плавит руду в фрагменты и серу. Топливо — дерево.", "deploy": "furnace", "price": 25.0},
+	"workbench1": {"name": "Верстак ур. 1", "icon": "⊓", "desc": "Открывает рецепты 1-го уровня. Крафт и изучение чертежей — рядом с верстаком.", "deploy": "workbench1", "price": 40.0},
+	"workbench2": {"name": "Верстак ур. 2", "icon": "⊔", "desc": "Открывает рецепты 2-го уровня.", "deploy": "workbench2", "price": 200.0},
 }
 
+## gather — добыча за удар: wood (деревья) и ore (камни/руда)
 const WEAPONS := {
-	"fists": {"name": "Кулаки", "melee": true, "damage": 9.0, "range": 2.0, "rate": 0.5, "slot": 1},
-	"club": {"name": "Дубина", "melee": true, "damage": 24.0, "range": 2.5, "rate": 0.75, "slot": 2},
-	"machete": {"name": "Мачете", "melee": true, "damage": 38.0, "range": 2.6, "rate": 0.55, "slot": 3},
-	"pistol": {"name": "Самодельный пистолет", "melee": false, "damage": 28.0, "range": 90.0, "rate": 0.3, "mag": 8, "reload": 1.6, "ammo": "ammo_pistol", "spread": 0.018, "pellets": 1, "slot": 4, "auto": false},
-	"shotgun": {"name": "Двустволка", "melee": false, "damage": 16.0, "range": 32.0, "rate": 0.9, "mag": 2, "reload": 2.2, "ammo": "ammo_shell", "spread": 0.085, "pellets": 8, "slot": 5, "auto": false},
-	"rifle": {"name": "Винтовка", "melee": false, "damage": 70.0, "range": 250.0, "rate": 1.1, "mag": 5, "reload": 2.5, "ammo": "ammo_rifle", "spread": 0.003, "pellets": 1, "slot": 6, "auto": false},
+	"fists": {"name": "Кулаки", "melee": true, "damage": 9.0, "range": 2.0, "rate": 0.5},
+	"rock": {"name": "Булыжник", "melee": true, "damage": 12.0, "range": 2.0, "rate": 0.8, "gather": {"wood": 6, "ore": 6}},
+	"stone_hatchet": {"name": "Каменный топор", "melee": true, "damage": 18.0, "range": 2.3, "rate": 0.8, "gather": {"wood": 13, "ore": 3}},
+	"stone_pickaxe": {"name": "Каменная кирка", "melee": true, "damage": 18.0, "range": 2.3, "rate": 0.9, "gather": {"wood": 3, "ore": 13}},
+	"hatchet": {"name": "Топор", "melee": true, "damage": 26.0, "range": 2.4, "rate": 0.7, "gather": {"wood": 24, "ore": 4}},
+	"pickaxe": {"name": "Кирка", "melee": true, "damage": 26.0, "range": 2.4, "rate": 0.85, "gather": {"wood": 4, "ore": 24}},
+	"club": {"name": "Дубина", "melee": true, "damage": 24.0, "range": 2.5, "rate": 0.75, "gather": {"wood": 2, "ore": 1}},
+	"machete": {"name": "Мачете", "melee": true, "damage": 38.0, "range": 2.6, "rate": 0.55, "gather": {"wood": 5, "ore": 1}},
+	"pistol": {"name": "Самодельный пистолет", "melee": false, "damage": 28.0, "range": 90.0, "rate": 0.3, "mag": 8, "reload": 1.6, "ammo": "ammo_pistol", "spread": 0.018, "pellets": 1, "auto": false},
+	"shotgun": {"name": "Двустволка", "melee": false, "damage": 16.0, "range": 32.0, "rate": 0.9, "mag": 2, "reload": 2.2, "ammo": "ammo_shell", "spread": 0.085, "pellets": 8, "auto": false},
+	"rifle": {"name": "Винтовка", "melee": false, "damage": 70.0, "range": 250.0, "rate": 1.1, "mag": 5, "reload": 2.5, "ammo": "ammo_rifle", "spread": 0.003, "pellets": 1, "auto": false},
 }
 
 const TABLES := {
-	"common": [["bandage", 10, 1, 2], ["canned", 10, 1, 2], ["water", 10, 1, 2], ["rope", 6, 1, 2], ["gears", 5, 1, 1],
-		["ammo_pistol", 6, 4, 10], ["ammo_shell", 3, 2, 5], ["club", 3, 1, 1], ["berries", 4, 2, 4]],
+	"common": [["bandage", 10, 1, 2], ["canned", 10, 1, 2], ["water", 10, 1, 2], ["rope", 6, 1, 2], ["gears", 4, 1, 1],
+		["ammo_pistol", 6, 4, 10], ["ammo_shell", 3, 2, 5], ["club", 2, 1, 1], ["berries", 4, 2, 4], ["cloth", 8, 5, 15],
+		["metal_frag", 8, 10, 30], ["pipe", 3, 1, 1], ["spring", 3, 1, 1], ["wood", 5, 30, 80], ["stone_hatchet", 1, 1, 1], ["burlap_shirt", 2, 1, 1]],
 	"rare": [["medkit", 8, 1, 1], ["ammo_pistol", 10, 8, 16], ["ammo_shell", 8, 4, 8], ["ammo_rifle", 6, 4, 10],
-		["machete", 4, 1, 1], ["pistol", 4, 1, 1], ["shotgun", 2, 1, 1], ["rifle", 1, 1, 1], ["watch", 4, 1, 1], ["armor", 2, 1, 1]],
+		["machete", 4, 1, 1], ["pistol", 4, 1, 1], ["shotgun", 2, 1, 1], ["rifle", 1, 1, 1], ["watch", 4, 1, 1], ["armor", 2, 1, 1],
+		["pipe", 6, 1, 2], ["spring", 6, 1, 2], ["gears", 5, 1, 2], ["metal_frag", 8, 30, 70], ["gunpowder", 5, 10, 30], ["helmet", 2, 1, 1]],
 	"bandit": [["ammo_pistol", 10, 3, 9], ["ammo_shell", 5, 2, 4], ["bandage", 8, 1, 2], ["canned", 6, 1, 1], ["water", 6, 1, 1],
-		["rope", 6, 1, 2], ["watch", 2, 1, 1], ["machete", 1, 1, 1], ["pistol", 1, 1, 1]],
+		["rope", 6, 1, 2], ["watch", 2, 1, 1], ["machete", 1, 1, 1], ["pistol", 1, 1, 1], ["cloth", 6, 5, 12],
+		["gunpowder", 4, 5, 15], ["metal_frag", 6, 10, 25], ["burlap_hood", 2, 1, 1]],
 }
 
 const SHOPS := {
 	"weapons": {"title": "Оружейник", "greet": "Железо не врёт, друг. Компоненты есть?",
-		"stock": [["club", 1], ["machete", 1], ["pistol", 1], ["shotgun", 1], ["rifle", 1], ["ammo_pistol", 10], ["ammo_shell", 6], ["ammo_rifle", 5], ["armor", 1]]},
+		"stock": [["club", 1], ["machete", 1], ["pistol", 1], ["shotgun", 1], ["rifle", 1], ["ammo_pistol", 10], ["ammo_shell", 6], ["ammo_rifle", 5], ["armor", 1],
+			["metal_frag", 25], ["pipe", 1], ["spring", 1], ["gunpowder", 10], ["hatchet", 1], ["pickaxe", 1]]},
 	"medic": {"title": "Знахарка", "greet": "Опять ранен? Садись, подлатаем.",
-		"stock": [["bandage", 1], ["medkit", 1], ["water", 1]]},
+		"stock": [["bandage", 1], ["medkit", 1], ["water", 1], ["cloth", 20]]},
 	"food": {"title": "Рыбак", "greet": "Свежий улов! Ну... почти свежий.",
-		"stock": [["fish", 1], ["canned", 1], ["coconut", 1], ["water", 1], ["rope", 1]]},
+		"stock": [["fish", 1], ["canned", 1], ["coconut", 1], ["water", 1], ["rope", 1], ["wood", 100], ["stones", 100]]},
 }
 
 static func _roll_table(table: Array) -> Array:
@@ -90,7 +134,7 @@ static func roll_loot(kind: String) -> Dictionary:
 			if randf() < 0.35:
 				add.call(["scrap", randi_range(1, 3)])
 		"wreck":
-			items = {"scrap": 5, "club": 1, "bandage": 2, "water": 1, "canned": 1}
+			items = {"scrap": 5, "club": 1, "bandage": 2, "water": 1, "canned": 1, "cloth": 10, "wood": 40}
 	return items
 
 static func price_of(id: String, count: int = 1) -> int:
@@ -98,6 +142,12 @@ static func price_of(id: String, count: int = 1) -> int:
 
 static func sell_price_of(id: String, count: int = 1) -> int:
 	return maxi(1, floori(float(ITEMS[id]["price"]) * count * 0.4))
+
+static func stack_of(id: String) -> int:
+	return int(ITEMS.get(id, {}).get("stack", 1))
+
+static func is_weapon(id: String) -> bool:
+	return WEAPONS.has(id) and id != "fists"
 
 static func item_name(id: String) -> String:
 	return String(ITEMS[id]["name"]) if ITEMS.has(id) else id

@@ -30,6 +30,8 @@ var autotest := false
 var last_save_t := 0.0     # elapsed на момент последнего сохранения
 var save_msg_t := 0.0
 var shots_dir := ""
+var deploys: Array = []       # постройки игрока (ящики, печи, верстаки)
+const LIVE_PANELS := ["", "death", "inventory", "craft"]   # окна, при которых мир не останавливается (как в Rust)
 var _menu_loading := false
 
 func _ready() -> void:
@@ -92,7 +94,8 @@ func _setup_input() -> void:
 	_add_action("reload", [KEY_R])
 	_add_action("flashlight", [KEY_F])
 	_add_action("heal", [KEY_H])
-	_add_action("eat", [KEY_Q])
+	_add_action("eat", [KEY_G])
+	_add_action("craft", [KEY_Q])
 	_add_action("drink", [KEY_V])
 	_add_action("inventory", [KEY_TAB, KEY_I])
 	_add_action("map", [KEY_M])
@@ -170,6 +173,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if p != "":
 		if p == "inventory" and event.is_action("inventory"):
 			hud.close_panel()
+		elif p == "inventory" and event.is_action("craft"):
+			hud.open_craft()
+		elif p == "craft" and (event.is_action("craft") or event.is_action("pause")):
+			hud.close_panel()
+		elif p == "craft" and event.is_action("inventory"):
+			hud.open_inventory()
+		elif p == "inventory" and event.is_action("interact") and not hud.inv_ui.cont.is_empty():
+			hud.inv_ui.take_all()
 		elif p == "map" and event.is_action("map"):
 			hud.close_panel()
 		elif p == "loot" and event.is_action("interact"):
@@ -191,7 +202,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action("interact"):
 		interact()
 	elif event.is_action("reload"):
-		player.reload()
+		if player.ghost != null:
+			player.place_rot += PI / 2.0
+		else:
+			player.reload()
 	elif event.is_action("flashlight"):
 		player.flash_on = not player.flash_on
 		sfx.play("click")
@@ -203,14 +217,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		player.quick_drink()
 	elif event.is_action("inventory"):
 		hud.open_inventory()
+	elif event.is_action("craft"):
+		hud.open_craft()
 	elif event.is_action("map"):
 		hud.open_map()
 	else:
 		for i in range(1, 7):
 			if event.is_action("weapon_%d" % i):
-				for wid in player.weapons:
-					if Items.WEAPONS[wid]["slot"] == i:
-						player.set_weapon(wid)
+				player.select_slot(i - 1)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and hud.panel == "" and not autotest:
@@ -312,6 +326,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	var t0 := Time.get_ticks_msec()
 	print("Старт генерации, сид %d" % sd)
 	_clear_game()
+	deploys.clear()
 	seed_v = sd
 	_apply_quality()
 	game3d = Node3D.new()
@@ -347,8 +362,11 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	player.position = Vector3(sp.x, world.h(sp.x, sp.z) + 0.3, sp.z)
 	player.yaw = atan2(-(float(wreck["x"]) - sp.x), -(float(wreck["z"]) - sp.z))
 	if not loading:
+		player.give("rock", 1, true)
 		player.give("bandage", 1, true)
 		player.give("water", 1, true)
+		player.sel = 0
+		player.changed()
 
 	for v in world.monuments_of("village"):
 		for t in v["traders"]:
@@ -519,6 +537,38 @@ func player_melee(def: Dictionary) -> void:
 		damage_actor(best, def["damage"] * randf_range(0.9, 1.1), player, fwd)
 		sfx.play("hit")
 		hud.hit_marker(false)
+		return
+	_try_gather(def)
+
+## Добыча: удар по дереву или рудной глыбе
+func _try_gather(def: Dictionary) -> void:
+	var o := player.eye_pos()
+	var r := _ray(o, o + player.forward() * (float(def["range"]) + 0.6), 1)
+	if r.is_empty():
+		return
+	var point: Vector3 = r["position"]
+	var e: Dictionary = {}
+	var col = r["collider"]
+	if col is Node and (col as Node).has_meta("harvest"):
+		e = (col as Node).get_meta("harvest")
+	else:
+		e = world.harvest_near(point, 0.7)
+	fx.impact(point)
+	if e.is_empty():
+		sfx.play("hit", 0.4)
+		return
+	var gather: Dictionary = def.get("gather", {})
+	var is_tree: bool = e["kind"] == "tree"
+	sfx.play("chop" if is_tree else "mine")
+	if int(gather.get("wood" if is_tree else "ore", 0)) <= 0:
+		hud.message("Нужен инструмент: булыжник, %s" % ("топор" if is_tree else "кирка"), "warn")
+		return
+	var got := world.hit_harvest(e, gather)
+	for id in got:
+		player.give(id, int(got[id]), true)
+		hud.pickup(id, int(got[id]))
+	if int(e["left"]) <= 0:
+		hud.message("Дерево срублено" if is_tree else "Глыба разбита", "info")
 
 func alert_guards(t: Object) -> void:
 	for a in actors:
@@ -544,7 +594,10 @@ func on_kill(actor, src: Object) -> void:
 		if actor.cage_slot >= 0:
 			cage_used[actor.cage_slot] = false
 
-func drop_bag(pos: Vector3, items: Dictionary, nm: String) -> void:
+func drop_bag(pos: Vector3, items_in: Variant, nm: String) -> void:
+	var items: Array = Inv.from_dict(items_in, 6) if items_in is Dictionary else items_in
+	if Inv.is_empty(items):
+		return
 	var node := Models.crate("bag")
 	var y := world.h(pos.x, pos.z)
 	var hit := _ray(pos + Vector3(0, 1.5, 0), pos + Vector3(0, -3, 0), 1)
@@ -555,9 +608,8 @@ func drop_bag(pos: Vector3, items: Dictionary, nm: String) -> void:
 	world.interactables.append({"type": "container", "kind": "bag", "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3, 0), "items": items, "respawn": 0.0, "remove_on_empty": true, "life": 300.0, "empty": false, "timer": 0.0})
 
 func on_container_changed(cont: Dictionary) -> void:
-	for k in cont["items"]:
-		if int(cont["items"][k]) > 0:
-			return
+	if cont.get("type", "") != "container" or not Inv.is_empty(cont["items"]):
+		return
 	cont["empty"] = true
 	cont["timer"] = cont.get("respawn", 0.0)
 	if cont.get("remove_on_empty", false):
@@ -589,7 +641,7 @@ func find_interact():
 		var p: Vector3 = it["pos"]
 		if absf(p.x - eye.x) > 4.0 or absf(p.z - eye.z) > 4.0:
 			continue
-		if it["type"] == "bush" and not it["has"]:
+		if (it["type"] == "bush" or it["type"] == "plant") and not it["has"]:
 			continue
 		var s := _score(p, eye, fwd, 2.6)
 		if s > bs:
@@ -621,9 +673,19 @@ func prompt_for(it) -> String:
 		return "[E] Освободить пленника (%s)" % it.display_name
 	match String(it["type"]):
 		"container":
-			if it["empty"] or it["items"].is_empty():
+			if it["empty"] or Inv.is_empty(it["items"]):
 				return "%s — пусто" % it["name"]
 			return "[E] Обыскать: %s" % it["name"]
+		"plant":
+			return "[E] Собрать: %s" % it["name"]
+		"deploy":
+			match String(it["kind"]):
+				"box":
+					return "[E] Открыть: %s" % it["name"]
+				"furnace":
+					return "[E] Печь%s" % (" — горит" if it.get("lit", false) else "")
+				_:
+					return "[E] %s — крафт" % it["name"]
 		"pickup":
 			return "[E] Подобрать: %s" % it["name"]
 		"bush":
@@ -649,10 +711,22 @@ func interact() -> void:
 		return
 	match String(it["type"]):
 		"container":
-			if it["empty"] or it["items"].is_empty():
+			if it["empty"] or Inv.is_empty(it["items"]):
 				hud.message("Пусто. Позже здесь может появиться новый лут.", "info")
 				return
 			hud.open_loot(it)
+		"plant":
+			var n := randi_range(8, 12)
+			player.give(it["item"], n, true)
+			hud.pickup(it["item"], n)
+			sfx.play("pickup")
+			it["timer"] = 300.0
+			world.set_plant(it, false)
+		"deploy":
+			if String(it["kind"]).begins_with("workbench"):
+				hud.open_craft(it)
+			else:
+				hud.open_loot(it)
 		"pickup":
 			player.give(it["item"], it["count"])
 			sfx.play("pickup")
@@ -666,6 +740,62 @@ func interact() -> void:
 			it["has"] = false
 			it["timer"] = 300.0
 			world.set_berries(it, false)
+
+# ---------------- постройки ----------------
+func deploy_space_free(pos: Vector3, kind: String) -> bool:
+	var r: float = (Deploy.SIZES[kind] as Vector3).x * 0.5 + 0.4
+	for d in deploys:
+		if (d["base"] as Vector3).distance_to(pos) < r + 0.6:
+			return false
+	if Vector2(pos.x - player.position.x, pos.z - player.position.z).length() < r * 0.8:
+		return false
+	for a in actors:
+		if is_instance_valid(a) and a.alive and Vector2(a.position.x - pos.x, a.position.z - pos.z).length() < r:
+			return false
+	return true
+
+func place_deploy(kind: String, pos: Vector3, rot: float) -> bool:
+	if not deploy_space_free(pos, kind):
+		return false
+	var d := Deploy.spawn(self, kind, pos, rot)
+	deploys.append(d)
+	world.interactables.append(d)
+	sfx.play("place")
+	hud.message("Установлено: %s" % d["name"], "good")
+	return true
+
+func pickup_deploy(d: Dictionary) -> void:
+	if d.has("items") and not Inv.is_empty(d["items"]):
+		hud.message("Сначала освободите %s" % String(d["name"]).to_lower(), "warn")
+		return
+	if d.get("lit", false):
+		Deploy.set_lit(self, d, false)
+	deploys.erase(d)
+	world.interactables.erase(d)
+	(d["node"] as Node).queue_free()
+	player.give(String(d["kind"]), 1, true)
+	hud.pickup(String(d["kind"]), 1)
+
+## Уровень ближайшего верстака (0 — рядом нет)
+func workbench_level() -> int:
+	var lvl := 0
+	if player == null:
+		return 0
+	for d in deploys:
+		if (d["base"] as Vector3).distance_to(player.position) < 4.5:
+			lvl = maxi(lvl, Deploy.wb_level(d["kind"]))
+	return lvl
+
+func _tick_crafting(dt: float) -> void:
+	for d in deploys:
+		if d["kind"] == "furnace" and Deploy.tick_furnace(self, d, dt):
+			hud.container_changed(d)
+	if player.alive:
+		var done := Crafting.tick(player, dt)
+		if done != "":
+			sfx.play("craft")
+			hud.pickup(done, int(Crafting.RECIPES[done]["out"]))
+			hud.craft_changed()
 
 # ---------------- директор ----------------
 func spawn_gang() -> void:
@@ -776,7 +906,7 @@ func update_fires() -> void:
 func _physics_process(dt: float) -> void:
 	if not running or autotest:
 		return
-	var active := hud.panel == "" or hud.panel == "death"
+	var active: bool = LIVE_PANELS.has(hud.panel)
 	if active:
 		update(dt, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hud.panel == "")
 
@@ -799,6 +929,7 @@ func update(dt: float, input_active: bool) -> void:
 	if save_msg_t > 0.0:
 		save_msg_t -= dt
 	player.tick(dt, input_active)
+	_tick_crafting(dt)
 	sky.update(hour)
 	world.update(dt, elapsed, sky.daylight)
 	world.water_mat.set_shader_parameter("sky_color", sky.horizon)
@@ -845,6 +976,10 @@ func update(dt: float, input_active: bool) -> void:
 		else:
 			a.tick(dt, 1.0)
 	update_fires()
+	if hud.panel == "inventory" and not hud.inv_ui.cont.is_empty():
+		var cp: Vector3 = hud.inv_ui.cont["pos"]
+		if cp.distance_to(pp) > 4.5 or not world.interactables.has(hud.inv_ui.cont):
+			hud.close_panel()
 	if hud.panel == "":
 		hud.set_prompt(prompt_for(find_interact()))
 	hud.update_hud(dt)
@@ -921,6 +1056,11 @@ func _test_save_load() -> bool:
 		hud.close_panel(true)
 	# меняем мир, чтобы было что восстанавливать: сумка, сорванный куст, пустой сундук, новое оружие
 	drop_bag(player.position + Vector3(2, 0, 0), {"scrap": 7, "bandage": 1}, "Тестовая сумка")
+	var bpos := player.position + Vector3(-3, 0, 2)
+	bpos.y = world.h(bpos.x, bpos.z)
+	place_deploy("box", bpos, 0.0)
+	if not deploys.is_empty():
+		Inv.add(deploys.back()["items"], "wood", 321)
 	for it in world.interactables:
 		if it["type"] == "bush" and it["has"]:
 			it["has"] = false
@@ -952,7 +1092,9 @@ func _test_save_load() -> bool:
 	var pb: Dictionary = after["player"]
 	if (pa["pos"] as Vector3).distance_to(pb["pos"]) > 0.05:
 		errs.append("позиция игрока %s -> %s" % [pa["pos"], pb["pos"]])
-	for k in ["inv", "weapons", "weapon", "mag", "hp"]:
+	if str(data.get("deploys", [])) != str(after.get("deploys", [])):
+		errs.append("постройки: %s -> %s" % [str(data.get("deploys", [])), str(after.get("deploys", []))])
+	for k in ["main", "belt", "wear", "sel", "known", "queue", "hp"]:
 		if str(pa[k]) != str(pb[k]):
 			errs.append("игрок.%s: %s -> %s" % [k, str(pa[k]), str(pb[k])])
 	if (data["present"] as Array).size() != (after["present"] as Array).size():
@@ -972,6 +1114,101 @@ func _test_save_load() -> bool:
 	await _sim(20.0)
 	player.hp = 100.0
 	_log("сохранение/загрузка: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
+	return errs.is_empty()
+
+## Проверка добычи, крафта, построек и печи
+func _test_crafting() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.hp = 100000.0
+	# добыча: ближайшее дерево и глыба
+	var tree: Dictionary = {}
+	var ore: Dictionary = {}
+	for e in world.harvest_all:
+		if tree.is_empty() and e["kind"] == "tree":
+			tree = e
+		if ore.is_empty() and e["kind"] == "ore" and e["ore"] == "metal":
+			ore = e
+	var wood0 := player.count("wood")
+	if not tree.is_empty():
+		var got := world.hit_harvest(tree, Items.WEAPONS["stone_hatchet"]["gather"])
+		for id in got:
+			player.give(id, int(got[id]), true)
+	if player.count("wood") <= wood0:
+		errs.append("дерево не добывается")
+	var ore0 := player.count("metal_ore")
+	if not ore.is_empty():
+		var got2 := world.hit_harvest(ore, Items.WEAPONS["pickaxe"]["gather"])
+		for id in got2:
+			player.give(id, int(got2[id]), true)
+	if player.count("metal_ore") <= ore0:
+		errs.append("руда не добывается")
+	_log("ресурсы: деревьев %d, глыб %d, хлопка %d" % [world.harvest_all.filter(func(e): return e["kind"] == "tree").size(), int(world.veg_counts.get("ore", 0)), int(world.veg_counts.get("cotton", 0))])
+	# крафт: ресурсы на всё
+	for id in ["wood", "stones", "cloth", "metal_frag", "scrap"]:
+		player.give(id, 1000, true)
+	player.give("metal_ore", 40, true)
+	var n0 := player.count("stone_hatchet")
+	if not Crafting.enqueue(player, "stone_hatchet", 1, 0):
+		errs.append("каменный топор не ставится в очередь")
+	Crafting.enqueue(player, "bandage", 3, 0)
+	Crafting.enqueue(player, "furnace", 1, 0)
+	Crafting.enqueue(player, "workbench1", 1, 0)
+	if Crafting.enqueue(player, "hatchet", 1, 0):
+		errs.append("топор скрафтился без верстака")
+	if Crafting.enqueue(player, "pistol", 1, 2):
+		errs.append("пистолет скрафтился без чертежа")
+	for i in 600:
+		_tick_crafting(0.1)
+		if player.queue.is_empty():
+			break
+	if player.count("stone_hatchet") != n0 + 1 or player.count("furnace") < 1 or player.count("workbench1") < 1:
+		errs.append("очередь крафта не выдала предметы: %s" % str(Inv.to_dict(player.main)))
+	# постройки: верстак и печь рядом с игроком
+	var base := player.position
+	var p1 := base + Vector3(3, 0, 0)
+	var p2 := base + Vector3(-3, 0, -2)
+	p1.y = world.h(p1.x, p1.z)
+	p2.y = world.h(p2.x, p2.z)
+	var ok1 := place_deploy("workbench1", p1, 0.0)
+	var ok2 := place_deploy("furnace", p2, 0.0)
+	player.take("workbench1", 1)
+	player.take("furnace", 1)
+	if not ok1 or not ok2:
+		errs.append("не удалось поставить постройки")
+	var wb := 0
+	for d in deploys:
+		wb = maxi(wb, Deploy.wb_level(d["kind"]))
+	if wb < 1:
+		errs.append("верстак не найден")
+	if not Crafting.enqueue(player, "hatchet", 1, wb):
+		errs.append("топор не крафтится у верстака")
+	player.give("pistol", 1, true)
+	if not Crafting.research(player, "pistol", wb):
+		errs.append("не удалось изучить пистолет")
+	# печь: дерево + руда
+	for d in deploys:
+		if d["kind"] == "furnace":
+			Inv.add(d["items"], "wood", 30)
+			Inv.add(d["items"], "metal_ore", 40)
+			Deploy.set_lit(self, d, true)
+			for i in 100:
+				_tick_crafting(0.5)
+			var frags := Inv.count(d["items"], "metal_frag")
+			_log("печь: фрагментов %d, угля %d, дров осталось %d" % [frags, Inv.count(d["items"], "charcoal"), Inv.count(d["items"], "wood")])
+			if frags <= 0:
+				errs.append("печь не плавит")
+			Inv.add(d["items"], "sulfur_ore", 10)
+	# слоты: перенос и разделение
+	var tmp := Inv.make(4)
+	Inv.add(tmp, "wood", 1500)
+	if Inv.count(tmp, "wood") != 1500 or Inv.used(tmp) != 2:
+		errs.append("стопки работают неверно")
+	player.hp = 100.0
+	for e in errs:
+		_log("  КРАФТ: " + str(e))
+	_log("крафт и добыча: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
 	return errs.is_empty()
 
 func _run_autotest() -> void:
@@ -1047,7 +1284,14 @@ func _run_autotest() -> void:
 			hud.buy("pistol", 1, Items.price_of("pistol"))
 			hud.close_panel(true)
 			break
-	_log("инвентарь: %s, оружие: %s" % [str(player.inv), str(player.weapons)])
+	_log("пояс: %s" % str(player.belt))
+	_log("инвентарь: %s" % str(Inv.to_dict(player.main)))
+	var craft_ok: bool = await _test_crafting()
+	if not craft_ok:
+		_log("CRAFT FAIL")
+		await _frames(2)
+		get_tree().quit(5)
+		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:
 		player.alive = true
@@ -1064,6 +1308,18 @@ func _run_autotest() -> void:
 	await _frames(8)
 	await _shot("06_inventory")
 	hud.close_panel(true)
+	hud.open_craft()
+	hud.inv_ui.select_recipe("pistol")
+	await _frames(8)
+	await _shot("09_craft")
+	hud.close_panel(true)
+	for d in deploys:
+		if d["kind"] == "furnace":
+			hud.open_loot(d)
+			await _frames(8)
+			await _shot("10_furnace")
+			hud.close_panel(true)
+			break
 	hud.open_map()
 	await _frames(8)
 	await _shot("07_map")

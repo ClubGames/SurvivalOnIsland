@@ -25,6 +25,10 @@ ORDER = [
     "scrap", "armor", "rope", "gears", "watch", "ui_health", "ui_food", "ui_thirst",
     "ui_stamina", "ui_day", "ui_night", "ui_save", "ui_close", "ui_dice", "map_wreck", "map_village",
     "map_bandit_base", "map_lighthouse", "map_radio", "map_military", "map_ruins", "map_plane", "map_player", "chest",
+    # предметы для добычи и крафта
+    "wood", "stones", "metal_ore", "sulfur_ore", "metal_frag", "sulfur", "charcoal", "gunpowder", "cloth",
+    "pipe", "spring", "rock", "stone_hatchet", "stone_pickaxe", "hatchet", "pickaxe",
+    "burlap_hood", "burlap_shirt", "burlap_pants", "helmet", "wood_armor", "box", "furnace", "workbench1", "workbench2",
 ]
 
 

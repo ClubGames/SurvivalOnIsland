@@ -35,7 +35,7 @@ var reload_bar: ProgressBar
 var wname_lbl: Label
 var wname_t := 0.0
 var hotbar: HBoxContainer
-var hot_slots: Array = []  # [{panel, icon_holder, num, ammo, wid}]
+var hot_slots: Array = []  # [{panel, holder, num, ammo, count, shown}]
 var minimap: Control
 var compass: Control
 var crosshair: Control
@@ -62,14 +62,12 @@ var menu_cards := {}
 var menu_new_note: Label
 
 # ---- окна
-var inv_grid: GridContainer
-var inv_weapons: HBoxContainer
-var inv_stats: Label
-var inv_detail: VBoxContainer
-var inv_sel := ""
-var loot_title: Label
-var loot_grid: GridContainer
-var loot_cont: Dictionary = {}
+var inv_ui: InvUI
+var pickup_box: VBoxContainer
+var hud_queue: HBoxContainer
+var _hud_queue_sig := ""
+var _hud_queue_lbl: Label
+var _hud_queue_bar: ProgressBar
 var trade_title: Label
 var trade_greet: Label
 var trade_buy: VBoxContainer
@@ -122,8 +120,8 @@ func _ready() -> void:
 	_build_hud()
 	_build_menu()
 	_build_pause()
-	_build_inventory()
-	_build_loot()
+	inv_ui = InvUI.new(self)
+	inv_ui.build()
 	_build_trade()
 	_build_map()
 	_build_death()
@@ -542,9 +540,7 @@ func _build_hud() -> void:
 	hotbar.add_theme_constant_override("separation", 8)
 	hotbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_root.add_child(hotbar)
-	var slots := Items.WEAPONS.keys()
-	slots.sort_custom(func(a, b): return Items.WEAPONS[a]["slot"] < Items.WEAPONS[b]["slot"])
-	for wid in slots:
+	for i in 6:
 		var pc := PanelContainer.new()
 		pc.custom_minimum_size = Vector2(72, 72)
 		pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -552,13 +548,35 @@ func _build_hud() -> void:
 		var holder := Control.new()
 		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pc.add_child(holder)
-		var num := _label(str(Items.WEAPONS[wid]["slot"]), 12, C_DIM, f_bold)
+		var num := _label(str(i + 1), 12, C_DIM, f_bold)
 		pc.add_child(num)
-		var am := _label("", 13, C_TEXT, f_bold, true)
+		var am := _label("", 13, C_ACC, f_bold, true)
 		am.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		am.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		am.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 		pc.add_child(am)
-		hot_slots.append({"panel": pc, "holder": holder, "num": num, "ammo": am, "wid": wid, "shown": ""})
+		var cnt := _label("", 13, C_TEXT, f_bold, true)
+		cnt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		cnt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		pc.add_child(cnt)
+		hot_slots.append({"panel": pc, "holder": holder, "num": num, "ammo": am, "count": cnt, "shown": "-"})
+
+	# правый низ: лента подобранного и очередь крафта
+	pickup_box = VBoxContainer.new()
+	pickup_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	pickup_box.position = Vector2(-330, -420)
+	pickup_box.size = Vector2(306, 220)
+	pickup_box.alignment = BoxContainer.ALIGNMENT_END
+	pickup_box.add_theme_constant_override("separation", 4)
+	pickup_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(pickup_box)
+	hud_queue = HBoxContainer.new()
+	hud_queue.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	hud_queue.position = Vector2(-430, -192)
+	hud_queue.size = Vector2(406, 60)
+	hud_queue.alignment = BoxContainer.ALIGNMENT_END
+	hud_queue.add_theme_constant_override("separation", 6)
+	hud_queue.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(hud_queue)
 
 	# правый низ: патроны
 	ammo_box = VBoxContainer.new()
@@ -757,30 +775,109 @@ func update_hotbar() -> void:
 	if hotbar == null or game.player == null:
 		return
 	var p = game.player
-	for s in hot_slots:
-		var wid: String = s["wid"]
-		var owned: bool = p.weapons.has(wid)
-		var active: bool = wid == p.weapon
-		var pc: PanelContainer = s["panel"]
-		pc.add_theme_stylebox_override("panel", _sb(Color(0.13, 0.12, 0.1, 0.9) if active else Color(0.05, 0.055, 0.06, 0.62 if owned else 0.35), 10, C_ACC if active else C_FAINT, 2 if active else 1, 4))
-		var key := "%s|%s" % [owned, active]
-		if s["shown"] != key:
-			s["shown"] = key
-			var holder: Control = s["holder"]
+	for i in hot_slots.size():
+		var hs: Dictionary = hot_slots[i]
+		var st = p.belt[i]
+		var id: String = String(st["id"]) if st != null else ""
+		var active: bool = i == p.sel
+		var pc: PanelContainer = hs["panel"]
+		var key := "%s|%s" % [id, active]
+		if hs["shown"] != key:
+			hs["shown"] = key
+			pc.add_theme_stylebox_override("panel", _sb(Color(0.13, 0.12, 0.1, 0.9) if active else Color(0.05, 0.055, 0.06, 0.62 if id != "" else 0.35), 10, C_ACC if active else C_FAINT, 2 if active else 1, 4))
+			var holder: Control = hs["holder"]
 			for c in holder.get_children():
 				c.queue_free()
-			if owned:
-				var ic := Icons.rect(wid, 52)
+			if id != "":
+				var ic := Icons.rect(id, 52)
 				ic.position = Vector2(2, 6)
 				ic.size = Vector2(52, 52)
-				ic.modulate = Color.WHITE if active else Color(0.82, 0.82, 0.82, 0.85)
+				ic.modulate = Color.WHITE if active else Color(0.85, 0.85, 0.85, 0.9)
 				holder.add_child(ic)
-				pc.tooltip_text = Items.WEAPONS[wid]["name"]
-			(s["num"] as Label).add_theme_color_override("font_color", C_ACC if active else (C_DIM if owned else Color(1, 1, 1, 0.18)))
-	if p.weapon != _last_weapon:
-		_last_weapon = p.weapon
-		wname_lbl.text = Items.WEAPONS[p.weapon]["name"]
+			(hs["num"] as Label).add_theme_color_override("font_color", C_ACC if active else (C_DIM if id != "" else Color(1, 1, 1, 0.18)))
+		(hs["count"] as Label).text = ("×%d" % int(st["n"])) if st != null and int(st["n"]) > 1 else ""
+		(hs["ammo"] as Label).text = str(int(st["mag"])) if st != null and st.has("mag") else ""
+	var label_id: String = p.held_id if p.held_id != "" else "fists"
+	if label_id != _last_weapon:
+		_last_weapon = label_id
+		wname_lbl.text = Items.item_name(label_id) if label_id != "fists" else "Пустые руки"
 		wname_t = 2.0
+
+## Лента «+12 Дерево» справа внизу; одинаковые предметы складываются
+func pickup(id: String, n: int) -> void:
+	if pickup_box == null or n <= 0:
+		return
+	for c in pickup_box.get_children():
+		if c.get_meta("id", "") == id and float(c.get_meta("t", 0.0)) > 0.5:
+			var tot: int = int(c.get_meta("n")) + n
+			c.set_meta("n", tot)
+			c.set_meta("t", 3.5)
+			(c.get_node("Row/Txt") as Label).text = "+%d  %s" % [tot, Items.item_name(id)]
+			pickup_box.move_child(c, pickup_box.get_child_count() - 1)
+			return
+	var pc := PanelContainer.new()
+	pc.theme_type_variation = "Chip"
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pc.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var row := HBoxContainer.new()
+	row.name = "Row"
+	row.add_theme_constant_override("separation", 8)
+	pc.add_child(row)
+	row.add_child(Icons.rect(id, 26))
+	var l := _label("+%d  %s" % [n, Items.item_name(id)], 15, C_TEXT, f_bold)
+	l.name = "Txt"
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(l)
+	pc.set_meta("id", id)
+	pc.set_meta("n", n)
+	pc.set_meta("t", 3.5)
+	pickup_box.add_child(pc)
+	while pickup_box.get_child_count() > 6:
+		var c0 := pickup_box.get_child(0)
+		pickup_box.remove_child(c0)
+		c0.queue_free()
+
+func _update_hud_queue() -> void:
+	var q: Array = game.player.queue
+	var sig := ""
+	for e in q:
+		sig += "%s:%d;" % [e["rid"], int(e["left"])]
+	if sig != _hud_queue_sig:
+		_hud_queue_sig = sig
+		for c in hud_queue.get_children():
+			hud_queue.remove_child(c)
+			c.queue_free()
+		_hud_queue_lbl = null
+		_hud_queue_bar = null
+		for i in mini(q.size(), 5):
+			var e: Dictionary = q[i]
+			var pc := PanelContainer.new()
+			pc.theme_type_variation = "Chip"
+			pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var vb := VBoxContainer.new()
+			vb.add_theme_constant_override("separation", 2)
+			pc.add_child(vb)
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 4)
+			vb.add_child(row)
+			row.add_child(Icons.rect(e["rid"], 30))
+			var l := _label("×%d" % int(e["left"]), 13, C_TEXT, f_bold)
+			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			row.add_child(l)
+			if i == 0:
+				_hud_queue_lbl = l
+				_hud_queue_bar = ProgressBar.new()
+				_hud_queue_bar.show_percentage = false
+				_hud_queue_bar.custom_minimum_size = Vector2(0, 3)
+				_hud_queue_bar.add_theme_stylebox_override("background", _sb(Color(1, 1, 1, 0.1), 2, Color.TRANSPARENT, 0, 0))
+				_hud_queue_bar.add_theme_stylebox_override("fill", _sb(C_ACC, 2, Color.TRANSPARENT, 0, 0))
+				_hud_queue_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				vb.add_child(_hud_queue_bar)
+			hud_queue.add_child(pc)
+	if _hud_queue_bar != null and not q.is_empty():
+		var tot := float(Crafting.RECIPES[q[0]["rid"]]["time"])
+		_hud_queue_bar.value = 100.0 * (1.0 - float(q[0]["t"]) / tot)
+		_hud_queue_lbl.text = "×%d · %dс" % [int(q[0]["left"]), int(ceil(float(q[0]["t"])))]
 
 func update_hud(dt: float) -> void:
 	var p = game.player
@@ -821,9 +918,9 @@ func update_hud(dt: float) -> void:
 		ammo_box.visible = false
 	else:
 		ammo_box.visible = true
-		ammo_mag.text = str(p.mag[p.weapon])
+		ammo_mag.text = str(p.active_mag())
 		ammo_res.text = "/ %d" % p.count(def["ammo"])
-		ammo_mag.add_theme_color_override("font_color", C_WARN if int(p.mag[p.weapon]) == 0 else C_TEXT)
+		ammo_mag.add_theme_color_override("font_color", C_WARN if p.active_mag() == 0 else C_TEXT)
 		if ammo_icon_holder.get_meta("id", "") != def["ammo"]:
 			ammo_icon_holder.set_meta("id", def["ammo"])
 			for c in ammo_icon_holder.get_children():
@@ -834,11 +931,16 @@ func update_hud(dt: float) -> void:
 			reload_bar.value = 100.0 * (1.0 - float(p.reloading) / float(def["reload"]))
 		else:
 			reload_bar.visible = false
-	for s in hot_slots:
-		var wid: String = s["wid"]
-		var wd: Dictionary = Items.WEAPONS[wid]
-		var am: Label = s["ammo"]
-		am.text = "" if wd["melee"] or not p.weapons.has(wid) else str(p.mag[wid])
+	_update_hud_queue()
+	for c in pickup_box.get_children():
+		var pt: float = float(c.get_meta("t")) - dt
+		c.set_meta("t", pt)
+		c.modulate.a = clampf(pt * 2.0, 0.0, 1.0)
+		if pt <= 0.0:
+			pickup_box.remove_child(c)
+			c.queue_free()
+	if panel == "craft":
+		inv_ui.tick_ui()
 	scrap_lbl.text = str(p.count("scrap"))
 	var st: float = game.save_msg_t
 	save_box.visible = st > 0.0
@@ -871,6 +973,8 @@ func open_panel(name: String) -> void:
 	for k in panels:
 		panels[k].visible = (k == name)
 	panel = name
+	if game.running:
+		hud_root.visible = name != "inventory" and name != "craft"
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_prompt("")
 	crosshair.visible = false
@@ -884,6 +988,10 @@ func close_panel(force: bool = false) -> void:
 		panels[k].visible = false
 	panel = ""
 	crosshair.visible = true
+	if game.running:
+		hud_root.visible = true
+	if inv_ui != null:
+		inv_ui.cont = {}
 	if game.running and game.player and game.player.alive:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -1036,9 +1144,9 @@ void fragment(){
 	kg.add_theme_constant_override("h_separation", 18)
 	kg.add_theme_constant_override("v_separation", 7)
 	cc.add_child(kg)
-	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "атака"], ["R", "перезарядка"],
-			["E", "действие"], ["F", "фонарик"], ["1–6, колесо", "оружие"], ["H / Q / V", "лечение / еда / вода"],
-			["Tab / I", "инвентарь"], ["M", "карта"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
+	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "удар, добыча, выстрел"], ["R", "перезарядка / поворот"],
+			["E", "действие"], ["F", "фонарик"], ["1–6, колесо", "пояс"], ["H / G / V", "лечение / еда / вода"],
+			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
 		kg.add_child(_keycap(kv[0]))
 		kg.add_child(_label(kv[1], 16, C_DIM))
 	_menu_card("new")
@@ -1105,132 +1213,32 @@ func _pause_action(a: String) -> void:
 		"inv":
 			open_inventory()
 
-# ---------------- инвентарь ----------------
-func _build_inventory() -> void:
-	var s := _screen("inventory")
-	var vb := _window(s, "Инвентарь", Vector2(900, 0))
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 22)
-	vb.add_child(hb)
-	var left := VBoxContainer.new()
-	left.add_theme_constant_override("separation", 10)
-	hb.add_child(left)
-	left.add_child(_label("ОРУЖИЕ", 13, C_DIM, f_bold))
-	inv_weapons = HBoxContainer.new()
-	inv_weapons.add_theme_constant_override("separation", 8)
-	left.add_child(inv_weapons)
-	left.add_child(_gap(4))
-	left.add_child(_label("ПРЕДМЕТЫ", 13, C_DIM, f_bold))
-	inv_grid = GridContainer.new()
-	inv_grid.columns = 6
-	inv_grid.add_theme_constant_override("h_separation", 8)
-	inv_grid.add_theme_constant_override("v_separation", 8)
-	left.add_child(inv_grid)
-	inv_stats = _label("", 14, C_DIM)
-	left.add_child(_gap(4))
-	left.add_child(inv_stats)
-	var card := PanelContainer.new()
-	card.theme_type_variation = "Card"
-	card.custom_minimum_size = Vector2(300, 380)
-	hb.add_child(card)
-	inv_detail = VBoxContainer.new()
-	inv_detail.add_theme_constant_override("separation", 10)
-	card.add_child(inv_detail)
-
+# ---------------- инвентарь, ящики, крафт (см. InvUI) ----------------
 func open_inventory() -> void:
-	inv_sel = ""
-	refresh_inventory()
-	open_panel("inventory")
+	inv_ui.open({})
 
-func refresh_inventory() -> void:
-	var p = game.player
-	for c in inv_grid.get_children():
-		c.queue_free()
-	for c in inv_weapons.get_children():
-		c.queue_free()
-	var slots := Items.WEAPONS.keys()
-	slots.sort_custom(func(a, b): return Items.WEAPONS[a]["slot"] < Items.WEAPONS[b]["slot"])
-	for wid in slots:
-		var owned: bool = p.weapons.has(wid)
-		var b := _slot(wid, 0, 76, _inv_select.bind("w:" + wid), wid == p.weapon)
-		b.disabled = not owned
-		if not owned:
-			b.modulate = Color(1, 1, 1, 0.25)
-		b.tooltip_text = Items.WEAPONS[wid]["name"]
-		inv_weapons.add_child(b)
-	var n := 0
-	for id in p.inv:
-		if not Items.ITEMS.has(id):
-			continue
-		var b := _slot(id, int(p.inv[id]), 76, _inv_select.bind(id), inv_sel == id)
-		b.tooltip_text = Items.ITEMS[id]["name"]
-		inv_grid.add_child(b)
-		n += 1
-	# пустые ячейки — чтобы сетка выглядела цельно
-	for i in maxi(0, 18 - n):
-		var e := Panel.new()
-		e.custom_minimum_size = Vector2(76, 76)
-		e.add_theme_stylebox_override("panel", _sb(Color(1, 1, 1, 0.025), 10, Color(1, 1, 1, 0.04), 1, 0))
-		e.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		inv_grid.add_child(e)
-	var st: Dictionary = game.stats
-	inv_stats.text = "Зомби: %d   ·   Бандиты: %d   ·   Спасено жителей: %d   ·   Броня: %s" % [st["zombies"], st["bandits"], st["rescued"], "−35% урона" if p.has_armor() else "нет"]
-	_refresh_detail()
+func open_loot(cont: Dictionary) -> void:
+	inv_ui.open(cont)
 
-func _inv_select(id: String) -> void:
-	var p = game.player
-	if id.begins_with("w:"):
-		var wid := id.substr(2)
-		if p.weapons.has(wid):
-			p.set_weapon(wid)
-	inv_sel = id
-	refresh_inventory()
+func loot_all() -> void:
+	inv_ui.take_all()
 
-func _refresh_detail() -> void:
-	for c in inv_detail.get_children():
-		c.queue_free()
-	var p = game.player
-	var id := inv_sel
-	if id == "" or (not id.begins_with("w:") and not p.inv.has(id)):
-		id = "w:" + String(p.weapon)
-	var is_w := id.begins_with("w:")
-	var key := id.substr(2) if is_w else id
-	var center := CenterContainer.new()
-	center.add_child(Icons.rect(key, 120))
-	inv_detail.add_child(center)
-	if is_w:
-		var wd: Dictionary = Items.WEAPONS[key]
-		inv_detail.add_child(_label(wd["name"], 22, C_TEXT, f_title))
-		var desc: String = Items.ITEMS[key]["desc"] if Items.ITEMS.has(key) else "Всегда при себе."
-		var dl := _label(desc, 15, C_DIM)
-		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		inv_detail.add_child(dl)
-		inv_detail.add_child(_stat_row("Урон", "%d%s" % [int(wd["damage"]), " ×%d" % int(wd["pellets"]) if int(wd.get("pellets", 1)) > 1 else ""]))
-		inv_detail.add_child(_stat_row("Дальность", "%d м" % int(wd["range"])))
-		if not wd["melee"]:
-			inv_detail.add_child(_stat_row("Магазин", "%d / %d" % [p.mag[key], wd["mag"]]))
-			inv_detail.add_child(_stat_row("Патроны в запасе", str(p.count(wd["ammo"]))))
-		if key == p.weapon:
-			inv_detail.add_child(_label("В руках", 15, C_ACC, f_bold))
-	else:
-		var it: Dictionary = Items.ITEMS[key]
-		inv_detail.add_child(_label(it["name"], 22, C_TEXT, f_title))
-		var dl := _label(it["desc"], 15, C_DIM)
-		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		inv_detail.add_child(dl)
-		inv_detail.add_child(_stat_row("Количество", str(p.inv[key])))
-		inv_detail.add_child(_stat_row("Цена у торговца", "%d" % Items.sell_price_of(key, 1)))
-		if it.has("use"):
-			var u: Dictionary = it["use"]
-			var parts: Array = []
-			if u.has("hp"):
-				parts.append("+%d здоровья" % u["hp"])
-			if u.has("food"):
-				parts.append("+%d сытости" % u["food"])
-			if u.has("water"):
-				parts.append("+%d воды" % u["water"])
-			inv_detail.add_child(_label(", ".join(parts), 15, C_GOOD, f_bold))
-			inv_detail.add_child(_button("Использовать", _inv_use.bind(key), 18, "Primary"))
+func open_craft(wb_dep: Dictionary = {}) -> void:
+	inv_ui.open_craft(wb_dep)
+
+func inventory_changed() -> void:
+	if panel == "inventory":
+		inv_ui.refresh()
+	elif panel == "craft":
+		inv_ui.refresh_craft()
+
+func container_changed(d: Dictionary) -> void:
+	if panel == "inventory" and is_same(inv_ui.cont, d):
+		inv_ui.refresh()
+
+func craft_changed() -> void:
+	if panel == "craft":
+		inv_ui.refresh_craft()
 
 func _stat_row(k: String, v: String) -> Control:
 	var hb := HBoxContainer.new()
@@ -1239,64 +1247,6 @@ func _stat_row(k: String, v: String) -> Control:
 	hb.add_child(a)
 	hb.add_child(_label(v, 15, C_TEXT, f_bold))
 	return hb
-
-func _inv_use(id: String) -> void:
-	game.player.use_item(id)
-	refresh_inventory()
-
-# ---------------- лут ----------------
-func _build_loot() -> void:
-	var s := _screen("loot", 0.35)
-	var vb := _window(s, "Ящик", Vector2(520, 0), true, "chest")
-	loot_title = vb.get_node("Head/Title")
-	loot_grid = GridContainer.new()
-	loot_grid.columns = 5
-	loot_grid.add_theme_constant_override("h_separation", 8)
-	loot_grid.add_theme_constant_override("v_separation", 8)
-	vb.add_child(loot_grid)
-	vb.add_child(_label("Нажмите на предмет, чтобы забрать его", 14, C_DIM))
-	vb.add_child(_button("Забрать всё   [E]", loot_all, 19, "Primary"))
-
-func open_loot(cont: Dictionary) -> void:
-	loot_cont = cont
-	loot_title.text = cont["name"]
-	game.sfx.play("open")
-	refresh_loot()
-	open_panel("loot")
-
-func refresh_loot() -> void:
-	for c in loot_grid.get_children():
-		c.queue_free()
-	var items: Dictionary = loot_cont.get("items", {})
-	for id in items:
-		if int(items[id]) <= 0:
-			continue
-		var b := _slot(id, int(items[id]), 86, take_loot.bind(id))
-		var it: Dictionary = Items.ITEMS.get(id, {"name": id, "desc": ""})
-		b.tooltip_text = "%s\n%s" % [it["name"], it.get("desc", "")]
-		loot_grid.add_child(b)
-
-func take_loot(id: String) -> void:
-	var items: Dictionary = loot_cont["items"]
-	var n: int = items.get(id, 0)
-	if n <= 0:
-		return
-	game.player.give(id, n)
-	items.erase(id)
-	game.sfx.play("coin" if id == "scrap" else "pickup")
-	message("+%d %s" % [n, Items.item_name(id)], "good")
-	if items.is_empty():
-		game.on_container_changed(loot_cont)
-		close_panel()
-	else:
-		refresh_loot()
-
-func loot_all() -> void:
-	var items: Dictionary = loot_cont.get("items", {})
-	for id in items.keys():
-		take_loot(id)
-		if panel != "loot":
-			break
 
 # ---------------- торговля ----------------
 func _build_trade() -> void:
@@ -1386,25 +1336,23 @@ func refresh_trade() -> void:
 		var n: int = entry[1]
 		var it: Dictionary = Items.ITEMS[id]
 		var price := Items.price_of(id, n)
-		var owned: bool = it.get("weapon", false) and p.weapons.has(id)
-		var b: Button
-		if owned:
-			b = _button("Есть", buy.bind(id, n, price), 15)
-			b.disabled = true
-		else:
-			b = _price_button(str(price), buy.bind(id, n, price), true)
-			b.disabled = p.count("scrap") < price
+		var b: Button = _price_button(str(price), buy.bind(id, n, price), true)
+		b.disabled = p.count("scrap") < price
 		var title: String = it["name"] + ((" ×%d" % n) if n > 1 else "")
 		var row := _trade_row(id, title, it["desc"], b)
 		row.tooltip_text = it["desc"]
 		trade_buy.add_child(row)
-	for id in p.inv:
-		if id == "scrap" or not Items.ITEMS.has(id):
+	var have: Array = []
+	for st in p.belt + p.main:
+		if st != null and not have.has(st["id"]):
+			have.append(st["id"])
+	for id in have:
+		if id == "scrap" or not Items.ITEMS.has(id) or not Items.ITEMS[id].has("price"):
 			continue
 		var it: Dictionary = Items.ITEMS[id]
 		var unit := Items.sell_price_of(id, 1)
 		var b := _price_button("+%d" % unit, sell.bind(id), false)
-		trade_sell.add_child(_trade_row(id, it["name"], "В наличии: %d" % int(p.inv[id]), b))
+		trade_sell.add_child(_trade_row(id, it["name"], "В наличии: %d" % p.count(id), b))
 	if trade_sell.get_child_count() == 0:
 		trade_sell.add_child(_label("Нечего продать", 15, C_DIM))
 	trade_scrap.text = str(p.count("scrap"))

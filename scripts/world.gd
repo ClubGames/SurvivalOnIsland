@@ -19,6 +19,14 @@ var map_image: Image
 var veg_body: StaticBody3D
 var berry_mm: MultiMesh
 var veg_counts := {}
+var n_uid := 0
+# ресурсы для добычи: деревья (из MultiMesh) и рудные глыбы
+const HCELL := 8.0
+var harvest_grid := {}       # Vector2i -> Array[Dictionary]
+var harvest_all: Array = []
+var depleted: Array = []
+var chunk_mm := {}           # тип -> {ключ чанка: [MultiMesh, ...]}
+var ore_meshes := {}
 
 func _init(parent: Node3D, s: int) -> void:
 	seed_v = s
@@ -49,11 +57,13 @@ func _init(parent: Node3D, s: int) -> void:
 	scatter_vegetation()
 	print("  растительность: %d мс" % (Time.get_ticks_msec() - t0))
 	scatter_loose()
+	scatter_resources()
 	map_image = terrain.build_map_image(512)
 	print("  карта: %d мс" % (Time.get_ticks_msec() - t0))
 	# стабильные номера объектов мира — по ним сохранение находит сундуки, кусты и подбираемое
 	for i in interactables.size():
 		interactables[i]["uid"] = i
+	n_uid = interactables.size()
 	randomize()
 
 func h(x: float, z: float) -> float:
@@ -231,7 +241,7 @@ func _grass_mesh() -> ArrayMesh:
 	m.surface_set_material(0, mat)
 	return m
 
-func _add_collider(x: float, z: float, r: float, y0: float, y1: float) -> void:
+func _add_collider(x: float, z: float, r: float, y0: float, y1: float) -> CollisionShape3D:
 	var cs := CollisionShape3D.new()
 	var sh := CylinderShape3D.new()
 	sh.radius = r
@@ -239,13 +249,14 @@ func _add_collider(x: float, z: float, r: float, y0: float, y1: float) -> void:
 	cs.shape = sh
 	cs.position = Vector3(x, (y0 + y1) / 2.0, z)
 	veg_body.add_child(cs)
+	return cs
 
 func _chunk_key(x: float, z: float, size: float) -> Vector2i:
 	return Vector2i(floori((x + 600.0) / size), floori((z + 600.0) / size))
 
-func _emit_multimesh(mesh: Mesh, xforms: Array, vis_end: float, shadow: bool, nm: String) -> void:
+func _emit_multimesh(mesh: Mesh, xforms: Array, vis_end: float, shadow: bool, nm: String) -> MultiMesh:
 	if xforms.is_empty():
-		return
+		return null
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
@@ -260,6 +271,7 @@ func _emit_multimesh(mesh: Mesh, xforms: Array, vis_end: float, shadow: bool, nm
 	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if vis_end < 200.0 else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mmi)
+	return mm
 
 func scatter_vegetation() -> void:
 	var R := Terrain.ISLAND_RADIUS
@@ -276,12 +288,13 @@ func scatter_vegetation() -> void:
 	var chunks := {}   # type -> {Vector2i: Array[Transform3D]}
 	for k in ["palm", "tree", "pine", "rock", "bush", "grass"]:
 		chunks[k] = {}
-	var add := func(type: String, t: Transform3D, size: float) -> void:
+	var add := func(type: String, t: Transform3D, size: float) -> int:
 		var key := _chunk_key(t.origin.x, t.origin.z, size)
 		var d: Dictionary = chunks[type]
 		if not d.has(key):
 			d[key] = []
 		d[key].append(t)
+		return d[key].size() - 1
 	var counts := {"palm": 0, "tree": 0, "pine": 0, "rock": 0, "bush": 0, "berry": 0, "grass": 0}
 	var berry_xf := []
 	var limits := {"palm": 420, "tree": 900, "pine": 300, "rock": 320, "bush": 700, "berry": 140, "grass": 30000}
@@ -298,23 +311,23 @@ func scatter_vegetation() -> void:
 		if hh < 5.5 and hh > 0.9 and counts["palm"] < limits["palm"] and r < 0.07 and near_monument(x, z, 5).is_empty():
 			var s := rng.randf_range(0.8, 1.25)
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh - 0.1, z))
-			add.call("palm", tf, 275.0)
+			var idx: int = add.call("palm", tf, 275.0)
 			counts["palm"] += 1
-			_add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0)
+			_add_tree("palm", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 110)
 			if rng.randf() < 0.25:
 				add_pickup("coconut", x + rng.randf_range(-1.5, 1.5), z + rng.randf_range(-1.5, 1.5))
 		elif hh > 3 and hh < 26 and sl < 0.35 and counts["tree"] < limits["tree"] and r < 0.05 + T.forest(x, z) * 0.25 and near_monument(x, z, 5).is_empty():
 			var s := rng.randf_range(0.75, 1.35)
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.85, 1.2), s)), Vector3(x, hh - 0.2, z))
-			add.call("tree", tf, 275.0)
+			var idx: int = add.call("tree", tf, 275.0)
 			counts["tree"] += 1
-			_add_collider(x, z, 0.35 * s, hh - 1.0, hh + 9.0)
+			_add_tree("tree", tf, idx, _add_collider(x, z, 0.35 * s, hh - 1.0, hh + 9.0), 150)
 		elif hh > 18 and counts["pine"] < limits["pine"] and r < 0.25 and near_monument(x, z, 4).is_empty():
 			var s := rng.randf_range(0.8, 1.4)
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh - 0.2, z))
-			add.call("pine", tf, 275.0)
+			var idx: int = add.call("pine", tf, 275.0)
 			counts["pine"] += 1
-			_add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0)
+			_add_tree("pine", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 150)
 		elif counts["rock"] < limits["rock"] and r < 0.02 + sl * 0.1 and near_monument(x, z, 3).is_empty():
 			var s := rng.randf_range(0.4, 2.2)
 			var b := Basis.from_euler(Vector3(rng.randf() * 0.4, rng.randf() * TAU, rng.randf() * 0.4)).scaled(Vector3(s * rng.randf_range(0.8, 1.4), s, s * rng.randf_range(0.8, 1.4)))
@@ -342,13 +355,14 @@ func scatter_vegetation() -> void:
 				var s := rng.randf_range(0.7, 1.5)
 				add.call("grass", Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(gx, gh - 0.02, gz)), CHUNK)
 				counts["grass"] += 1
+	chunk_mm = {"palm": {}, "tree": {}, "pine": {}}
 	for key in chunks["palm"]:
-		_emit_multimesh(meshes["palm_t"], chunks["palm"][key], 900.0, true, "PalmT")
-		_emit_multimesh(meshes["palm_l"], chunks["palm"][key], 900.0, true, "PalmL")
+		chunk_mm["palm"][key] = [_emit_multimesh(meshes["palm_t"], chunks["palm"][key], 900.0, true, "PalmT"),
+			_emit_multimesh(meshes["palm_l"], chunks["palm"][key], 900.0, true, "PalmL")]
 	for key in chunks["tree"]:
-		_emit_multimesh(meshes["tree"], chunks["tree"][key], 900.0, true, "Trees")
+		chunk_mm["tree"][key] = [_emit_multimesh(meshes["tree"], chunks["tree"][key], 900.0, true, "Trees")]
 	for key in chunks["pine"]:
-		_emit_multimesh(meshes["pine"], chunks["pine"][key], 900.0, true, "Pines")
+		chunk_mm["pine"][key] = [_emit_multimesh(meshes["pine"], chunks["pine"][key], 900.0, true, "Pines")]
 	for key in chunks["rock"]:
 		_emit_multimesh(meshes["rock"], chunks["rock"][key], 500.0, true, "Rocks")
 	for key in chunks["bush"]:
@@ -371,6 +385,186 @@ func scatter_vegetation() -> void:
 	bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(bmi)
 	veg_counts = counts
+
+# ---------------- добыча ресурсов ----------------
+func _grid_add(e: Dictionary) -> void:
+	var p: Vector3 = e["pos"]
+	var key := Vector2i(floori(p.x / HCELL), floori(p.z / HCELL))
+	if not harvest_grid.has(key):
+		harvest_grid[key] = []
+	harvest_grid[key].append(e)
+	harvest_all.append(e)
+
+func _add_tree(type: String, tf: Transform3D, idx: int, cs: CollisionShape3D, amount: int) -> void:
+	var s := tf.basis.get_scale().x
+	_grid_add({"kind": "tree", "type": type, "pos": tf.origin, "r": 0.45 * s + 0.2, "left": int(amount * s), "max": int(amount * s),
+		"key": _chunk_key(tf.origin.x, tf.origin.z, 275.0), "idx": idx, "xf": tf, "cs": cs, "timer": 0.0})
+
+## Ближайший ресурс к точке удара (по горизонтали)
+func harvest_near(p: Vector3, extra: float = 0.6) -> Dictionary:
+	var best: Dictionary = {}
+	var bd := INF
+	var cx := floori(p.x / HCELL)
+	var cz := floori(p.z / HCELL)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			for e in harvest_grid.get(Vector2i(cx + dx, cz + dz), []):
+				if int(e["left"]) <= 0:
+					continue
+				var ep: Vector3 = e["pos"]
+				var d := Vector2(ep.x - p.x, ep.z - p.z).length() - float(e["r"])
+				if d < extra and d < bd and p.y > ep.y - 1.5 and p.y < ep.y + 10.0:
+					bd = d
+					best = e
+	return best
+
+## Удар инструментом по ресурсу: возвращает {id: количество}
+func hit_harvest(e: Dictionary, gather: Dictionary) -> Dictionary:
+	var out := {}
+	if e["kind"] == "tree":
+		var a := mini(int(gather.get("wood", 0)), int(e["left"]))
+		if a <= 0:
+			return out
+		e["left"] = int(e["left"]) - a
+		out["wood"] = a
+	else:
+		var a := mini(int(gather.get("ore", 0)), int(e["left"]))
+		if a <= 0:
+			return out
+		e["left"] = int(e["left"]) - a
+		match String(e["ore"]):
+			"stone":
+				out["stones"] = a
+			"metal":
+				out["metal_ore"] = a
+				out["stones"] = maxi(1, a / 2)
+			"sulfur":
+				out["sulfur_ore"] = a
+				out["stones"] = maxi(1, a / 3)
+		# глыба уменьшается по мере добычи
+		var k := 0.45 + 0.55 * float(e["left"]) / float(e["max"])
+		(e["mesh"] as Node3D).scale = Vector3.ONE * k * float(e["s"])
+	if int(e["left"]) <= 0:
+		_deplete(e, true)
+	return out
+
+func _deplete(e: Dictionary, gone: bool) -> void:
+	if e["kind"] == "tree":
+		var lists: Dictionary = chunk_mm.get(e["type"], {})
+		var tf: Transform3D = e["xf"]
+		var hide := Transform3D(Basis.IDENTITY.scaled(Vector3(0.001, 0.001, 0.001)), tf.origin - Vector3(0, 50, 0))
+		for mm in lists.get(e["key"], []):
+			if mm != null:
+				(mm as MultiMesh).set_instance_transform(int(e["idx"]), hide if gone else tf)
+		(e["cs"] as CollisionShape3D).set_deferred("disabled", gone)
+	else:
+		(e["node"] as Node3D).visible = not gone
+		(e["cs"] as CollisionShape3D).set_deferred("disabled", gone)
+		if not gone:
+			(e["mesh"] as Node3D).scale = Vector3.ONE * float(e["s"])
+	if gone:
+		e["timer"] = 600.0 if e["kind"] == "tree" else 420.0
+		depleted.append(e)
+	else:
+		e["left"] = e["max"]
+
+func _ore_mesh(kind: String) -> Mesh:
+	if ore_meshes.has(kind):
+		return ore_meshes[kind]
+	var tint: Color = {"stone": Color(0.82, 0.82, 0.8), "metal": Color(0.78, 0.6, 0.5), "sulfur": Color(0.95, 0.88, 0.55)}[kind]
+	var base := Models.deformed(Models.sphere(1.0, 12, 8), 0.28, seed_v + kind.length() * 7, Vector3(1.1, 0.75, 1.0))
+	var parts: Array = [[base, Transform3D.IDENTITY, Tex.mat("rock", tint, true, 0.6)]]
+	if kind != "stone":
+		var nug_c := Color(0.85, 0.5, 0.25) if kind == "metal" else Color(1.0, 0.85, 0.15)
+		var nug := Tex.color_mat(nug_c, {"metallic": 0.6 if kind == "metal" else 0.0, "roughness": 0.4})
+		var r := RandomNumberGenerator.new()
+		r.seed = kind.hash()
+		for i in 10:
+			var d := Vector3(r.randf_range(-1, 1), r.randf_range(0.1, 0.9), r.randf_range(-1, 1)).normalized()
+			var pos := Vector3(d.x * 1.0, d.y * 0.7, d.z * 0.95)
+			parts.append([Models.box(Vector3(0.22, 0.16, 0.2)), Transform3D(Basis.from_euler(Vector3(r.randf(), r.randf() * 3.0, r.randf())), pos), nug])
+	var m := Models.merge(parts)
+	ore_meshes[kind] = m
+	return m
+
+func _cotton_mesh() -> Mesh:
+	var leaf := Tex.color_mat(Color(0.3, 0.55, 0.22), {"roughness": 0.9})
+	var stem := Tex.color_mat(Color(0.4, 0.35, 0.2))
+	var boll := Tex.color_mat(Color(0.97, 0.96, 0.93), {"roughness": 1.0})
+	var parts: Array = []
+	for i in 7:
+		var a := i * TAU / 7.0
+		var hgt := 0.7 + fmod(i * 0.37, 0.4)
+		parts.append([Models.cyl(0.015, 0.02, hgt, 5), Transform3D(Basis.from_euler(Vector3(cos(a) * 0.25, 0, sin(a) * 0.25)), Vector3(cos(a) * 0.08, hgt / 2.0, sin(a) * 0.08)), stem])
+		parts.append([Models.box(Vector3(0.22, 0.02, 0.1)), Transform3D(Basis.from_euler(Vector3(0.3, a, 0.4)), Vector3(cos(a) * 0.18, hgt * 0.55, sin(a) * 0.18)), leaf])
+		parts.append([Models.sphere(0.07, 6, 4), Transform3D(Basis.IDENTITY, Vector3(cos(a) * (0.08 + hgt * 0.25), hgt, sin(a) * (0.08 + hgt * 0.25))), boll])
+	return Models.merge(parts)
+
+func scatter_resources() -> void:
+	var counts := {"stone": 0, "metal": 0, "sulfur": 0, "cotton": 0}
+	var limits := {"stone": 75, "metal": 55, "sulfur": 40, "cotton": 170}
+	var cotton := _cotton_mesh()
+	for t in 9000:
+		var a := rng.randf() * TAU
+		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 0.93
+		var x := cos(a) * d
+		var z := sin(a) * d
+		var hh := h(x, z)
+		if hh < 1.2 or not near_monument(x, z, 6).is_empty():
+			continue
+		var sl := terrain.slope(x, z)
+		var r := rng.randf()
+		if r < 0.45:
+			if counts["cotton"] >= limits["cotton"] or hh > 22.0 or sl > 0.35:
+				continue
+			var mi := MeshInstance3D.new()
+			mi.mesh = cotton
+			mi.position = Vector3(x, hh - 0.05, z)
+			mi.rotation.y = rng.randf() * TAU
+			mi.scale = Vector3.ONE * rng.randf_range(0.85, 1.2)
+			mi.visibility_range_end = 180.0
+			root.add_child(mi)
+			interactables.append({"type": "plant", "item": "cloth", "name": "Дикий хлопок", "node": mi, "pos": mi.position + Vector3(0, 0.6, 0), "has": true, "timer": 0.0})
+			counts["cotton"] += 1
+		else:
+			if sl > 0.55:
+				continue
+			var kind := "stone"
+			var q := rng.randf()
+			if q < 0.3:
+				kind = "metal"
+			elif q < 0.5:
+				kind = "sulfur"
+			if counts[kind] >= limits[kind]:
+				continue
+			var s := rng.randf_range(0.85, 1.25)
+			var body := StaticBody3D.new()
+			body.collision_layer = 1
+			body.collision_mask = 0
+			body.position = Vector3(x, hh - 0.15, z)
+			root.add_child(body)
+			var mi := MeshInstance3D.new()
+			mi.mesh = _ore_mesh(kind)
+			mi.rotation.y = rng.randf() * TAU
+			body.add_child(mi)
+			mi.scale = Vector3.ONE * s
+			var cs := CollisionShape3D.new()
+			var sh := SphereShape3D.new()
+			sh.radius = 0.95 * s
+			cs.shape = sh
+			cs.position.y = 0.1
+			body.add_child(cs)
+			var amount: int = {"stone": 260, "metal": 180, "sulfur": 160}[kind]
+			var e := {"kind": "ore", "ore": kind, "pos": body.position, "r": 1.05 * s, "left": amount, "max": amount, "node": body, "mesh": mi, "cs": cs, "timer": 0.0, "s": s}
+			body.set_meta("harvest", e)
+			_grid_add(e)
+			counts[kind] += 1
+	veg_counts["ore"] = counts["stone"] + counts["metal"] + counts["sulfur"]
+	veg_counts["cotton"] = counts["cotton"]
+
+func set_plant(it: Dictionary, has: bool) -> void:
+	it["has"] = has
+	(it["node"] as Node3D).visible = has
 
 func add_pickup(item: String, x: float, z: float, count: int = 1) -> void:
 	var hh := h(x, z)
@@ -407,13 +601,23 @@ func update(dt: float, elapsed: float, daylight: float) -> void:
 		if it["type"] == "container" and float(it["respawn"]) > 0.0 and it["empty"]:
 			it["timer"] -= dt
 			if it["timer"] <= 0.0:
-				it["items"] = Items.roll_loot(it["kind"])
+				it["items"] = Inv.from_dict(Items.roll_loot(it["kind"]), 12)
 				it["empty"] = false
+		elif it["type"] == "plant" and not it["has"]:
+			it["timer"] -= dt
+			if it["timer"] <= 0.0:
+				set_plant(it, true)
 		elif it["type"] == "bush" and not it["has"]:
 			it["timer"] -= dt
 			if it["timer"] <= 0.0:
 				it["has"] = true
 				set_berries(it, true)
+	for i in range(depleted.size() - 1, -1, -1):
+		var e: Dictionary = depleted[i]
+		e["timer"] = float(e["timer"]) - dt
+		if float(e["timer"]) <= 0.0:
+			depleted.remove_at(i)
+			_deplete(e, false)
 	var night := 1.0 - daylight
 	for b in beams:
 		var node: Node3D = b["node"]

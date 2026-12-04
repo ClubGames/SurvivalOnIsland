@@ -41,7 +41,22 @@ static func weapon(id: String) -> Node3D:
 	var dark := Tex.color_mat(Color(0.12, 0.12, 0.12), {"roughness": 0.5, "metallic": 0.4})
 	var rust := Tex.mat("rust", Color.WHITE, false, 2.0, {"metallic": 0.3, "roughness": 0.7})
 	var r90 := Vector3(PI / 2.0, 0, 0)
+	var stone := Tex.mat("rock", Color(0.8, 0.78, 0.74), false, 3.0)
+	var rope := Tex.mat("canvas", Color(0.75, 0.62, 0.4), false, 3.0)
 	match id:
+		"rock":
+			var r := _mi(sphere(0.085, 8, 6), stone, Vector3(0, 0.02, -0.12), Vector3.ZERO, g)
+			r.scale = Vector3(1.0, 0.8, 1.2)
+		"stone_hatchet", "stone_pickaxe", "hatchet", "pickaxe":
+			var head_m: Material = stone if id.begins_with("stone") else metal
+			_mi(cyl(0.022, 0.026, 0.62, 8), wood, Vector3(0, 0, -0.25), r90, g)
+			_mi(cyl(0.03, 0.03, 0.07, 8), rope, Vector3(0, 0, -0.5), r90, g)
+			if id.ends_with("hatchet"):
+				_mi(box(Vector3(0.035, 0.16, 0.11)), head_m, Vector3(0, 0.07, -0.53), Vector3.ZERO, g)
+			else:
+				_mi(box(Vector3(0.035, 0.36, 0.05)), head_m, Vector3(0, 0.0, -0.53), Vector3(0, 0, 0), g)
+				_mi(box(Vector3(0.03, 0.08, 0.04)), head_m, Vector3(0, 0.2, -0.5), Vector3(0.5, 0, 0), g)
+				_mi(box(Vector3(0.03, 0.08, 0.04)), head_m, Vector3(0, -0.2, -0.5), Vector3(-0.5, 0, 0), g)
 		"club":
 			_mi(cyl(0.03, 0.05, 0.75, 8), wood, Vector3(0, 0, -0.3), r90, g)
 			_mi(cyl(0.052, 0.052, 0.2, 8), rust, Vector3(0, 0, -0.55), r90, g)
@@ -65,6 +80,46 @@ static func weapon(id: String) -> Node3D:
 			_mi(box(Vector3(0.06, 0.08, 0.55)), wood, Vector3(0, 0, -0.15), Vector3.ZERO, g)
 			_mi(box(Vector3(0.05, 0.12, 0.3)), wood, Vector3(0, -0.04, 0.25), Vector3(-0.15, 0, 0), g)
 			_mi(cyl(0.025, 0.025, 0.2, 8), dark, Vector3(0, 0.1, -0.12), r90, g)
+	return g
+
+## Предмет в руке от первого лица (еда, бинт, ресурс, постройка)
+static func held_item(id: String) -> Node3D:
+	var g := Node3D.new()
+	var it: Dictionary = Items.ITEMS.get(id, {})
+	var col := Color(0.7, 0.65, 0.55)
+	var mesh: Mesh = box(Vector3(0.09, 0.07, 0.11))
+	if it.has("use"):
+		match id:
+			"bandage":
+				col = Color(0.93, 0.9, 0.85)
+				mesh = cyl(0.045, 0.045, 0.07, 10)
+			"medkit":
+				col = Color(0.85, 0.2, 0.18)
+			"water":
+				col = Color(0.4, 0.7, 0.95)
+				mesh = cyl(0.03, 0.035, 0.18, 10)
+			"coconut":
+				col = Color(0.45, 0.3, 0.15)
+				mesh = sphere(0.07, 10, 6)
+			"berries":
+				col = Color(0.75, 0.1, 0.2)
+				mesh = sphere(0.05, 8, 5)
+			"canned":
+				col = Color(0.75, 0.75, 0.78)
+				mesh = cyl(0.04, 0.04, 0.08, 10)
+			_:
+				col = Color(0.8, 0.55, 0.3)
+	elif it.has("deploy"):
+		col = Color(0.62, 0.48, 0.32)
+		mesh = box(Vector3(0.14, 0.1, 0.12))
+	elif id == "stones" or id == "metal_ore" or id == "sulfur_ore":
+		col = {"stones": Color(0.6, 0.6, 0.6), "metal_ore": Color(0.6, 0.45, 0.35), "sulfur_ore": Color(0.85, 0.78, 0.35)}[id]
+		mesh = sphere(0.06, 8, 5)
+	elif id == "wood":
+		col = Color(0.55, 0.4, 0.25)
+		mesh = cyl(0.03, 0.03, 0.2, 8)
+	var m := _mi(mesh, Tex.color_mat(col, {"roughness": 0.7}), Vector3.ZERO, Vector3(0.3, 0.4, 0), g)
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return g
 
 ## Ящики/бочки/сумки. Возвращает Node3D (основание в y=0)

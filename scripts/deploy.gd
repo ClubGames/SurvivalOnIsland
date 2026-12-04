@@ -1,0 +1,158 @@
+class_name Deploy
+extends RefCounted
+## Размещаемые постройки: ящик, печь, верстаки. Модели, коллизия, работа печи.
+
+const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2"}
+const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85)}
+const SLOTS := {"box": 18, "furnace": 6}
+const FURNACE_TICK := 1.2      # секунд на одну порцию
+const WOOD_PER_CHARCOAL := 1   # каждое сгоревшее полено даёт уголь
+
+static var _ghost_ok: StandardMaterial3D
+static var _ghost_bad: StandardMaterial3D
+
+static func ghost_mat(ok: bool) -> StandardMaterial3D:
+	if _ghost_ok == null:
+		for i in 2:
+			var m := StandardMaterial3D.new()
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(0.35, 1.0, 0.45, 0.38) if i == 0 else Color(1.0, 0.3, 0.25, 0.38)
+			m.no_depth_test = false
+			if i == 0:
+				_ghost_ok = m
+			else:
+				_ghost_bad = m
+	return _ghost_ok if ok else _ghost_bad
+
+static func _mi(mesh: Mesh, m: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	return Models._mi(mesh, m, pos, rot, parent)
+
+## Модель (основание в y = 0, лицевая сторона смотрит в +Z)
+static func model(kind: String) -> Node3D:
+	var g := Node3D.new()
+	var planks := Tex.mat("planks", Color(0.82, 0.66, 0.48), false, 1.5)
+	var dark_wood := Tex.mat("planks", Color(0.55, 0.42, 0.3), false, 1.5)
+	var metal := Tex.mat("metal", Color(0.62, 0.64, 0.66), false, 1.5, {"metallic": 0.6, "roughness": 0.45})
+	var rust := Tex.mat("rust", Color.WHITE, false, 1.5, {"metallic": 0.3, "roughness": 0.7})
+	match kind:
+		"box":
+			_mi(Models.box(Vector3(1.0, 0.62, 0.62)), planks, Vector3(0, 0.31, 0), g)
+			_mi(Models.box(Vector3(1.04, 0.08, 0.66)), dark_wood, Vector3(0, 0.64, 0), g)
+			for x in [-0.48, 0.48]:
+				for z in [-0.29, 0.29]:
+					_mi(Models.box(Vector3(0.07, 0.7, 0.07)), rust, Vector3(x, 0.35, z), g)
+			_mi(Models.box(Vector3(0.12, 0.12, 0.03)), metal, Vector3(0, 0.5, 0.33), g)
+		"furnace":
+			var stone := Tex.mat("rock", Color(0.75, 0.72, 0.68), false, 1.2)
+			_mi(Models.cyl(0.42, 0.55, 1.1, 10), stone, Vector3(0, 0.55, 0), g)
+			_mi(Models.cyl(0.18, 0.22, 0.5, 8), stone, Vector3(0, 1.32, 0), g)
+			var mouth := _mi(Models.box(Vector3(0.38, 0.3, 0.12)), Tex.color_mat(Color(0.05, 0.04, 0.03)), Vector3(0, 0.35, 0.47), g)
+			mouth.name = "Mouth"
+			var glow := _mi(Models.box(Vector3(0.3, 0.2, 0.05)), Tex.color_mat(Color(1.0, 0.45, 0.1), {"emission": Color(1.0, 0.4, 0.05), "emission_energy": 3.0}), Vector3(0, 0.33, 0.52), g)
+			glow.name = "Glow"
+			glow.visible = false
+		"workbench1", "workbench2":
+			var top_m: Material = planks if kind == "workbench1" else metal
+			var leg_m: Material = dark_wood if kind == "workbench1" else rust
+			_mi(Models.box(Vector3(1.8, 0.09, 0.85)), top_m, Vector3(0, 0.92, 0), g)
+			for x in [-0.82, 0.82]:
+				for z in [-0.36, 0.36]:
+					_mi(Models.box(Vector3(0.09, 0.9, 0.09)), leg_m, Vector3(x, 0.45, z), g)
+			_mi(Models.box(Vector3(1.7, 0.05, 0.75)), leg_m, Vector3(0, 0.25, 0), g)
+			# тиски и инструменты
+			_mi(Models.box(Vector3(0.18, 0.14, 0.16)), metal, Vector3(-0.65, 1.04, 0.2), g)
+			_mi(Models.box(Vector3(0.5, 0.02, 0.12)), metal, Vector3(0.3, 0.975, 0.18), g, Vector3(0, 0.3, 0))
+			_mi(Models.cyl(0.02, 0.02, 0.3, 6), dark_wood, Vector3(0.15, 0.985, -0.2), g, Vector3(0, 0, PI / 2.0))
+			_mi(Models.box(Vector3(0.08, 0.06, 0.06)), metal, Vector3(0.32, 0.985, -0.2), g)
+			if kind == "workbench2":
+				_mi(Models.box(Vector3(0.4, 0.22, 0.25)), Tex.color_mat(Color(0.2, 0.2, 0.22), {"metallic": 0.7, "roughness": 0.4}), Vector3(0.55, 1.08, -0.15), g)
+				_mi(Models.box(Vector3(1.8, 0.5, 0.04)), rust, Vector3(0, 1.2, -0.42), g)
+	return g
+
+## Создаёт постройку в мире; возвращает запись для world.interactables
+static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	var sz: Vector3 = SIZES[kind]
+	sh.size = sz
+	cs.shape = sh
+	cs.position.y = sz.y / 2.0
+	body.add_child(cs)
+	var m := model(kind)
+	body.add_child(m)
+	body.position = pos
+	body.rotation.y = rot
+	game.game3d.add_child(body)
+	var d := {
+		"type": "deploy", "kind": kind, "name": NAMES[kind], "node": body, "model": m,
+		"pos": pos + Vector3(0, minf(sz.y * 0.7, 1.0), 0), "base": pos, "rot": rot,
+	}
+	if SLOTS.has(kind):
+		d["items"] = Inv.make(SLOTS[kind])
+	if kind == "furnace":
+		d["lit"] = false
+		d["t"] = 0.0
+		d["burn"] = 0
+	return d
+
+static func wb_level(kind: String) -> int:
+	return 2 if kind == "workbench2" else (1 if kind == "workbench1" else 0)
+
+## Печь: слот 0 — топливо (дерево), 1–5 — руда и результат
+static func set_lit(game, d: Dictionary, on: bool) -> void:
+	if on and Inv.count(d["items"], "wood") <= 0:
+		game.hud.message("В печи нет дров", "warn")
+		on = false
+	d["lit"] = on
+	var glow: Node3D = (d["model"] as Node3D).get_node_or_null("Glow")
+	if glow != null:
+		glow.visible = on
+	var fp: Vector3 = (d["base"] as Vector3) + Vector3(0, 0.6, 0)
+	game.world.fires.erase(fp)
+	if on:
+		game.world.fires.append(fp)
+		game.sfx.play("burn", 0.6)
+
+static func tick_furnace(game, d: Dictionary, dt: float) -> bool:
+	if not d.get("lit", false):
+		return false
+	d["t"] = float(d["t"]) + dt
+	var changed := false
+	while float(d["t"]) >= FURNACE_TICK:
+		d["t"] = float(d["t"]) - FURNACE_TICK
+		var items: Array = d["items"]
+		if Inv.remove(items, "wood", 1) < 1:
+			set_lit(game, d, false)
+			return true
+		changed = true
+		# плавим по одной единице руды из каждой стопки
+		for i in range(items.size()):
+			var s = items[i]
+			if s == null or not Crafting.SMELT.has(s["id"]):
+				continue
+			var out: String = Crafting.SMELT[s["id"]]
+			if not _put(items, out, 1):
+				continue
+			s["n"] = int(s["n"]) - 1
+			if int(s["n"]) <= 0:
+				items[i] = null
+		_put(items, "charcoal", WOOD_PER_CHARCOAL)
+	return changed
+
+## Кладёт результат в печь (не в слот топлива). false — места нет
+static func _put(items: Array, id: String, n: int) -> bool:
+	var mx := Items.stack_of(id)
+	for i in range(1, items.size()):
+		var s = items[i]
+		if s != null and s["id"] == id and int(s["n"]) + n <= mx:
+			s["n"] = int(s["n"]) + n
+			return true
+	for i in range(1, items.size()):
+		if items[i] == null:
+			items[i] = Inv.new_stack(id, n)
+			return true
+	return false

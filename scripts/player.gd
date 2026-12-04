@@ -26,10 +26,21 @@ var water := 80.0
 var stamina := 100.0
 var alive := true
 var faction := "player"
-var inv := {}
-var weapons: Array = ["fists"]
-var weapon := "fists"
-var mag := {"pistol": 0, "shotgun": 0, "rifle": 0}
+# инвентарь в стиле Rust: 24 ячейки, пояс на 6 (клавиши 1–6), 3 слота одежды
+var main: Array = Inv.make(24)
+var belt: Array = Inv.make(6)
+var wear: Array = Inv.make(3)
+var sel := 0                 # выбранная ячейка пояса (-1 — пустые руки)
+var known: Array = []        # изученные чертежи
+var queue: Array = []        # очередь крафта
+var weapon := "fists"        # что сейчас в руках как оружие/инструмент
+var held_id := ""            # id предмета в выбранной ячейке пояса
+var _held_ref = null
+var use_cool := 0.0
+var place_rot := 0.0
+var ghost: Node3D
+var ghost_kind := ""
+var ghost_ok := false
 var cool := 0.0
 var reloading := 0.0
 var swing_t := 0.0
@@ -80,8 +91,16 @@ func setup(g) -> void:
 func eye_pos() -> Vector3:
 	return camera.global_position
 
+## Доля поглощаемого урона от надетой одежды
+func protection() -> float:
+	var p := 0.0
+	for s in wear:
+		if s != null:
+			p += float(Items.ITEMS[s["id"]].get("protect", 0.0))
+	return minf(p, 0.7)
+
 func has_armor() -> bool:
-	return int(inv.get("armor", 0)) > 0
+	return protection() > 0.0
 
 func forward() -> Vector3:
 	return -camera.global_transform.basis.z
@@ -128,7 +147,12 @@ func build_viewmodel() -> void:
 		l.rotation.y = -0.25
 		l.scale = Vector3.ONE * 0.8
 		vm.add_child(l)
-	else:
+	if weapon == "fists" and held_id != "":
+		# предмет в руке (еда, бинт, ресурс, постройка)
+		var item := Models.held_item(held_id)
+		item.position = Vector3(0.06, -0.02, -0.42)
+		vm.add_child(item)
+	elif weapon != "fists":
 		vm.add_child(Models.weapon(weapon))
 		var r: Node3D = arm.call(0.0, 0.12, 0.2)
 		r.position.y = -0.06
@@ -149,60 +173,144 @@ func muzzle_world() -> Vector3:
 	return camera.to_global(Vector3(vm_base.x, vm_base.y + 0.03, vm_base.z + muzzle_z * 0.6))
 
 # ---------------- инвентарь ----------------
-func sorted_weapons() -> Array:
-	var l := weapons.duplicate()
-	l.sort_custom(func(a, b): return Items.WEAPONS[a]["slot"] < Items.WEAPONS[b]["slot"])
-	return l
+func held() -> Variant:
+	return belt[sel] if sel >= 0 and sel < belt.size() else null
 
-func set_weapon(id: String) -> void:
-	if not weapons.has(id) or weapon == id:
-		return
-	weapon = id
-	reloading = 0.0
-	cool = 0.3
-	swing_t = 0.0
-	build_viewmodel()
+func active_def() -> Dictionary:
+	return Items.WEAPONS[weapon]
+
+## Патроны в магазине оружия в руках
+func active_mag() -> int:
+	var h = held()
+	return int(h.get("mag", 0)) if h != null else 0
+
+## Вызывается после любых изменений слотов: обновляет предмет в руках и интерфейс
+func changed() -> void:
+	var h = held()
+	var w := "fists"
+	var hid := ""
+	if h != null:
+		hid = h["id"]
+		if Items.is_weapon(hid):
+			w = hid
+	if w != weapon or hid != held_id or not is_same(h, _held_ref):
+		var vm_changed := w != weapon or hid != held_id
+		weapon = w
+		held_id = hid
+		_held_ref = h
+		reloading = 0.0
+		auto_reload_t = -1.0
+		if vm_changed:
+			swing_t = 0.0
+			cool = maxf(cool, 0.25)
+			build_viewmodel()
+	if game != null and game.hud != null:
+		game.hud.update_hotbar()
+		game.hud.inventory_changed()
+
+func select_slot(i: int) -> void:
+	sel = -1 if sel == i else i
 	game.sfx.play("click")
-	game.hud.update_hotbar()
+	changed()
 
 func cycle_weapon(dir: int) -> void:
-	var l := sorted_weapons()
-	var i := l.find(weapon)
-	set_weapon(l[(i + dir + l.size()) % l.size()])
+	var i := sel if sel >= 0 else (0 if dir > 0 else 5)
+	if sel >= 0:
+		i = (sel + dir + 6) % 6
+	sel = i
+	game.sfx.play("click")
+	changed()
 
-func give(id: String, n: int = 1, silent: bool = false) -> void:
-	if Items.ITEMS.has(id) and Items.ITEMS[id].get("weapon", false):
-		if not weapons.has(id):
-			weapons.append(id)
-			if not silent:
-				game.hud.message("Новое оружие: %s" % Items.item_name(id), "good")
-		else:
-			inv["scrap"] = int(inv.get("scrap", 0)) + floori(float(Items.ITEMS[id]["price"]) * 0.3)
-			if not silent:
-				game.hud.message("Дубликат «%s» разобран на компоненты" % Items.item_name(id), "info")
-		game.hud.update_hotbar()
+## Совместимость: взять в руки предмет по id (ищет на поясе, иначе переносит из инвентаря)
+func set_weapon(id: String) -> void:
+	if id == "fists":
+		sel = -1
+		changed()
 		return
-	inv[id] = int(inv.get(id, 0)) + n
-	game.hud.update_hotbar()
+	for i in belt.size():
+		if belt[i] != null and belt[i]["id"] == id:
+			sel = i
+			changed()
+			return
+	for i in main.size():
+		if main[i] != null and main[i]["id"] == id:
+			var j := belt.find(null)
+			if j < 0:
+				j = 0
+			var tmp = belt[j]
+			belt[j] = main[i]
+			main[i] = tmp
+			sel = j
+			changed()
+			return
+
+static func _belt_first(id: String) -> bool:
+	var it: Dictionary = Items.ITEMS.get(id, {})
+	return it.get("weapon", false) or it.has("use") or it.has("deploy")
+
+## Выдаёт предметы: сначала в неполные стопки, потом на пояс (оружие, еда) или в инвентарь (ресурсы).
+## Что не влезло — выпадает сумкой под ноги. Возвращает, сколько выпало.
+func give(id: String, n: int = 1, silent: bool = false) -> int:
+	if n <= 0 or not Items.ITEMS.has(id):
+		return 0
+	var it: Dictionary = Items.ITEMS[id]
+	# одежда надевается сама, если слот свободен
+	if it.has("wear"):
+		var wi := Inv.WEAR_SLOTS.find(it["wear"])
+		if wi >= 0 and wear[wi] == null:
+			wear[wi] = Inv.new_stack(id, 1)
+			n -= 1
+			if not silent:
+				game.hud.message("Надето: %s" % it["name"], "good")
+	n = Inv.add_existing(belt, id, n)
+	n = Inv.add_existing(main, id, n)
+	if _belt_first(id):
+		n = Inv.add_empty(belt, id, n)
+		n = Inv.add_empty(main, id, n)
+	else:
+		n = Inv.add_empty(main, id, n)
+		n = Inv.add_empty(belt, id, n)
+	if n > 0:
+		game.drop_bag(position + forward() * 0.8, Inv.from_dict({id: n}, 1), "Выпавшие вещи")
+		game.hud.message("Инвентарь полон — %s ×%d на земле" % [it["name"], n], "warn")
+	changed()
+	return n
+
+## Кладёт готовую стопку (оружие с патронами) — для переноса из ящиков
+func give_stack(st: Dictionary) -> int:
+	if Items.stack_of(st["id"]) > 1:
+		var left := Inv.add_existing(belt, st["id"], int(st["n"]))
+		left = Inv.add_existing(main, st["id"], left)
+		var order := [belt, main] if _belt_first(st["id"]) else [main, belt]
+		for arr in order:
+			left = Inv.add_empty(arr, st["id"], left)
+		changed()
+		return left
+	var order2 := [belt, main] if _belt_first(st["id"]) else [main, belt]
+	for arr in order2:
+		var j: int = (arr as Array).find(null)
+		if j >= 0:
+			arr[j] = st
+			changed()
+			return 0
+	return int(st["n"])
 
 func take(id: String, n: int = 1) -> bool:
-	if int(inv.get(id, 0)) < n:
+	if count(id) < n:
 		return false
-	inv[id] = int(inv[id]) - n
-	if inv[id] <= 0:
-		inv.erase(id)
-	game.hud.update_hotbar()
+	var got := Inv.remove(main, id, n)
+	if got < n:
+		Inv.remove(belt, id, n - got)
+	changed()
 	return true
 
 func count(id: String) -> int:
-	return int(inv.get(id, 0))
+	return Inv.count(main, id) + Inv.count(belt, id)
 
-func use_item(id: String) -> bool:
-	if not Items.ITEMS.has(id):
-		return false
-	var it: Dictionary = Items.ITEMS[id]
-	if not it.has("use") or not take(id):
-		return false
+func free_slots() -> int:
+	return Inv.free_slots(main) + Inv.free_slots(belt)
+
+func _apply_use(it: Dictionary) -> void:
 	var u: Dictionary = it["use"]
 	if u.has("hp"):
 		hp = minf(100.0, hp + u["hp"])
@@ -214,6 +322,27 @@ func use_item(id: String) -> bool:
 		water = minf(100.0, water + u["water"])
 		game.sfx.play("eat")
 	game.hud.message("Использовано: %s" % it["name"], "info")
+
+func use_item(id: String) -> bool:
+	if not Items.ITEMS.has(id):
+		return false
+	var it: Dictionary = Items.ITEMS[id]
+	if not it.has("use") or not take(id):
+		return false
+	_apply_use(it)
+	return true
+
+## Использовать предмет из конкретной ячейки
+func use_slot(arr: Array, i: int) -> bool:
+	var s = arr[i]
+	if s == null or not Items.ITEMS[s["id"]].has("use"):
+		return false
+	var it: Dictionary = Items.ITEMS[s["id"]]
+	s["n"] = int(s["n"]) - 1
+	if int(s["n"]) <= 0:
+		arr[i] = null
+	_apply_use(it)
+	changed()
 	return true
 
 func quick_heal() -> void:
@@ -242,8 +371,7 @@ func quick_drink() -> void:
 func damage(amount: float, dir: Vector3) -> void:
 	if not alive:
 		return
-	if has_armor():
-		amount *= 0.65
+	amount *= 1.0 - protection()
 	hp -= amount
 	hurt_t = 0.4
 	game.sfx.play("hurt")
@@ -260,7 +388,7 @@ func reload() -> void:
 	var def: Dictionary = Items.WEAPONS[weapon]
 	if def["melee"] or reloading > 0.0:
 		return
-	if mag[weapon] >= def["mag"]:
+	if active_mag() >= int(def["mag"]):
 		return
 	if count(def["ammo"]) <= 0:
 		game.hud.message("Нет патронов", "warn")
@@ -386,15 +514,34 @@ func tick(dt: float, active: bool) -> void:
 		if auto_reload_t < 0.0:
 			reload()
 	var trigger: bool = active and (fire_latch or (Input.is_action_pressed("fire") and (def["melee"] or weapon == "pistol")))
+	use_cool = maxf(0.0, use_cool - dt)
+	var h = held()
+	var hit_: Dictionary = Items.ITEMS.get(held_id, {}) if h != null else {}
+	_update_ghost(active and hit_.has("deploy"), String(hit_.get("deploy", "")))
 	if reloading > 0.0:
 		reloading -= dt
-		if reloading <= 0.0:
-			var need: int = int(def["mag"]) - int(mag[weapon])
+		if reloading <= 0.0 and h != null:
+			var need: int = int(def["mag"]) - int(h.get("mag", 0))
 			var n := mini(need, count(def["ammo"]))
 			take(def["ammo"], n)
-			mag[weapon] += n
+			h["mag"] = int(h.get("mag", 0)) + n
 			g.sfx.play("click")
 			g.hud.update_hotbar()
+	elif trigger and weapon == "fists" and hit_.has("use"):
+		fire_latch = false
+		if use_cool <= 0.0:
+			use_cool = 0.8
+			swing_t = 1.0
+			use_slot(belt, sel)
+	elif trigger and weapon == "fists" and hit_.has("deploy"):
+		fire_latch = false
+		if cool <= 0.0:
+			cool = 0.4
+			if ghost_ok and ghost != null:
+				if g.place_deploy(String(hit_["deploy"]), ghost.global_position, ghost.rotation.y):
+					s_take_held()
+			else:
+				g.hud.message("Здесь нельзя поставить — нужна ровная свободная земля", "warn")
 	elif trigger and cool <= 0.0:
 		fire_latch = false
 		if def["melee"]:
@@ -402,13 +549,13 @@ func tick(dt: float, active: bool) -> void:
 			swing_t = 1.0
 			g.sfx.play("swing")
 			melee_t = 0.12
-		elif mag[weapon] > 0:
+		elif h != null and int(h.get("mag", 0)) > 0:
 			cool = def["rate"]
-			mag[weapon] -= 1
+			h["mag"] = int(h["mag"]) - 1
 			recoil = 1.0
 			g.player_shoot(def, weapon)
 			g.hud.update_hotbar()
-			if mag[weapon] == 0 and count(def["ammo"]) > 0:
+			if int(h["mag"]) == 0 and count(def["ammo"]) > 0:
 				auto_reload_t = 0.3
 		else:
 			reload()
@@ -430,6 +577,46 @@ func tick(dt: float, active: bool) -> void:
 		vm.rotation = Vector3(recoil * 0.25 - spr * 0.4 + (0.6 if reloading > 0.0 else 0.0), spr * 0.6, 0)
 	flashlight.visible = flash_on
 	flashlight.light_energy = 4.0 if flash_on else 0.0
+
+## Убрать один предмет из выбранной ячейки пояса (после установки постройки)
+func s_take_held() -> void:
+	var h = held()
+	if h == null:
+		return
+	h["n"] = int(h["n"]) - 1
+	if int(h["n"]) <= 0:
+		belt[sel] = null
+	changed()
+
+## Полупрозрачный «призрак» постройки перед игроком: зелёный — можно ставить, красный — нельзя
+func _update_ghost(show: bool, kind: String) -> void:
+	if not show:
+		if ghost != null:
+			ghost.queue_free()
+			ghost = null
+			ghost_kind = ""
+		return
+	if ghost == null or ghost_kind != kind:
+		if ghost != null:
+			ghost.queue_free()
+		ghost = Deploy.model(kind)
+		ghost_kind = kind
+		game.game3d.add_child(ghost)
+		for mi in ghost.find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var o := eye_pos()
+	var r: Dictionary = game._ray(o, o + forward() * 5.0, 1)
+	var ok := false
+	var pos := o + forward() * 3.0
+	if not r.is_empty():
+		pos = r["position"]
+		ok = (r["normal"] as Vector3).y > 0.75 and pos.y > -0.6 and game.deploy_space_free(pos, kind)
+	ghost.global_position = pos
+	ghost.rotation.y = yaw + PI + place_rot
+	ghost_ok = ok
+	var mat: StandardMaterial3D = Deploy.ghost_mat(ok)
+	for mi in ghost.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = mat
 
 func look(rel: Vector2, sens: float) -> void:
 	var s := 0.0022 * sens

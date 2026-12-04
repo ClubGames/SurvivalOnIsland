@@ -192,3 +192,8 @@ func _build_all() -> void:
 	streams["step"] = [w.call(_noise(0.07, "lp", 350, 0.35, 0.005, 1.5)), w.call(_noise(0.07, "lp", 300, 0.35, 0.005, 1.5))]
 	streams["step_water"] = w.call(_noise(0.1, "bp", 900, 0.25, 0.005, 1.5))
 	streams["surf"] = _to_wav(_surf(), true)
+	# добыча и крафт
+	streams["chop"] = [w.call(_mix(_noise(0.16, "bp", 700, 0.7, 0.003, 2.5), _tone("sine", 180, 90, 0.1, 0.35))), w.call(_mix(_noise(0.16, "bp", 620, 0.7, 0.003, 2.5), _tone("sine", 160, 80, 0.1, 0.35)))]
+	streams["mine"] = [w.call(_mix(_noise(0.12, "hp", 2400, 0.5, 0.002, 3.0), _tone("tri", 1900, 1500, 0.08, 0.18))), w.call(_mix(_noise(0.12, "hp", 2200, 0.5, 0.002, 3.0), _tone("tri", 1700, 1300, 0.08, 0.18)))]
+	streams["craft"] = w.call(_mix(_tone("tri", 520, 780, 0.12, 0.2), _tone("tri", 780, 1040, 0.14, 0.18), 0.1))
+	streams["place"] = w.call(_mix(_noise(0.22, "lp", 500, 0.8, 0.005, 2.0), _tone("sine", 110, 70, 0.18, 0.4)))

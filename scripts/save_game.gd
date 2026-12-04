@@ -7,7 +7,7 @@ extends RefCounted
 
 const DIR := "user://"
 const FILE := "save.dat"
-const VERSION := 1
+const VERSION := 2   # 2 — инвентарь из слотов, постройки, крафт (версия 1 загружается с переносом)
 
 static func path() -> String:
 	return DIR + FILE
@@ -31,7 +31,7 @@ static func read() -> Dictionary:
 	if typeof(data) != TYPE_DICTIONARY:
 		return {}
 	var d: Dictionary = data
-	if int(d.get("version", 0)) != VERSION:
+	if int(d.get("version", 0)) < 1 or int(d.get("version", 0)) > VERSION:
 		return {}
 	return d
 
@@ -80,8 +80,8 @@ static func collect(g) -> Dictionary:
 		"player": {
 			"pos": p.position, "yaw": p.yaw, "pitch": p.pitch,
 			"hp": p.hp, "food": p.food, "water": p.water, "stamina": p.stamina,
-			"inv": p.inv.duplicate(), "weapons": p.weapons.duplicate(), "weapon": p.weapon,
-			"mag": p.mag.duplicate(), "flash": p.flash_on,
+			"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
+			"known": p.known.duplicate(), "queue": p.queue.duplicate(true), "flash": p.flash_on,
 		},
 	}
 	# объекты мира
@@ -95,15 +95,19 @@ static func collect(g) -> Dictionary:
 			present.append(uid)
 			match String(it["type"]):
 				"container":
-					objs[uid] = {"items": (it["items"] as Dictionary).duplicate(), "empty": it["empty"], "timer": it["timer"]}
-				"bush":
+					objs[uid] = {"items": Inv.copy(it["items"]), "empty": it["empty"], "timer": it["timer"]}
+				"bush", "plant":
 					objs[uid] = {"has": it["has"], "timer": it["timer"]}
 		elif String(it["type"]) == "container":
 			var node: Node3D = it["node"]
-			bags.append({"pos": node.position, "name": it["name"], "items": (it["items"] as Dictionary).duplicate(), "life": float(it.get("life", 300.0))})
-	for it in g.world.interactables:
-		if it.has("uid"):
-			n_uid = maxi(n_uid, int(it["uid"]) + 1)
+			bags.append({"pos": node.position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0))})
+	n_uid = int(g.world.n_uid)
+	d["n_uid"] = n_uid
+	var deps: Array = []
+	for dp in g.deploys:
+		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
+			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0))})
+	d["deploys"] = deps
 	d["objs"] = objs
 	d["present"] = present
 	d["bags"] = bags
@@ -169,15 +173,34 @@ static func apply(g, d: Dictionary) -> void:
 	p.food = float(pd["food"])
 	p.water = float(pd["water"])
 	p.stamina = float(pd["stamina"])
-	p.inv = (pd["inv"] as Dictionary).duplicate()
-	p.weapons = (pd["weapons"] as Array).duplicate()
-	if not p.weapons.has("fists"):
-		p.weapons.insert(0, "fists")
-	p.mag = (pd["mag"] as Dictionary).duplicate()
 	p.flash_on = bool(pd["flash"])
-	var wsel: String = pd["weapon"]
+	if pd.has("main"):
+		p.main = Inv.copy(pd["main"])
+		p.belt = Inv.copy(pd["belt"])
+		p.wear = Inv.copy(pd["wear"])
+		p.sel = int(pd["sel"])
+		p.known = (pd["known"] as Array).duplicate()
+		p.queue = (pd["queue"] as Array).duplicate(true)
+	else:
+		# перенос сохранения версии 1: словарь предметов и список оружия → слоты
+		p.main = Inv.make(24)
+		p.belt = Inv.make(6)
+		p.wear = Inv.make(3)
+		p.give("rock", 1, true)
+		for wid in pd.get("weapons", []):
+			if wid != "fists":
+				p.give(String(wid), 1, true)
+		var inv: Dictionary = pd.get("inv", {})
+		for id in inv:
+			p.give(String(id), int(inv[id]), true)
+		var mags: Dictionary = pd.get("mag", {})
+		for s in p.belt + p.main:
+			if s != null and mags.has(s["id"]):
+				s["mag"] = int(mags[s["id"]])
+		p.sel = 0
 	p.weapon = ""
-	p.set_weapon(wsel if p.weapons.has(wsel) else "fists")
+	p.held_id = "-"
+	p.changed()
 
 	# объекты мира: если генерация вдруг дала другой набор (другая версия игры) — не трогаем их
 	var mons: Array = g.world.monuments
@@ -186,18 +209,25 @@ static func apply(g, d: Dictionary) -> void:
 	for u in d["present"]:
 		present[int(u)] = true
 	var compatible: bool = int(d.get("n_monuments", -1)) == mons.size()
+	# объекты, появившиеся в новой версии игры (uid за пределами старого списка), не трогаем
+	var old_n := int(d.get("n_uid", -1))
+	if old_n < 0:
+		for u in present:
+			old_n = maxi(old_n, int(u) + 1)
 	if compatible:
 		for it in (g.world.interactables as Array).duplicate():
 			if not it.has("uid"):
 				continue
 			var uid: int = it["uid"]
+			if uid >= old_n:
+				continue
 			if not present.has(uid):
 				g.remove_interactable(it)
 				continue
 			if objs.has(uid):
 				var o: Dictionary = objs[uid]
 				if String(it["type"]) == "container":
-					it["items"] = (o["items"] as Dictionary).duplicate()
+					it["items"] = Inv.from_dict(o["items"], 12) if o["items"] is Dictionary else Inv.copy(o["items"])
 					it["empty"] = o["empty"]
 					it["timer"] = o["timer"]
 				elif String(it["type"]) == "bush":
@@ -205,12 +235,26 @@ static func apply(g, d: Dictionary) -> void:
 					it["timer"] = o["timer"]
 					if not it["has"]:
 						g.world.set_berries(it, false)
+				elif String(it["type"]) == "plant":
+					it["timer"] = o["timer"]
+					g.world.set_plant(it, bool(o["has"]))
 	else:
 		push_warning("Сохранение от другой версии острова: сундуки сброшены")
 	for b in d["bags"]:
-		g.drop_bag(b["pos"], (b["items"] as Dictionary).duplicate(), b["name"])
+		g.drop_bag(b["pos"], (b["items"] as Dictionary).duplicate() if b["items"] is Dictionary else Inv.copy(b["items"]), b["name"])
 		var last: Dictionary = g.world.interactables.back()
 		last["life"] = float(b["life"])
+
+	# постройки
+	for dd in d.get("deploys", []):
+		var dp := Deploy.spawn(g, String(dd["kind"]), dd["pos"], float(dd["rot"]))
+		if dp.has("items"):
+			dp["items"] = Inv.copy(dd["items"])
+		g.deploys.append(dp)
+		g.world.interactables.append(dp)
+		if dd.get("lit", false):
+			dp["t"] = float(dd["t"])
+			Deploy.set_lit(g, dp, true)
 
 	# банды
 	var gangs: Array = []
