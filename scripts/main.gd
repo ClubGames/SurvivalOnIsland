@@ -1110,6 +1110,8 @@ func _mon_shot_at(m: Dictionary, local_eye: Vector3, local_target: Vector3, name
 	var base := Vector3(float(m["x"]), float(m.get("baseY", m.get("target", 2.0))), float(m["z"]))
 	var e := base + local_eye.rotated(Vector3.UP, rot)
 	var t := base + local_target.rotated(Vector3.UP, rot)
+	e.y = maxf(e.y, world.h(e.x, e.z) + (1.7 if local_eye.y < 3.0 else 5.0))
+	e.y = maxf(e.y, 0.8)
 	player.velocity = Vector3.ZERO
 	player.position = e - Vector3(0, 1.6, 0)
 	await _frames(2)
@@ -1125,6 +1127,8 @@ func _mon_shots() -> void:
 	player.hp = 100000.0
 	hour = 12.5
 	player.set_physics_process(false)
+	if player.vm != null:
+		player.vm.visible = false
 	var n := 30
 	var done := {}
 	for m in world.monuments:
@@ -1150,11 +1154,13 @@ func _mon_shots() -> void:
 			hour = 12.5
 			await _frames(4)
 			continue
-		await _mon_shot_at(m, Vector3(r * 1.15, r * 0.8, r * 1.15), Vector3(0, 1.0, 0), "%d_mon_%s" % [n, key])
+		await _mon_shot_at(m, Vector3(r * 0.95, r * 0.75, r * 0.95), Vector3(0, 1.0, 0), "%d_mon_%s" % [n, key])
 		n += 1
-		await _mon_shot_at(m, Vector3(-r * 0.55, 1.7, -r * 0.6), Vector3(r * 0.2, 1.4, r * 0.2), "%d_mon_%s_close" % [n, key])
+		await _mon_shot_at(m, Vector3(-r * 0.15, 2.4, r * 1.05), Vector3(0, 1.6, 0), "%d_mon_%s_close" % [n, key])
 		n += 1
 	player.set_physics_process(true)
+	if player.vm != null:
+		player.vm.visible = true
 	var wr: Dictionary = world.monuments_of("wreck")[0]
 	player.position = Vector3(wr["x"], world.h(wr["x"], wr["z"]) + 1.0, wr["z"])
 	await _frames(3)
