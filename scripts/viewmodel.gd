@@ -316,8 +316,8 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 		var lt := Transform3D(lb * Basis.from_euler(l_off[1]), lg.origin + l_off[0])
 		_solve(arm_l, SH_L, lt, -1.0)
 	elif kind == "fists":
-		var lp := Vector3(-0.18, -0.24, -0.4) + l_off[0] + Vector3(-common_p.x, common_p.y, common_p.z) + Vector3(0, -0.32, 0.06) * e
-		var lr := Vector3(0.05, -0.12, -0.3) + l_off[1] + Vector3(common_r.x, -common_r.y, -common_r.z) + Vector3(-0.9, -0.2, -0.3) * e
+		var lp: Vector3 = Vector3(-0.18, -0.24, -0.4) + l_off[0] + Vector3(-common_p.x, common_p.y, common_p.z) + Vector3(0, -0.32, 0.06) * e
+		var lr: Vector3 = Vector3(0.05, -0.12, -0.3) + l_off[1] + Vector3(common_r.x, -common_r.y, -common_r.z) + Vector3(-0.9, -0.2, -0.3) * e
 		lp += Vector3(0.0, -0.03, 0.05) * sprint_k
 		_solve(arm_l, SH_L, Transform3D(Basis.from_euler(lr), lp), -1.0)
 	elif kind == "deploy":
