@@ -80,9 +80,9 @@ func arr(key: String) -> Array:
 
 # ================= построение =================
 func build() -> void:
-	st_norm = hud._sb(hud.C_SLOT, 8, hud.C_FAINT, 1, 0)
-	st_sel = hud._sb(hud.C_SLOT_HI, 8, hud.C_ACC, 2, 0)
-	st_held = hud._sb(hud.C_SLOT, 8, Color(hud.C_ACC, 0.45), 2, 0)
+	st_norm = hud._sb(Hud.C_SLOT, 8, Hud.C_FAINT, 1, 0)
+	st_sel = hud._sb(Hud.C_SLOT_HI, 8, Hud.C_ACC, 2, 0)
+	st_held = hud._sb(Hud.C_SLOT, 8, Color(Hud.C_ACC, 0.45), 2, 0)
 	st_drop = hud._sb(Color(1, 1, 1, 0.02), 8, Color(1, 1, 1, 0.05), 1, 0)
 	_build_inventory()
 	_build_craft()
@@ -93,7 +93,7 @@ func _card(title: String) -> Array:
 	vb.add_theme_constant_override("separation", 10)
 	pc.add_child(vb)
 	if title != "":
-		vb.add_child(hud._label(title, 13, hud.C_DIM, hud.f_bold))
+		vb.add_child(hud._label(title, 13, Hud.C_DIM, hud.f_bold))
 	return [pc, vb]
 
 func _build_inventory() -> void:
@@ -101,7 +101,7 @@ func _build_inventory() -> void:
 	screen.set_drag_forwarding(Callable(), _can_drop_out, _drop_out)
 	var gw := 6.0 * S + 5.0 * G      # 472
 	# --- пояс: ровно там же, где хотбар ---
-	var belt_lbl := hud._label("ПОЯС  ·  1–6", 12, hud.C_DIM, hud.f_bold)
+	var belt_lbl: Label = hud._label("ПОЯС  ·  1–6", 12, Hud.C_DIM, hud.f_bold)
 	place(belt_lbl, 0.5, 1.0, -gw / 2.0, -118.0, gw, 20.0)
 	screen.add_child(belt_lbl)
 	var belt_row := HBoxContainer.new()
@@ -111,7 +111,7 @@ func _build_inventory() -> void:
 	widgets["belt"] = []
 	for i in 6:
 		var w := _make_slot("belt", i)
-		var num := hud._label(str(i + 1), 11, hud.C_DIM, hud.f_bold)
+		var num: Label = hud._label(str(i + 1), 11, Hud.C_DIM, hud.f_bold)
 		num.position = Vector2(S - 14, 3)
 		w.add_child(num)
 		belt_row.add_child(w)
@@ -122,7 +122,7 @@ func _build_inventory() -> void:
 	var head := HBoxContainer.new()
 	place(head, 0.5, 1.0, -gw / 2.0, top - 40.0, gw, 32.0)
 	screen.add_child(head)
-	var t := hud._label("ИНВЕНТАРЬ", 20, hud.C_TEXT, hud.f_title)
+	var t: Label = hud._label("ИНВЕНТАРЬ", 20, Hud.C_TEXT, hud.f_title)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	head.add_child(t)
@@ -158,28 +158,28 @@ func _build_inventory() -> void:
 		col.add_theme_constant_override("separation", 4)
 		var w := _make_slot("wear", i)
 		col.add_child(w)
-		var cap := hud._label(Inv.WEAR_NAMES[Inv.WEAR_SLOTS[i]], 12, hud.C_DIM)
+		var cap: Label = hud._label(Inv.WEAR_NAMES[Inv.WEAR_SLOTS[i]], 12, Hud.C_DIM)
 		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		col.add_child(cap)
 		wear_row.add_child(col)
 		widgets["wear"].append(w)
-	prot_lbl = hud._label("", 15, hud.C_TEXT, hud.f_bold)
+	prot_lbl = hud._label("", 15, Hud.C_TEXT, hud.f_bold)
 	lv.add_child(prot_lbl)
 	lv.add_child(hud._sep())
-	lv.add_child(hud._label("СОСТОЯНИЕ", 13, hud.C_DIM, hud.f_bold))
-	for def in hud.VITALS:
+	lv.add_child(hud._label("СОСТОЯНИЕ", 13, Hud.C_DIM, hud.f_bold))
+	for def in Hud.VITALS:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		row.add_child(Icons.rect(def[3], 22, def[2]))
-		var nm := hud._label(def[1], 15, hud.C_DIM)
+		var nm: Label = hud._label(def[1], 15, Hud.C_DIM)
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(nm)
-		var v := hud._label("", 15, hud.C_TEXT, hud.f_bold)
+		var v: Label = hud._label("", 15, Hud.C_TEXT, hud.f_bold)
 		row.add_child(v)
 		lv.add_child(row)
 		vit_rows[def[0]] = v
 	lv.add_child(hud._sep())
-	stats_lbl = hud._label("", 14, hud.C_DIM)
+	stats_lbl = hud._label("", 14, Hud.C_DIM)
 	stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lv.add_child(stats_lbl)
 
@@ -200,11 +200,11 @@ func _build_inventory() -> void:
 	cont_icon = Control.new()
 	cont_icon.custom_minimum_size = Vector2(34, 34)
 	ch.add_child(cont_icon)
-	cont_title = hud._label("", 22, hud.C_TEXT, hud.f_title)
+	cont_title = hud._label("", 22, Hud.C_TEXT, hud.f_title)
 	cont_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cont_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	ch.add_child(cont_title)
-	cont_status = hud._label("", 14, hud.C_ACC, hud.f_bold)
+	cont_status = hud._label("", 14, Hud.C_ACC, hud.f_bold)
 	cont_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	ch.add_child(cont_status)
 	cont_grid = GridContainer.new()
@@ -241,14 +241,14 @@ func _make_slot(key: String, i: int) -> Panel:
 	holder.position = Vector2(S, S) * 0.12
 	holder.size = Vector2(S, S) * 0.76
 	w.add_child(holder)
-	var cnt: Label = hud._label("", 14, hud.C_TEXT, hud.f_bold, true)
+	var cnt: Label = hud._label("", 14, Hud.C_TEXT, hud.f_bold, true)
 	cnt.name = "Count"
 	cnt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	cnt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	cnt.position = Vector2(2, 2)
 	cnt.size = Vector2(S - 7, S - 4)
 	w.add_child(cnt)
-	var tag: Label = hud._label("", 12, hud.C_ACC, hud.f_bold, true)
+	var tag: Label = hud._label("", 12, Hud.C_ACC, hud.f_bold, true)
 	tag.name = "Tag"
 	tag.position = Vector2(6, 2)
 	tag.size = Vector2(40, 16)
@@ -308,7 +308,7 @@ func _build_cont_grid() -> void:
 	for i in items.size():
 		var w := _make_slot("cont", i)
 		if cont.get("kind", "") == "furnace" and i == 0:
-			var l: Label = hud._label("ТОПЛИВО", 9, hud.C_DIM, hud.f_bold)
+			var l: Label = hud._label("ТОПЛИВО", 9, Hud.C_DIM, hud.f_bold)
 			l.position = Vector2(6, S - 15)
 			w.add_child(l)
 		cont_grid.add_child(w)
@@ -372,9 +372,9 @@ func _refresh_cont() -> void:
 		cont_status.text = "горит" if lit else ""
 		if not lit and Inv.count(cont["items"], "wood") <= 0:
 			cont_status.text = "положите дрова"
-			cont_status.add_theme_color_override("font_color", hud.C_DIM)
+			cont_status.add_theme_color_override("font_color", Hud.C_DIM)
 		else:
-			cont_status.add_theme_color_override("font_color", hud.C_ACC)
+			cont_status.add_theme_color_override("font_color", Hud.C_ACC)
 
 func _refresh_detail() -> void:
 	for c in detail.get_children():
@@ -383,7 +383,7 @@ func _refresh_detail() -> void:
 	var a: Array = arr(sel_key) if sel_key != "" else []
 	var s = a[sel_i] if sel_i >= 0 and sel_i < a.size() else null
 	if s == null:
-		detail.add_child(hud._label("КАК ПОЛЬЗОВАТЬСЯ", 13, hud.C_DIM, hud.f_bold))
+		detail.add_child(hud._label("КАК ПОЛЬЗОВАТЬСЯ", 13, Hud.C_DIM, hud.f_bold))
 		for line in [["ЛКМ", "выбрать предмет или перетащить его"], ["ПКМ", "быстро переложить (в ящик / на пояс / надеть)"],
 				["2×ЛКМ", "использовать"], ["Shift", "при перетаскивании — половина стопки"], ["Ctrl", "при перетаскивании — одна штука"],
 				["За окно", "перетащите, чтобы выбросить"], ["Q", "меню крафта"]]:
@@ -392,7 +392,7 @@ func _refresh_detail() -> void:
 			var kc: Control = hud._keycap(line[0])
 			kc.custom_minimum_size = Vector2(70, 0)
 			row.add_child(kc)
-			var l: Label = hud._label(line[1], 15, hud.C_TEXT)
+			var l: Label = hud._label(line[1], 15, Hud.C_TEXT)
 			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			row.add_child(l)
 			detail.add_child(row)
@@ -407,11 +407,11 @@ func _refresh_detail() -> void:
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.alignment = BoxContainer.ALIGNMENT_CENTER
 	head.add_child(hv)
-	var nm: Label = hud._label(Items.item_name(id), 22, hud.C_TEXT, hud.f_title)
+	var nm: Label = hud._label(Items.item_name(id), 22, Hud.C_TEXT, hud.f_title)
 	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hv.add_child(nm)
-	hv.add_child(hud._label(_kind_name(id), 14, hud.C_ACC, hud.f_bold))
-	var dl: Label = hud._label(String(it.get("desc", "")), 15, hud.C_DIM)
+	hv.add_child(hud._label(_kind_name(id), 14, Hud.C_ACC, hud.f_bold))
+	var dl: Label = hud._label(String(it.get("desc", "")), 15, Hud.C_DIM)
 	dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.add_child(dl)
 	if Items.WEAPONS.has(id):
@@ -443,7 +443,7 @@ func _refresh_detail() -> void:
 	if it.has("price"):
 		detail.add_child(hud._stat_row("Продать торговцу", "%d" % Items.sell_price_of(id, int(s["n"]))))
 	if it.has("deploy"):
-		var hint: Label = hud._label("Положите на пояс, выберите клавишей 1–6 и нажмите ЛКМ, чтобы поставить. R — повернуть.", 14, hud.C_GOOD)
+		var hint: Label = hud._label("Положите на пояс, выберите клавишей 1–6 и нажмите ЛКМ, чтобы поставить. R — повернуть.", 14, Hud.C_GOOD)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_child(hint)
 	var bh := HBoxContainer.new()
@@ -707,7 +707,7 @@ func _drag(_at: Vector2, key: String, i: int, w: Control) -> Variant:
 	ic.size = Vector2(60, 60)
 	pv.add_child(ic)
 	if n > 1:
-		var l: Label = hud._label("×%d" % n, 15, hud.C_TEXT, hud.f_bold, true)
+		var l: Label = hud._label("×%d" % n, 15, Hud.C_TEXT, hud.f_bold, true)
 		l.position = Vector2(4, 12)
 		pv.add_child(l)
 	pv.modulate.a = 0.92
@@ -744,7 +744,7 @@ func _build_craft() -> void:
 	var head: HBoxContainer = vb.get_node("Head")
 	var chip := PanelContainer.new()
 	chip.theme_type_variation = "Chip"
-	wb_lbl = hud._label("", 15, hud.C_TEXT, hud.f_bold)
+	wb_lbl = hud._label("", 15, Hud.C_TEXT, hud.f_bold)
 	chip.add_child(wb_lbl)
 	head.add_child(chip)
 	head.move_child(chip, head.get_child_count() - 2)
@@ -788,7 +788,7 @@ func _build_craft() -> void:
 	var qrow := HBoxContainer.new()
 	qrow.add_theme_constant_override("separation", 12)
 	vb.add_child(qrow)
-	var ql: Label = hud._label("ОЧЕРЕДЬ", 13, hud.C_DIM, hud.f_bold)
+	var ql: Label = hud._label("ОЧЕРЕДЬ", 13, Hud.C_DIM, hud.f_bold)
 	ql.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	qrow.add_child(ql)
 	queue_box = HBoxContainer.new()
@@ -796,7 +796,7 @@ func _build_craft() -> void:
 	queue_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	queue_box.custom_minimum_size = Vector2(0, 64)
 	qrow.add_child(queue_box)
-	var qh: Label = hud._label("Клик по заданию — отмена, ресурсы вернутся", 13, hud.C_DIM)
+	var qh: Label = hud._label("Клик по заданию — отмена, ресурсы вернутся", 13, Hud.C_DIM)
 	qh.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	qrow.add_child(qh)
 
@@ -826,10 +826,10 @@ func refresh_craft() -> void:
 	var p = game.player
 	var wb: int = game.workbench_level()
 	wb_lbl.text = "Верстак рядом: ур. %d" % wb if wb > 0 else "Верстака рядом нет"
-	wb_lbl.add_theme_color_override("font_color", hud.C_GOOD if wb > 0 else hud.C_DIM)
+	wb_lbl.add_theme_color_override("font_color", Hud.C_GOOD if wb > 0 else Hud.C_DIM)
 	for k in cat_btns:
 		var b: Button = cat_btns[k]
-		b.add_theme_color_override("font_color", hud.C_ACC if k == cat else hud.C_TEXT)
+		b.add_theme_color_override("font_color", Hud.C_ACC if k == cat else Hud.C_TEXT)
 	for c in rec_grid.get_children():
 		rec_grid.remove_child(c)
 		c.queue_free()
@@ -858,12 +858,12 @@ func _recipe_tile(rid: String, p, wb: int) -> Button:
 	var can := known and wb >= int(r["wb"]) and Crafting.max_craftable(p, rid) >= 1
 	if not known:
 		ic.modulate = Color(1, 1, 1, 0.35)
-		var t: Label = hud._label("ЧЕРТЁЖ", 10, hud.C_WARN, hud.f_bold, true)
+		var t: Label = hud._label("ЧЕРТЁЖ", 10, Hud.C_WARN, hud.f_bold, true)
 		t.position = Vector2(6, 66)
 		b.add_child(t)
 	elif can:
 		var dot := Panel.new()
-		dot.add_theme_stylebox_override("panel", hud._sb(hud.C_GOOD, 5, Color.TRANSPARENT, 0, 0))
+		dot.add_theme_stylebox_override("panel", hud._sb(Hud.C_GOOD, 5, Color.TRANSPARENT, 0, 0))
 		dot.position = Vector2(70, 8)
 		dot.size = Vector2(9, 9)
 		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -871,11 +871,11 @@ func _recipe_tile(rid: String, p, wb: int) -> Button:
 	else:
 		ic.modulate = Color(1, 1, 1, 0.6)
 	if int(r["wb"]) > 0:
-		var wl: Label = hud._label("ур.%d" % int(r["wb"]), 10, hud.C_GOOD if wb >= int(r["wb"]) else hud.C_DIM, hud.f_bold, true)
+		var wl: Label = hud._label("ур.%d" % int(r["wb"]), 10, Hud.C_GOOD if wb >= int(r["wb"]) else Hud.C_DIM, hud.f_bold, true)
 		wl.position = Vector2(6, 4)
 		b.add_child(wl)
 	if int(r["out"]) > 1:
-		var ol: Label = hud._label("×%d" % int(r["out"]), 12, hud.C_TEXT, hud.f_bold, true)
+		var ol: Label = hud._label("×%d" % int(r["out"]), 12, Hud.C_TEXT, hud.f_bold, true)
 		ol.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		ol.position = Vector2(30, 64)
 		ol.size = Vector2(50, 18)
@@ -899,18 +899,18 @@ func _refresh_recipe(p, wb: int) -> void:
 	hv.alignment = BoxContainer.ALIGNMENT_CENTER
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(hv)
-	var nm: Label = hud._label(Items.item_name(rid) + ("  ×%d" % int(r["out"]) if int(r["out"]) > 1 else ""), 22, hud.C_TEXT, hud.f_title)
+	var nm: Label = hud._label(Items.item_name(rid) + ("  ×%d" % int(r["out"]) if int(r["out"]) > 1 else ""), 22, Hud.C_TEXT, hud.f_title)
 	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hv.add_child(nm)
-	hv.add_child(hud._label("%s  ·  %d с" % [_kind_name(rid), int(r["time"])], 14, hud.C_ACC, hud.f_bold))
-	var dl: Label = hud._label(String(it.get("desc", "")), 14, hud.C_DIM)
+	hv.add_child(hud._label("%s  ·  %d с" % [_kind_name(rid), int(r["time"])], 14, Hud.C_ACC, hud.f_bold))
+	var dl: Label = hud._label(String(it.get("desc", "")), 14, Hud.C_DIM)
 	dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rec_detail.add_child(dl)
 	if int(r["wb"]) > 0:
 		var ok := wb >= int(r["wb"])
-		rec_detail.add_child(hud._label(("✓ " if ok else "✕ ") + "Верстак ур. %d рядом" % int(r["wb"]), 15, hud.C_GOOD if ok else hud.C_WARN, hud.f_bold))
+		rec_detail.add_child(hud._label(("✓ " if ok else "✕ ") + "Верстак ур. %d рядом" % int(r["wb"]), 15, Hud.C_GOOD if ok else Hud.C_WARN, hud.f_bold))
 	rec_detail.add_child(hud._sep())
-	rec_detail.add_child(hud._label("НУЖНО", 13, hud.C_DIM, hud.f_bold))
+	rec_detail.add_child(hud._label("НУЖНО", 13, Hud.C_DIM, hud.f_bold))
 	var known := Crafting.known(p, rid)
 	var n := craft_n if known else 1
 	var cost: Dictionary = r["cost"]
@@ -920,11 +920,11 @@ func _refresh_recipe(p, wb: int) -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
 		row.add_child(Icons.rect(id, 30))
-		var l: Label = hud._label(Items.item_name(id), 15, hud.C_TEXT)
+		var l: Label = hud._label(Items.item_name(id), 15, Hud.C_TEXT)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(l)
-		var v: Label = hud._label("%d / %d" % [have, need], 15, hud.C_GOOD if have >= need else hud.C_WARN, hud.f_bold)
+		var v: Label = hud._label("%d / %d" % [have, need], 15, Hud.C_GOOD if have >= need else Hud.C_WARN, hud.f_bold)
 		v.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(v)
 		rec_detail.add_child(row)
@@ -933,26 +933,26 @@ func _refresh_recipe(p, wb: int) -> void:
 	rec_detail.add_child(spacer)
 	if not known:
 		var rb := Crafting.research_blocker(p, rid, wb)
-		var info: Label = hud._label("Чертёж не изучен. Изучите его у верстака: нужен образец предмета (он разбирается) и %d компонентов." % int(r["bp"]), 14, hud.C_DIM)
+		var info: Label = hud._label("Чертёж не изучен. Изучите его у верстака: нужен образец предмета (он разбирается) и %d компонентов." % int(r["bp"]), 14, Hud.C_DIM)
 		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rec_detail.add_child(info)
 		var b: Button = hud._button("Изучить за %d ⚙" % int(r["bp"]), _research, 18, "Primary")
 		b.disabled = rb != ""
 		rec_detail.add_child(b)
 		if rb != "":
-			rec_detail.add_child(hud._label(rb, 14, hud.C_WARN, hud.f_bold))
+			rec_detail.add_child(hud._label(rb, 14, Hud.C_WARN, hud.f_bold))
 	else:
 		var amt := HBoxContainer.new()
 		amt.add_theme_constant_override("separation", 6)
 		rec_detail.add_child(amt)
-		amt.add_child(hud._label("Количество", 15, hud.C_DIM))
+		amt.add_child(hud._label("Количество", 15, Hud.C_DIM))
 		var sp := Control.new()
 		sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		amt.add_child(sp)
 		var minus: Button = hud._button("−", _add_n.bind(-1), 18)
 		minus.custom_minimum_size = Vector2(40, 36)
 		amt.add_child(minus)
-		var nl: Label = hud._label(str(craft_n), 20, hud.C_TEXT, hud.f_title)
+		var nl: Label = hud._label(str(craft_n), 20, Hud.C_TEXT, hud.f_title)
 		nl.custom_minimum_size = Vector2(44, 0)
 		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		nl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -967,7 +967,7 @@ func _refresh_recipe(p, wb: int) -> void:
 		cb.disabled = bl != ""
 		rec_detail.add_child(cb)
 		if bl != "":
-			rec_detail.add_child(hud._label(bl, 14, hud.C_WARN, hud.f_bold))
+			rec_detail.add_child(hud._label(bl, 14, Hud.C_WARN, hud.f_bold))
 	if not craft_wb_dep.is_empty() and game.deploys.has(craft_wb_dep):
 		rec_detail.add_child(hud._button("Подобрать верстак", _pickup_wb, 14))
 
@@ -1016,7 +1016,7 @@ func tick_ui() -> void:
 			c.queue_free()
 		queue_time_lbl = null
 		if q.is_empty():
-			var l: Label = hud._label("пусто — выберите рецепт и нажмите «Создать»", 14, hud.C_DIM)
+			var l: Label = hud._label("пусто — выберите рецепт и нажмите «Создать»", 14, Hud.C_DIM)
 			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			queue_box.add_child(l)
 		for i in q.size():
@@ -1031,13 +1031,13 @@ func tick_ui() -> void:
 			ic.position = Vector2(9, 6)
 			ic.size = Vector2(46, 46)
 			b.add_child(ic)
-			var c: Label = hud._label("×%d" % int(e["left"]), 12, hud.C_TEXT, hud.f_bold, true)
+			var c: Label = hud._label("×%d" % int(e["left"]), 12, Hud.C_TEXT, hud.f_bold, true)
 			c.position = Vector2(30, 44)
 			c.size = Vector2(30, 16)
 			c.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			b.add_child(c)
 			if i == 0:
-				queue_time_lbl = hud._label("", 12, hud.C_ACC, hud.f_bold, true)
+				queue_time_lbl = hud._label("", 12, Hud.C_ACC, hud.f_bold, true)
 				queue_time_lbl.position = Vector2(5, 2)
 				b.add_child(queue_time_lbl)
 			queue_box.add_child(b)
