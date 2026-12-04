@@ -35,6 +35,7 @@ var shots_dir := ""
 var deploys: Array = []       # постройки игрока (ящики, печи, верстаки)
 var net: Net                  # сетевая игра по локальной сети
 var next_nid := 1000000       # номера сумок и построек (совпадают у всех игроков сетевой игры)
+var client_world := false     # мир получен от хозяина (NPC — марионетки), даже если связь уже закрыта
 var net_test := ""            # автотест сети: "host" или "client"
 const LIVE_PANELS := ["", "death", "inventory", "craft"]   # окна, при которых мир не останавливается (как в Rust)
 var _menu_loading := false
@@ -418,6 +419,7 @@ func client_start(sd: int) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_init_game(sd)
+	client_world = true
 	save_slot = ""
 	save_name = ""
 	_menu_loading = false
@@ -438,6 +440,7 @@ func net_lost(reason: String) -> void:
 
 func _clear_game() -> void:
 	running = false
+	client_world = false
 	if game3d:
 		game3d.queue_free()
 	game3d = null
@@ -1376,7 +1379,7 @@ func _physics_process(dt: float) -> void:
 		update(dt, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hud.panel == "")
 
 func update(dt: float, input_active: bool) -> void:
-	var client := net.mode == "client"
+	var client := net.mode == "client" or client_world
 	elapsed += dt
 	var rate := 9.3 / 240.0 if is_night() else 14.7 / 430.0
 	var prev := hour
@@ -1472,6 +1475,7 @@ func _update_npcs(dt: float, pp: Vector3) -> void:
 			a.tick(dt * 4.0, 4.0)
 		else:
 			a.tick(dt, 1.0)
+	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
 
 # ---------------- автотест (CI) ----------------
 func _log(msg: String) -> void:

@@ -20,7 +20,9 @@ for i, l in enumerate(lines):
         ctx = " | ".join(x.strip() for x in lines[i:i + 3])
         if ctx not in errors:
             errors.append(ctx)
-    elif l.startswith(("[autotest]", "Запуск", "Звук", "Интерфейс", "Старт", "Небо", "Мир", "Игрок", "  ", "WARNING")) or "Остров сгенерирован" in l:
+    elif l.lstrip().startswith(("at:", "GDScript backtrace", "[0]", "[1]", "[2]", "[3]", "[4]", "[5]", "[6]")):
+        continue
+    elif l.startswith(("[autotest]", "[net]", "Запуск", "Звук", "Интерфейс", "Старт", "Небо", "Мир", "Игрок", "  ", "WARNING")) or "Остров сгенерирован" in l:
         info.append(l)
 
 chunk = 60
