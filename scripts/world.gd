@@ -21,6 +21,8 @@ var veg_body: StaticBody3D
 var berry_mm: MultiMesh
 var veg_counts := {}
 var n_uid := 0
+var uid_sig := 0       # отпечаток набора объектов мира: сохранение применяет их состояние, только если он совпал
+var harvest_sig := 0
 # ресурсы для добычи: деревья (из MultiMesh) и рудные глыбы
 const HCELL := 8.0
 var harvest_grid := {}       # Vector2i -> Array[Dictionary]
@@ -84,7 +86,16 @@ func _init(parent: Node3D, s: int) -> void:
 	for i in interactables.size():
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()
+	uid_sig = _sig(interactables, "type")
+	harvest_sig = _sig(harvest_all, "kind")
 	randomize()
+
+static func _sig(arr: Array, key: String) -> int:
+	var parts := PackedStringArray()
+	for e in arr:
+		var p: Vector3 = e.get("pos", Vector3.ZERO)
+		parts.append("%s:%d:%d" % [String(e.get(key, "")), roundi(p.x), roundi(p.z)])
+	return hash("|".join(parts))
 
 func h(x: float, z: float) -> float:
 	return terrain.height(x, z)

@@ -77,6 +77,13 @@ var trade_npc = null
 var bigmap: Control
 var death_stats: Label
 var death_load: Button
+# сохранения
+var menu_saves_list: VBoxContainer
+var saves_list: VBoxContainer
+var saves_new_row: Control
+var saves_new_name: LineEdit
+var saves_back := "pause"
+var _del_confirm := ""
 
 # ---- палитра
 const C_TEXT := Color(0.93, 0.92, 0.88)
@@ -125,6 +132,7 @@ func _ready() -> void:
 	_build_trade()
 	_build_map()
 	_build_death()
+	_build_saves()
 	hud_root.visible = false
 
 static func _load_font(path: String, fallback: Array) -> Font:
@@ -1060,7 +1068,7 @@ void fragment(){
 	info_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left.add_child(info_pad)
 	menu_save_info.set_meta("pad", info_pad)
-	for e in [["new", "Новая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
+	for e in [["load", "Загрузить"], ["new", "Новая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
 		var b := _button(e[1], _menu_card.bind(e[0]), 26, "MenuItem")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		left.add_child(b)
@@ -1102,11 +1110,22 @@ void fragment(){
 		Icons.set_button(dice, "ui_dice", 30)
 		dice.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(dice)
-	menu_new_note = _label("Текущее сохранение будет перезаписано при первом автосохранении.", 14, C_WARN)
+	menu_new_note = _label("Новая игра получит своё сохранение — старые останутся в списке «Загрузить».", 14, C_DIM)
 	menu_new_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cn.add_child(menu_new_note)
 	var start := _button("Начать", Callable(game, "start_game"), 22, "Primary")
 	cn.add_child(start)
+
+	var cl := _menu_card_panel(holder, "load", "Сохранения")
+	cl.add_child(_label("Сохранений может быть сколько угодно. Автосохранение пишет в сохранение текущей партии.", 14, C_DIM))
+	var lsc := ScrollContainer.new()
+	lsc.custom_minimum_size = Vector2(0, 430)
+	lsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cl.add_child(lsc)
+	menu_saves_list = VBoxContainer.new()
+	menu_saves_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_saves_list.add_theme_constant_override("separation", 6)
+	lsc.add_child(menu_saves_list)
 
 	var cs := _menu_card_panel(holder, "settings", "Настройки")
 	var grid := GridContainer.new()
@@ -1174,6 +1193,9 @@ func _menu_card_panel(holder: Control, id: String, title: String) -> VBoxContain
 func _menu_card(id: String) -> void:
 	for k in menu_cards:
 		(menu_cards[k] as Control).visible = k == id
+	if id == "load":
+		_del_confirm = ""
+		_fill_saves(menu_saves_list, false)
 
 func _random_seed() -> void:
 	menu_seed.text = str(randi() % 99999)
@@ -1190,13 +1212,14 @@ func _build_pause() -> void:
 	var vb := _window(s, "Пауза", Vector2(420, 0), false)
 	vb.add_child(_button("Продолжить", close_panel.bind(false), 20, "Primary"))
 	vb.add_child(_gap(4))
-	for e in [["Сохранить игру", "F5", "save"], ["Загрузить сохранение", "F9", "load"], ["Карта", "M", "map"], ["Инвентарь", "Tab", "inv"]]:
+	for e in [["Сохранить игру", "F5", "save"], ["Сохранения и загрузка", "", "saves"], ["Загрузить последнее", "F9", "load"], ["Карта", "M", "map"], ["Инвентарь", "Tab", "inv"]]:
 		var b := _button(e[0], _pause_action.bind(e[2]), 17)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var kc := _keycap(e[1])
-		kc.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-		kc.position = Vector2(-56, -13)
-		b.add_child(kc)
+		if e[1] != "":
+			var kc := _keycap(e[1])
+			kc.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+			kc.position = Vector2(-56, -13)
+			b.add_child(kc)
 		vb.add_child(b)
 	vb.add_child(_sep())
 	vb.add_child(_button("Сохранить и выйти в меню", Callable(game, "back_to_menu"), 16))
@@ -1208,6 +1231,8 @@ func _pause_action(a: String) -> void:
 			game.save_game(true)
 		"load":
 			game.continue_game()
+		"saves":
+			open_saves("pause")
 		"map":
 			open_map()
 		"inv":
@@ -1350,9 +1375,14 @@ func refresh_trade() -> void:
 		if id == "scrap" or not Items.ITEMS.has(id) or not Items.ITEMS[id].has("price"):
 			continue
 		var it: Dictionary = Items.ITEMS[id]
-		var unit := Items.sell_price_of(id, 1)
-		var b := _price_button("+%d" % unit, sell.bind(id), false)
-		trade_sell.add_child(_trade_row(id, it["name"], "В наличии: %d" % p.count(id), b))
+		var lot := Items.sell_lot(id)
+		var have_n: int = p.count(id)
+		var b := _price_button("+%d" % Items.sell_price_of(id, lot), sell.bind(id), false)
+		b.disabled = have_n < lot
+		var sub := ("За %d шт · " % lot if lot > 1 else "") + "в наличии: %d" % have_n
+		var row := _trade_row(id, it["name"], sub, b)
+		row.tooltip_text = "Торговец платит четверть цены" + ("; дешёвые вещи принимает партиями по %d шт." % lot if lot > 1 else ".")
+		trade_sell.add_child(row)
 	if trade_sell.get_child_count() == 0:
 		trade_sell.add_child(_label("Нечего продать", 15, C_DIM))
 	trade_scrap.text = str(p.count("scrap"))
@@ -1369,9 +1399,10 @@ func buy(id: String, n: int, price: int) -> void:
 
 func sell(id: String) -> void:
 	var p = game.player
-	if not p.take(id, 1):
+	var lot := Items.sell_lot(id)
+	if p.count(id) < lot or not p.take(id, lot):
 		return
-	var pr := Items.sell_price_of(id, 1)
+	var pr := Items.sell_price_of(id, lot)
 	p.give("scrap", pr)
 	game.sfx.play("coin")
 	refresh_trade()
@@ -1434,19 +1465,149 @@ func _build_death() -> void:
 	vb.add_child(_gap(16))
 	death_load = _button("Загрузить последнее сохранение", Callable(game, "continue_game"), 19, "Primary")
 	vb.add_child(death_load)
+	vb.add_child(_button("Все сохранения", open_saves.bind("death"), 18))
 	vb.add_child(_button("Новый остров", Callable(game, "restart_random"), 18))
 	vb.add_child(_button("В главное меню", Callable(game, "back_to_menu"), 18))
 
 ## Кнопки «Продолжить» в меню и «Загрузить» на экране смерти видны, только если есть сохранение
 func refresh_save_info() -> void:
-	var d := SaveGame.read()
-	var has := not d.is_empty()
+	var slots := SaveGame.list_slots()
+	var has := not slots.is_empty()
+	var d: Dictionary = {}
+	if has:
+		d = slots[0]
+		for m in slots:
+			if m["slot"] == game.save_slot:
+				d = m
+				break
 	if menu_continue:
 		menu_continue.visible = has
 		(menu_save_info.get_meta("pad") as Control).visible = has
 		menu_new_note.visible = has
-		menu_save_info.text = SaveGame.summary(d)
+		menu_save_info.text = ("%s · %s" % [String(d.get("name", "")), SaveGame.summary(d)]) if has else ""
+		if menu_cards.has("load") and (menu_cards["load"] as Control).visible:
+			_fill_saves(menu_saves_list, false)
 	if death_load:
 		death_load.visible = has
 		if has:
-			death_load.text = "Загрузить сохранение (день %d)" % int(d["day"])
+			death_load.text = "Загрузить сохранение (день %d)" % int(d.get("day", 1))
+
+# ---------------- сохранения: список ----------------
+func _build_saves() -> void:
+	var s := _screen("saves", 0.7)
+	var vb := _window(s, "Сохранения", Vector2(760, 0), false)
+	var head: HBoxContainer = vb.get_node("Head")
+	var back := _button("Назад  [Esc]", saves_close, 15)
+	head.add_child(back)
+	saves_new_row = HBoxContainer.new()
+	saves_new_row.add_theme_constant_override("separation", 8)
+	vb.add_child(saves_new_row)
+	saves_new_name = LineEdit.new()
+	saves_new_name.placeholder_text = "Название нового сохранения"
+	saves_new_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	saves_new_name.text_submitted.connect(func(_t): _save_new())
+	saves_new_row.add_child(saves_new_name)
+	saves_new_row.add_child(_button("Новое сохранение", _save_new, 16, "Primary"))
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(0, 470)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(sc)
+	saves_list = VBoxContainer.new()
+	saves_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	saves_list.add_theme_constant_override("separation", 6)
+	sc.add_child(saves_list)
+
+func open_saves(back: String) -> void:
+	saves_back = back
+	_del_confirm = ""
+	open_panel("saves")
+	var alive: bool = game.running and game.player != null and game.player.alive
+	saves_new_row.visible = alive
+	if alive:
+		saves_new_name.text = "%s · день %d" % [String(game.save_name), int(game.day)]
+	_fill_saves(saves_list, alive)
+
+func saves_close() -> void:
+	match saves_back:
+		"death":
+			open_panel("death")
+		"pause":
+			open_panel("pause")
+		_:
+			close_panel()
+
+func _save_new() -> void:
+	if game.save_as_new(saves_new_name.text):
+		_fill_saves(saves_list, true)
+
+func _refill_saves() -> void:
+	if panel == "saves":
+		_fill_saves(saves_list, saves_new_row.visible)
+	elif panel == "menu":
+		_fill_saves(menu_saves_list, false)
+		refresh_save_info()
+
+func _fill_saves(list: VBoxContainer, in_game: bool) -> void:
+	if list == null:
+		return
+	for c in list.get_children():
+		list.remove_child(c)
+		c.queue_free()
+	var slots := SaveGame.list_slots()
+	if slots.is_empty():
+		list.add_child(_label("Сохранений пока нет", 15, C_DIM))
+		return
+	for m in slots:
+		var slot: String = m["slot"]
+		var cur: bool = slot == game.save_slot
+		var pc := PanelContainer.new()
+		pc.theme_type_variation = "Card"
+		if cur:
+			pc.add_theme_stylebox_override("panel", _sb(Color(C_ACC, 0.08), 10, Color(C_ACC, 0.5), 1, 10))
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
+		pc.add_child(hb)
+		var tv := VBoxContainer.new()
+		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tv.add_theme_constant_override("separation", 0)
+		tv.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb.add_child(tv)
+		var nl := _label(String(m.get("name", "Сохранение")) + ("   · текущая партия" if cur and game.running else ""), 16, C_ACC if cur else C_TEXT, f_bold)
+		nl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		nl.custom_minimum_size = Vector2(160, 0)
+		tv.add_child(nl)
+		var sl := _label(SaveGame.summary(m), 13, C_DIM)
+		sl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		sl.custom_minimum_size = Vector2(160, 0)
+		tv.add_child(sl)
+		var lb := _button("Загрузить", _load_from_list.bind(slot), 14, "Primary")
+		lb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(lb)
+		if in_game:
+			var ob := _button("Записать", _overwrite.bind(slot), 14)
+			ob.tooltip_text = "Перезаписать это сохранение текущей игрой"
+			ob.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			hb.add_child(ob)
+		var db := _button("Точно удалить?" if _del_confirm == slot else "Удалить", _delete_slot.bind(slot), 14)
+		db.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		if _del_confirm == slot:
+			db.add_theme_color_override("font_color", C_WARN)
+		hb.add_child(db)
+		list.add_child(pc)
+
+func _load_from_list(slot: String) -> void:
+	game.load_slot(slot)
+
+func _overwrite(slot: String) -> void:
+	if game.save_over(slot):
+		_refill_saves()
+
+func _delete_slot(slot: String) -> void:
+	if _del_confirm != slot:
+		_del_confirm = slot
+		_refill_saves()
+		return
+	_del_confirm = ""
+	SaveGame.delete_slot(slot)
+	message("Сохранение удалено", "info")
+	_refill_saves()

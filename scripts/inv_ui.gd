@@ -45,6 +45,19 @@ var queue_box: HBoxContainer
 var queue_time_lbl: Label
 var craft_wb_dep: Dictionary = {}
 var _queue_sig := ""
+# ветка изучений
+var craft_mode := "craft"          # craft | tech
+var mode_btns := {}
+var craft_body: HBoxContainer
+var tech_body: HBoxContainer
+var tech_level := 1
+var tech_lvl_btns := {}
+var tech_canvas: Control
+var tech_detail: VBoxContainer
+var tech_sel := ""
+const TN := 84.0         # размер узла ветки
+const TDX := 124.0       # шаг колонок
+const TDY := 108.0       # шаг рядов
 
 const CAT_ICONS := {"all": "chest", "tools": "stone_hatchet", "weapons": "machete", "ammo": "ammo_pistol", "medical": "medkit",
 	"clothing": "armor", "deploy": "workbench1", "resources": "wood"}
@@ -442,6 +455,8 @@ func _refresh_detail() -> void:
 	detail.add_child(hud._stat_row("В стопке", "%d / %d" % [int(s["n"]), Items.stack_of(id)]))
 	if it.has("price"):
 		detail.add_child(hud._stat_row("Продать торговцу", "%d" % Items.sell_price_of(id, int(s["n"]))))
+		if Items.sell_lot(id) > 1:
+			detail.add_child(hud._stat_row("Принимают партиями", "по %d шт" % Items.sell_lot(id)))
 	if it.has("deploy"):
 		var hint: Label = hud._label("Положите на пояс, выберите клавишей 1–6 и нажмите ЛКМ, чтобы поставить. R — повернуть.", 14, Hud.C_GOOD)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -751,9 +766,19 @@ func _build_craft() -> void:
 	var inv_b: Button = hud._button("Инвентарь  [Tab]", open_inv_from_craft, 14)
 	head.add_child(inv_b)
 	head.move_child(inv_b, head.get_child_count() - 2)
+	for m in [["craft", "Крафт", "stone_hatchet"], ["tech", "Изучение", "workbench1"]]:
+		var mb: Button = hud._button(m[1], set_craft_mode.bind(m[0]), 15)
+		mb.theme_type_variation = "MenuItem"
+		mb.add_theme_font_override("font", hud.f_bold)
+		Icons.set_button(mb, m[2], 22)
+		head.add_child(mb)
+		head.move_child(mb, 1 + mode_btns.size())
+		mode_btns[m[0]] = mb
+	_build_tech(vb)
 	var body := HBoxContainer.new()
 	body.add_theme_constant_override("separation", 18)
 	vb.add_child(body)
+	craft_body = body
 	var cats := VBoxContainer.new()
 	cats.add_theme_constant_override("separation", 4)
 	cats.custom_minimum_size = Vector2(200, 0)
@@ -800,8 +825,16 @@ func _build_craft() -> void:
 	qh.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	qrow.add_child(qh)
 
+func set_craft_mode(m: String) -> void:
+	craft_mode = m
+	if m == "tech":
+		tech_level = clampi(game.workbench_level(), 1, 2)
+	refresh_craft()
+
 func open_craft(wb_dep: Dictionary = {}) -> void:
 	craft_wb_dep = wb_dep
+	if wb_dep.is_empty():
+		craft_mode = "craft"
 	craft_n = 1
 	_queue_sig = ""
 	hud.open_panel("craft")
@@ -827,6 +860,15 @@ func refresh_craft() -> void:
 	var wb: int = game.workbench_level()
 	wb_lbl.text = "Верстак рядом: ур. %d" % wb if wb > 0 else "Верстака рядом нет"
 	wb_lbl.add_theme_color_override("font_color", Hud.C_GOOD if wb > 0 else Hud.C_DIM)
+	for k in mode_btns:
+		(mode_btns[k] as Button).add_theme_color_override("font_color", Hud.C_ACC if k == craft_mode else Hud.C_TEXT)
+	craft_body.visible = craft_mode == "craft"
+	tech_body.visible = craft_mode == "tech"
+	if craft_mode == "tech":
+		_refresh_tech(p, wb)
+		_queue_sig = ""
+		tick_ui()
+		return
 	for k in cat_btns:
 		var b: Button = cat_btns[k]
 		b.add_theme_color_override("font_color", Hud.C_ACC if k == cat else Hud.C_TEXT)
@@ -933,7 +975,8 @@ func _refresh_recipe(p, wb: int) -> void:
 	rec_detail.add_child(spacer)
 	if not known:
 		var rb := Crafting.research_blocker(p, rid, wb)
-		var info: Label = hud._label("Чертёж не изучен. Изучите его у верстака: нужен образец предмета (он разбирается) и %d компонентов." % int(r["bp"]), 14, Hud.C_DIM)
+		var tl := Crafting.tech_level_of(rid)
+		var info: Label = hud._label("Чертёж не изучен. Разберите образец у верстака (образец + %d компонентов)%s." % [int(r["bp"]), (" или откройте его во вкладке «Изучение» → Верстак ур. %d" % tl) if tl > 0 else ""], 14, Hud.C_DIM)
 		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rec_detail.add_child(info)
 		var b: Button = hud._button("Изучить за %d ⚙" % int(r["bp"]), _research, 18, "Primary")
@@ -970,6 +1013,248 @@ func _refresh_recipe(p, wb: int) -> void:
 			rec_detail.add_child(hud._label(bl, 14, Hud.C_WARN, hud.f_bold))
 	if not craft_wb_dep.is_empty() and game.deploys.has(craft_wb_dep):
 		rec_detail.add_child(hud._button("Подобрать верстак", _pickup_wb, 14))
+
+# ================= ветка изучений =================
+func _build_tech(vb: VBoxContainer) -> void:
+	tech_body = HBoxContainer.new()
+	tech_body.add_theme_constant_override("separation", 18)
+	tech_body.visible = false
+	vb.add_child(tech_body)
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 4)
+	left.custom_minimum_size = Vector2(200, 0)
+	tech_body.add_child(left)
+	for lvl in [1, 2]:
+		var b: Button = hud._button("Верстак ур. %d" % lvl, _set_tech_level.bind(lvl), 16)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(200, 46)
+		b.theme_type_variation = "MenuItem"
+		b.add_theme_font_override("font", hud.f_bold)
+		Icons.set_button(b, "workbench%d" % lvl, 26)
+		left.add_child(b)
+		tech_lvl_btns[lvl] = b
+	var hint: Label = hud._label("Чертежи открываются за компоненты прямо у верстака, без образца. Сначала — предыдущие узлы ветки.\n\nОбразец предмета по-прежнему можно разобрать во вкладке «Крафт» — это дешевле.", 13, Hud.C_DIM)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(200, 0)
+	left.add_child(hud._gap(10))
+	left.add_child(hint)
+	var frame := PanelContainer.new()
+	frame.theme_type_variation = "Card"
+	frame.custom_minimum_size = Vector2(580, 560)
+	tech_body.add_child(frame)
+	tech_canvas = Control.new()
+	tech_canvas.custom_minimum_size = Vector2(560, 540)
+	tech_canvas.clip_contents = true
+	tech_canvas.draw.connect(_draw_tech_lines)
+	frame.add_child(tech_canvas)
+	var card := PanelContainer.new()
+	card.theme_type_variation = "Card"
+	card.custom_minimum_size = Vector2(400, 560)
+	tech_body.add_child(card)
+	tech_detail = VBoxContainer.new()
+	tech_detail.add_theme_constant_override("separation", 10)
+	card.add_child(tech_detail)
+
+func _set_tech_level(lvl: int) -> void:
+	tech_level = lvl
+	tech_sel = ""
+	refresh_craft()
+
+## Позиция узла в окне ветки; корень (верстак) — колонка 0
+func _tech_pos(col: float, row: float) -> Vector2:
+	var cols := 0.0
+	var rows := 0.0
+	for n in Crafting.TECH[tech_level]:
+		cols = maxf(cols, float(n[3]))
+		rows = maxf(rows, float(n[4]))
+	var w := cols * TDX + TN
+	var h := rows * TDY + TN
+	var off := (tech_canvas.custom_minimum_size - Vector2(w, h)) / 2.0
+	return off + Vector2(col * TDX, row * TDY)
+
+func _tech_known(rid: String) -> bool:
+	return game.player != null and Crafting.known(game.player, rid)
+
+func _draw_tech_lines() -> void:
+	if game.player == null:
+		return
+	var root := _tech_pos(0, Crafting.TECH_ROOT_ROW[tech_level]) + Vector2(TN, TN) / 2.0
+	for n in Crafting.TECH[tech_level]:
+		var to := _tech_pos(n[3], n[4]) + Vector2(TN, TN) / 2.0
+		var froms: Array = []
+		if (n[2] as Array).is_empty():
+			froms.append([root, true])
+		else:
+			for req in n[2]:
+				var rn := Crafting.tech_node(tech_level, String(req))
+				froms.append([_tech_pos(rn[3], rn[4]) + Vector2(TN, TN) / 2.0, _tech_known(String(req))])
+		for f in froms:
+			var a: Vector2 = f[0]
+			var lit: bool = f[1]
+			var col := Hud.C_GOOD if _tech_known(n[0]) else (Hud.C_ACC if lit else Color(1, 1, 1, 0.16))
+			var mx := a.x + TDX * 0.5 if absf(a.y - to.y) > 1.0 else (a.x + to.x) / 2.0
+			var pts := PackedVector2Array([a, Vector2(mx, a.y), Vector2(mx, to.y), to])
+			tech_canvas.draw_polyline(pts, col, 3.0 if lit else 2.0, true)
+
+func _refresh_tech(p, wb: int) -> void:
+	for k in tech_lvl_btns:
+		(tech_lvl_btns[k] as Button).add_theme_color_override("font_color", Hud.C_ACC if k == tech_level else Hud.C_TEXT)
+	for c in tech_canvas.get_children():
+		tech_canvas.remove_child(c)
+		c.queue_free()
+	var nodes: Array = Crafting.TECH[tech_level]
+	if tech_sel == "" or Crafting.tech_node(tech_level, tech_sel).is_empty():
+		tech_sel = ""
+		for n in nodes:
+			if Crafting.tech_blocker(p, tech_level, n[0], 99).begins_with("Не хватает") or Crafting.tech_blocker(p, tech_level, n[0], 99) == "":
+				tech_sel = n[0]
+				break
+		if tech_sel == "":
+			tech_sel = nodes[0][0]
+	# корень — сам верстак
+	var rb := Panel.new()
+	rb.add_theme_stylebox_override("panel", hud._sb(Color(Hud.C_GOOD, 0.14) if wb >= tech_level else Color(1, 1, 1, 0.04), 12, Hud.C_GOOD if wb >= tech_level else Hud.C_FAINT, 2, 0))
+	rb.position = _tech_pos(0, Crafting.TECH_ROOT_ROW[tech_level])
+	rb.size = Vector2(TN, TN)
+	rb.tooltip_text = "Верстак ур. %d — %s" % [tech_level, "рядом" if wb >= tech_level else "нужно стоять рядом"]
+	var ric := Icons.rect("workbench%d" % tech_level, TN - 20)
+	ric.position = Vector2(10, 10)
+	ric.size = Vector2(TN - 20, TN - 20)
+	ric.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rb.add_child(ric)
+	tech_canvas.add_child(rb)
+	for n in nodes:
+		var rid: String = n[0]
+		var known := Crafting.known(p, rid)
+		var bl := Crafting.tech_blocker(p, tech_level, rid, wb)
+		var reqs_ok := true
+		for req in n[2]:
+			if not Crafting.known(p, String(req)):
+				reqs_ok = false
+		var b := Button.new()
+		b.theme_type_variation = "SlotActive" if rid == tech_sel else "Slot"
+		b.position = _tech_pos(n[3], n[4])
+		b.size = Vector2(TN, TN)
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = Items.item_name(rid)
+		b.pressed.connect(_select_tech.bind(rid))
+		var ic := Icons.rect(rid, TN - 26)
+		ic.position = Vector2(13, 8)
+		ic.size = Vector2(TN - 26, TN - 26)
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ic.modulate = Color.WHITE if known else (Color(1, 1, 1, 0.85) if reqs_ok else Color(1, 1, 1, 0.3))
+		b.add_child(ic)
+		var tl: Label
+		if known:
+			tl = hud._label("✓ ИЗУЧЕНО", 10, Hud.C_GOOD, hud.f_bold, true)
+		else:
+			tl = hud._label("%d ⚙" % int(n[1]), 12, Hud.C_ACC if bl == "" else (Hud.C_TEXT if reqs_ok else Hud.C_DIM), hud.f_bold, true)
+		tl.position = Vector2(0, TN - 20)
+		tl.size = Vector2(TN, 16)
+		tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(tl)
+		if bl == "":
+			var dot := Panel.new()
+			dot.add_theme_stylebox_override("panel", hud._sb(Hud.C_ACC, 5, Color.TRANSPARENT, 0, 0))
+			dot.position = Vector2(TN - 15, 6)
+			dot.size = Vector2(9, 9)
+			dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(dot)
+		tech_canvas.add_child(b)
+	tech_canvas.queue_redraw()
+	_refresh_tech_detail(p, wb)
+
+func _select_tech(rid: String) -> void:
+	tech_sel = rid
+	refresh_craft()
+
+func _refresh_tech_detail(p, wb: int) -> void:
+	for c in tech_detail.get_children():
+		tech_detail.remove_child(c)
+		c.queue_free()
+	var n := Crafting.tech_node(tech_level, tech_sel)
+	if n.is_empty():
+		return
+	var rid: String = n[0]
+	var r: Dictionary = Crafting.RECIPES[rid]
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 14)
+	tech_detail.add_child(head)
+	head.add_child(Icons.rect(rid, 96))
+	var hv := VBoxContainer.new()
+	hv.alignment = BoxContainer.ALIGNMENT_CENTER
+	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(hv)
+	var nm: Label = hud._label(Items.item_name(rid), 22, Hud.C_TEXT, hud.f_title)
+	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hv.add_child(nm)
+	hv.add_child(hud._label("Чертёж  ·  %s" % _kind_name(rid), 14, Hud.C_ACC, hud.f_bold))
+	var dl: Label = hud._label(String(Items.ITEMS.get(rid, {}).get("desc", "")), 14, Hud.C_DIM)
+	dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tech_detail.add_child(dl)
+	tech_detail.add_child(hud._sep())
+	tech_detail.add_child(hud._label("ПОСЛЕ ИЗУЧЕНИЯ КРАФТ ИЗ", 13, Hud.C_DIM, hud.f_bold))
+	var cost: Dictionary = r["cost"]
+	for id in cost:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		row.add_child(Icons.rect(id, 26))
+		var l: Label = hud._label("%s ×%d" % [Items.item_name(id), int(cost[id])], 14, Hud.C_TEXT)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(l)
+		tech_detail.add_child(row)
+	if int(r["wb"]) > 0:
+		tech_detail.add_child(hud._label("Крафт — у верстака ур. %d" % int(r["wb"]), 14, Hud.C_DIM))
+	if not (n[2] as Array).is_empty():
+		tech_detail.add_child(hud._sep())
+		tech_detail.add_child(hud._label("ТРЕБУЕТСЯ", 13, Hud.C_DIM, hud.f_bold))
+		for req in n[2]:
+			var ok := Crafting.known(p, String(req))
+			tech_detail.add_child(hud._label(("✓ " if ok else "✕ ") + Items.item_name(String(req)), 15, Hud.C_GOOD if ok else Hud.C_WARN, hud.f_bold))
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tech_detail.add_child(spacer)
+	if Crafting.known(p, rid):
+		tech_detail.add_child(hud._label("✓ Чертёж изучен", 18, Hud.C_GOOD, hud.f_title))
+		var go: Button = hud._button("Перейти к крафту", _goto_recipe.bind(rid), 16)
+		tech_detail.add_child(go)
+		return
+	var have: int = p.count("scrap")
+	var cr := HBoxContainer.new()
+	cr.add_theme_constant_override("separation", 10)
+	cr.add_child(Icons.rect("scrap", 30))
+	var cl: Label = hud._label("Компоненты", 15, Hud.C_TEXT)
+	cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cr.add_child(cl)
+	var cv: Label = hud._label("%d / %d" % [have, int(n[1])], 15, Hud.C_GOOD if have >= int(n[1]) else Hud.C_WARN, hud.f_bold)
+	cv.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cr.add_child(cv)
+	tech_detail.add_child(cr)
+	var bl := Crafting.tech_blocker(p, tech_level, rid, wb)
+	var b: Button = hud._button("Изучить за %d" % int(n[1]), _tech_unlock, 20, "Primary")
+	Icons.set_button(b, "scrap", 22)
+	b.disabled = bl != ""
+	tech_detail.add_child(b)
+	if bl != "":
+		var bll: Label = hud._label(bl, 14, Hud.C_WARN, hud.f_bold)
+		bll.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tech_detail.add_child(bll)
+
+func _tech_unlock() -> void:
+	if Crafting.tech_unlock(game.player, tech_level, tech_sel, game.workbench_level()):
+		game.sfx.play("craft")
+		hud.message("Изучен чертёж: %s" % Items.item_name(tech_sel), "good")
+		hud.update_hud(0.0)
+	refresh_craft()
+
+func _goto_recipe(rid: String) -> void:
+	craft_mode = "craft"
+	cat = "all"
+	sel_recipe = rid
+	craft_n = 1
+	refresh_craft()
 
 func _add_n(d: int) -> void:
 	craft_n = clampi(craft_n + d, 1, 99)

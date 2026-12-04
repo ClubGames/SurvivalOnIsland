@@ -29,6 +29,8 @@ var seed_v := 0
 var autotest := false
 var last_save_t := 0.0     # elapsed на момент последнего сохранения
 var save_msg_t := 0.0
+var save_slot := ""           # слот текущей партии (user://saves/<слот>.sav); автосохранение пишет сюда
+var save_name := ""           # имя партии в списке сохранений
 var shots_dir := ""
 var deploys: Array = []       # постройки игрока (ящики, печи, верстаки)
 const LIVE_PANELS := ["", "death", "inventory", "craft"]   # окна, при которых мир не останавливается (как в Rust)
@@ -187,6 +189,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud.loot_all()
 		elif p == "trade" and event.is_action("interact"):
 			hud.close_panel()
+		elif p == "saves" and event.is_action("pause"):
+			hud.saves_close()
 		elif event.is_action("pause"):
 			hud.close_panel()
 		return
@@ -237,7 +241,11 @@ func _notification(what: int) -> void:
 func save_game(show_msg: bool) -> bool:
 	if not running or player == null or not player.alive:
 		return false
-	var ok := SaveGame.write(SaveGame.collect(self))
+	if save_slot == "":
+		save_slot = SaveGame.new_slot_id()
+	if save_name == "":
+		save_name = "Остров %d" % seed_v
+	var ok := SaveGame.write_slot(save_slot, SaveGame.collect(self))
 	last_save_t = elapsed
 	if show_msg:
 		hud.message("Игра сохранена" if ok else "Не удалось сохранить игру", "info" if ok else "warn")
@@ -259,24 +267,55 @@ func _safe_to_save() -> bool:
 			return false
 	return true
 
-func quit_game() -> void:
-	save_game(false)
-	get_tree().quit()
+## Новое сохранение рядом со старыми; дальше автосохранение пишет уже в него
+func save_as_new(name: String) -> bool:
+	if not running or player == null or not player.alive:
+		return false
+	var nm := name.strip_edges()
+	save_slot = SaveGame.new_slot_id()
+	save_name = nm if nm != "" else "Остров %d · день %d" % [seed_v, day]
+	return save_game(true)
 
-func continue_game() -> void:
+## Перезаписать выбранное сохранение текущей партией (партия продолжает писать в него)
+func save_over(slot: String) -> bool:
+	if not running or player == null or not player.alive:
+		return false
+	var meta := SaveGame.read_slot(slot)
+	save_slot = slot
+	if not meta.is_empty():
+		save_name = String(meta.get("name", save_name))
+	return save_game(true)
+
+func load_slot(slot: String) -> void:
 	if _menu_loading:
 		return
-	var data := SaveGame.read()
+	var data := SaveGame.read_slot(slot)
 	if data.is_empty():
-		hud.message("Сохранений нет", "warn")
+		hud.message("Сохранение не читается", "warn")
 		return
 	_menu_loading = true
 	hud.loading_lbl.text = "Загрузка сохранения..."
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_init_game(int(data["seed"]), data)
+	save_slot = slot
+	save_name = String(data.get("name", "Остров %d" % int(data["seed"])))
 	_menu_loading = false
 	hud.loading_lbl.text = ""
+
+func quit_game() -> void:
+	save_game(false)
+	get_tree().quit()
+
+## «Продолжить» / F9 / «Загрузить» после смерти: последнее сохранение текущей партии, иначе самое свежее
+func continue_game() -> void:
+	if _menu_loading:
+		return
+	var slot := save_slot if SaveGame.slot_exists(save_slot) else SaveGame.latest_slot()
+	if slot == "":
+		hud.message("Сохранений нет", "warn")
+		return
+	load_slot(slot)
 
 # ---------------- запуск ----------------
 func start_game() -> void:
@@ -294,6 +333,9 @@ func start_game() -> void:
 		for ch in s.to_utf8_buffer():
 			sd = (sd * 31 + ch) % 2147483647
 	_init_game(sd)
+	# новая партия — новое сохранение, старые остаются
+	save_slot = SaveGame.new_slot_id()
+	save_name = "Остров %s" % (s if s != "" else str(sd))
 	_menu_loading = false
 	hud.loading_lbl.text = ""
 
@@ -1302,7 +1344,7 @@ func _test_save_load() -> bool:
 	if not save_game(false):
 		_log("не удалось записать файл")
 		return false
-	var data := SaveGame.read()
+	var data := SaveGame.read_slot(save_slot)
 	if data.is_empty():
 		_log("файл сохранения не читается")
 		return false
@@ -1337,6 +1379,45 @@ func _test_save_load() -> bool:
 		errs.append("клетка %s -> %s" % [str(data["cage_used"]), str(after["cage_used"])])
 	if _actor_census(data) != _actor_census(after):
 		errs.append("NPC: %s -> %s" % [_actor_census(data), _actor_census(after)])
+	# несколько сохранений рядом и перенос старого единственного save.dat
+	var slot_a := save_slot
+	if not save_as_new("автотест Б"):
+		errs.append("новое сохранение не записалось")
+	var slot_b := save_slot
+	var listed: Array = SaveGame.list_slots().map(func(m): return m["slot"])
+	if slot_a == slot_b or not listed.has(slot_a) or not listed.has(slot_b):
+		errs.append("слоты: %s / %s в %s" % [slot_a, slot_b, str(listed)])
+	var legacy := SaveGame.collect(self)
+	legacy["version"] = 2
+	for k in ["name", "uid_sig", "harvest_sig", "saved_unix"]:
+		legacy.erase(k)
+	(legacy["player"] as Dictionary)["known"] = []
+	var lf := FileAccess.open("user://save.dat", FileAccess.WRITE)
+	lf.store_var(legacy, false)
+	lf.close()
+	var leg := ""
+	for m in SaveGame.list_slots():
+		if String(m["name"]) == "Старое сохранение":
+			leg = String(m["slot"])
+	if leg == "" or FileAccess.file_exists("user://save.dat"):
+		errs.append("старое сохранение не перенесено")
+	else:
+		var ld := SaveGame.read_slot(leg)
+		_init_game(int(ld["seed"]), ld)
+		save_slot = leg
+		await _frames(2)
+		for rid in Crafting.WERE_FREE:
+			if not player.known.has(rid):
+				errs.append("старое сохранение: нет рецепта " + rid)
+		var lpos: Vector3 = (ld["player"] as Dictionary)["pos"]
+		if player.position.distance_to(lpos) > 0.1:
+			errs.append("старое сохранение: позиция %s -> %s" % [lpos, player.position])
+		_log("старое сохранение загружено: %s" % SaveGame.summary(ld))
+		SaveGame.delete_slot(leg)
+		if SaveGame.slot_exists(leg):
+			errs.append("сохранение не удаляется")
+		save_slot = slot_b
+	_log("сохранений в списке: %d" % SaveGame.list_slots().size())
 	for e in errs:
 		_log("  РАСХОЖДЕНИЕ: " + str(e))
 	_log("после загрузки: %s" % _actor_census(after))
@@ -1515,8 +1596,24 @@ func _test_crafting() -> bool:
 		wb = maxi(wb, Deploy.wb_level(d["kind"]))
 	if wb < 1:
 		errs.append("верстак не найден")
+	# ветка изучений: топор закрыт чертежом, дробовик — только после пистолета и патронов
+	if Crafting.enqueue(player, "hatchet", 1, wb):
+		errs.append("топор скрафтился без чертежа")
+	if Crafting.tech_unlock(player, 1, "shotgun", wb):
+		errs.append("дробовик изучен в обход ветки")
+	var sc0 := player.count("scrap")
+	if not Crafting.tech_unlock(player, 1, "hatchet", wb) or player.count("scrap") != sc0 - 25:
+		errs.append("ветка изучений: топор не открылся")
 	if not Crafting.enqueue(player, "hatchet", 1, wb):
 		errs.append("топор не крафтится у верстака")
+	if Crafting.tech_unlock(player, 2, "gears", wb):
+		errs.append("ветка ур. 2 открылась у верстака ур. 1")
+	for rid in ["gunpowder", "ammo_pistol"]:
+		if not Crafting.tech_unlock(player, 1, rid, wb):
+			errs.append("ветка изучений: не открылся " + rid)
+	# продажа: дешёвое — партиями, четверть цены
+	if Items.sell_lot("wood") < 40 or Items.sell_price_of("wood", Items.sell_lot("wood")) != 1 or Items.sell_price_of("rifle", 1) != 70:
+		errs.append("цены продажи: дерево %d за %d, винтовка %d" % [Items.sell_price_of("wood", Items.sell_lot("wood")), Items.sell_lot("wood"), Items.sell_price_of("rifle", 1)])
 	player.give("pistol", 1, true)
 	if not Crafting.research(player, "pistol", wb):
 		errs.append("не удалось изучить пистолет")
@@ -1650,6 +1747,24 @@ func _run_autotest() -> void:
 	hud.inv_ui.select_recipe("pistol")
 	await _frames(8)
 	await _shot("09_craft")
+	hud.close_panel(true)
+	# ветка изучений у верстака
+	for d in deploys:
+		if String(d["kind"]).begins_with("workbench"):
+			var keep := player.position
+			player.position = (d["base"] as Vector3) + Vector3(1.5, 0.3, 1.5)
+			hud.open_craft(d)
+			hud.inv_ui.set_craft_mode("tech")
+			hud.inv_ui._select_tech("pistol")
+			await _frames(8)
+			await _shot("09_tech")
+			hud.close_panel(true)
+			player.position = keep
+			break
+	save_game(false)
+	hud.open_saves("pause")
+	await _frames(8)
+	await _shot("09_saves")
 	hud.close_panel(true)
 	for d in deploys:
 		if d["kind"] == "furnace":

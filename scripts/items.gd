@@ -141,8 +141,22 @@ static func roll_loot(kind: String) -> Dictionary:
 static func price_of(id: String, count: int = 1) -> int:
 	return maxi(1, roundi(float(ITEMS[id]["price"]) * count))
 
+## Торговцы скупают вещи за четверть цены. Дешёвое (ресурсы, патроны) принимают только партиями,
+## чтобы партия стоила хотя бы 1 компонент — раньше 1 дерево за 0,1 продавалось за целый компонент.
+const SELL_RATE := 0.25
+
 static func sell_price_of(id: String, count: int = 1) -> int:
-	return maxi(1, floori(float(ITEMS[id]["price"]) * count * 0.4))
+	return floori(float(ITEMS[id]["price"]) * count * SELL_RATE + 0.0001)
+
+## Сколько штук нужно сдать за раз
+static func sell_lot(id: String) -> int:
+	var u := float(ITEMS[id]["price"]) * SELL_RATE
+	if u >= 1.0:
+		return 1
+	var n := maxi(1, ceili(1.0 / u - 0.0001))
+	while sell_price_of(id, n) < 1:
+		n += 1
+	return n
 
 static func stack_of(id: String) -> int:
 	return int(ITEMS.get(id, {}).get("stack", 1))

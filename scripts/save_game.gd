@@ -6,24 +6,15 @@ extends RefCounted
 ## Формат — бинарный store_var: типы Vector3/int сохраняются как есть.
 
 const DIR := "user://"
-const FILE := "save.dat"
-const VERSION := 2   # 2 — инвентарь из слотов, постройки, крафт (версия 1 загружается с переносом)
+const FILE := "save.dat"               # старое единственное сохранение (до слотов)
+const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
+const VERSION := 3   # 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
-static func path() -> String:
-	return DIR + FILE
-
-static func exists() -> bool:
-	return FileAccess.file_exists(path())
-
-static func remove() -> void:
-	var d := DirAccess.open(DIR)
-	if d != null and d.file_exists(FILE):
-		d.remove(FILE)
-
-static func read() -> Dictionary:
-	if not exists():
+# ---------------- файлы ----------------
+static func _read_file(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
 		return {}
-	var f := FileAccess.open(path(), FileAccess.READ)
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {}
 	var data = f.get_var(false)
@@ -36,26 +27,126 @@ static func read() -> Dictionary:
 	return d
 
 ## Пишем во временный файл и переименовываем — сохранение не побьётся, если игра упадёт посреди записи
-static func write(data: Dictionary) -> bool:
-	var tmp := FILE + ".tmp"
-	var f := FileAccess.open(DIR + tmp, FileAccess.WRITE)
+static func _write_file(path: String, data: Variant, as_json: bool = false) -> bool:
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		push_warning("Не удалось открыть файл сохранения: %s" % error_string(FileAccess.get_open_error()))
 		return false
-	f.store_var(data, false)
+	if as_json:
+		f.store_string(JSON.stringify(data))
+	else:
+		f.store_var(data, false)
 	f.close()
-	var d := DirAccess.open(DIR)
-	if d == null:
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	return DirAccess.rename_absolute(tmp, path) == OK
+
+static func _ensure_dir() -> void:
+	if not DirAccess.dir_exists_absolute(SLOTS):
+		DirAccess.make_dir_recursive_absolute(SLOTS)
+
+# ---------------- слоты ----------------
+static func new_slot_id() -> String:
+	_ensure_dir()
+	var base := "s%d" % int(Time.get_unix_time_from_system() * 1000.0)
+	var id := base
+	var k := 1
+	while FileAccess.file_exists(SLOTS + id + ".sav"):
+		k += 1
+		id = "%s_%d" % [base, k]
+	return id
+
+static func slot_exists(slot: String) -> bool:
+	return slot != "" and FileAccess.file_exists(SLOTS + slot + ".sav")
+
+static func _meta_of(slot: String, d: Dictionary) -> Dictionary:
+	return {"slot": slot, "name": String(d.get("name", "Сохранение")), "day": int(d.get("day", 1)), "hour": float(d.get("hour", 0.0)),
+		"seed": int(d.get("seed", 0)), "saved_str": String(d.get("saved_str", "")), "saved_unix": float(d.get("saved_unix", 0.0))}
+
+static func write_slot(slot: String, data: Dictionary) -> bool:
+	_ensure_dir()
+	if not _write_file(SLOTS + slot + ".sav", data):
 		return false
-	if d.file_exists(FILE):
-		d.remove(FILE)
-	return d.rename(tmp, FILE) == OK
+	_write_file(SLOTS + slot + ".meta", _meta_of(slot, data), true)
+	return true
+
+static func read_slot(slot: String) -> Dictionary:
+	if slot == "":
+		return {}
+	return _read_file(SLOTS + slot + ".sav")
+
+static func delete_slot(slot: String) -> void:
+	for ext in [".sav", ".meta", ".sav.tmp", ".meta.tmp"]:
+		if FileAccess.file_exists(SLOTS + slot + ext):
+			DirAccess.remove_absolute(SLOTS + slot + ext)
+
+## Список сохранений, новые сверху. Читает маленькие .meta; если .meta нет — сам файл сохранения.
+static func list_slots() -> Array:
+	migrate_legacy()
+	var out: Array = []
+	var dir := DirAccess.open(SLOTS)
+	if dir == null:
+		return out
+	for fn in dir.get_files():
+		if not fn.ends_with(".sav"):
+			continue
+		var slot := fn.get_basename()
+		var meta := {}
+		var mp := SLOTS + slot + ".meta"
+		if FileAccess.file_exists(mp):
+			var parsed = JSON.parse_string(FileAccess.get_file_as_string(mp))
+			if typeof(parsed) == TYPE_DICTIONARY:
+				meta = parsed
+		if meta.is_empty():
+			var d := read_slot(slot)
+			if d.is_empty():
+				continue
+			meta = _meta_of(slot, d)
+			_write_file(mp, meta, true)
+		meta["slot"] = slot
+		out.append(meta)
+	out.sort_custom(func(x, y): return float(x.get("saved_unix", 0.0)) > float(y.get("saved_unix", 0.0)))
+	return out
+
+static func latest_slot() -> String:
+	var l := list_slots()
+	return "" if l.is_empty() else String(l[0]["slot"])
+
+## Старое единственное сохранение user://save.dat переносится в слот «Старое сохранение».
+## Сам файл остаётся рядом как save.dat.bak.
+static func migrate_legacy() -> void:
+	if not FileAccess.file_exists(DIR + FILE):
+		return
+	var d := _read_file(DIR + FILE)
+	if d.is_empty():
+		return
+	var slot := "legacy"
+	var k := 1
+	while slot_exists(slot):
+		k += 1
+		slot = "legacy_%d" % k
+	d["name"] = "Старое сохранение"
+	var mt := FileAccess.get_modified_time(DIR + FILE)
+	d["saved_unix"] = float(mt if mt > 0 else Time.get_unix_time_from_system())
+	if write_slot(slot, d):
+		if FileAccess.file_exists(DIR + FILE + ".bak"):
+			DirAccess.remove_absolute(DIR + FILE + ".bak")
+		DirAccess.rename_absolute(DIR + FILE, DIR + FILE + ".bak")
+		print("Старое сохранение перенесено в слот ", slot)
+
+## Совместимость: последнее сохранение
+static func exists() -> bool:
+	return latest_slot() != ""
+
+static func read() -> Dictionary:
+	return read_slot(latest_slot())
 
 static func summary(d: Dictionary) -> String:
 	if d.is_empty():
 		return ""
 	var h: float = d.get("hour", 0.0)
-	return "День %d, %02d:%02d · сид %d · сохранено %s" % [int(d.get("day", 1)), int(h), int(fmod(h, 1.0) * 60.0), int(d.get("seed", 0)), String(d.get("saved_str", "")).replace("T", " ")]
+	return "День %d, %02d:%02d · сид %d · %s" % [int(d.get("day", 1)), int(h), int(fmod(h, 1.0) * 60.0), int(d.get("seed", 0)), String(d.get("saved_str", "")).replace("T", " ")]
 
 static func _mon_index(mons: Array, v) -> int:
 	for i in mons.size():
@@ -77,6 +168,8 @@ static func collect(g) -> Dictionary:
 		"stats": (g.stats as Dictionary).duplicate(),
 		"cage_used": (g.cage_used as Array).duplicate(),
 		"saved_str": Time.get_datetime_string_from_system(false, true),
+		"saved_unix": Time.get_unix_time_from_system(),
+		"name": String(g.save_name),
 		"player": {
 			"pos": p.position, "yaw": p.yaw, "pitch": p.pitch,
 			"hp": p.hp, "food": p.food, "water": p.water, "stamina": p.stamina,
@@ -103,6 +196,8 @@ static func collect(g) -> Dictionary:
 			bags.append({"pos": node.position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0))})
 	n_uid = int(g.world.n_uid)
 	d["n_uid"] = n_uid
+	d["uid_sig"] = int(g.world.uid_sig)
+	d["harvest_sig"] = int(g.world.harvest_sig)
 	var deps: Array = []
 	for dp in g.deploys:
 		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
@@ -201,6 +296,11 @@ static func apply(g, d: Dictionary) -> void:
 			if s != null and mags.has(s["id"]):
 				s["mag"] = int(mags[s["id"]])
 		p.sel = 0
+	if int(d.get("version", 1)) < 3:
+		# до ветки изучений эти рецепты были известны сразу — не отнимаем их у старых сохранений
+		for rid in Crafting.WERE_FREE:
+			if not p.known.has(rid):
+				p.known.append(rid)
 	p.weapon = ""
 	p.held_id = "-"
 	p.changed()
@@ -217,6 +317,11 @@ static func apply(g, d: Dictionary) -> void:
 	if old_n < 0:
 		for u in present:
 			old_n = maxi(old_n, int(u) + 1)
+	if d.has("uid_sig"):
+		compatible = compatible and int(d["uid_sig"]) == int(g.world.uid_sig)
+	else:
+		# старое сохранение без отпечатка: номера совпадают, только если набор объектов не менялся
+		compatible = compatible and old_n == int(g.world.n_uid)
 	if compatible:
 		for it in (g.world.interactables as Array).duplicate():
 			if not it.has("uid"):
@@ -242,10 +347,13 @@ static func apply(g, d: Dictionary) -> void:
 				elif String(it["type"]) == "plant" or String(it["type"]) == "collect":
 					it["timer"] = o["timer"]
 					g.world.set_plant(it, bool(o["has"]))
-		if int(d.get("n_harvest", -1)) == (g.world.harvest_all as Array).size():
-			g.world.apply_harvest_state(d.get("harvest", []))
-	else:
-		push_warning("Сохранение от другой версии острова: сундуки сброшены")
+	var harvest_ok: bool = int(d.get("n_harvest", -1)) == (g.world.harvest_all as Array).size()
+	if d.has("harvest_sig"):
+		harvest_ok = int(d["harvest_sig"]) == int(g.world.harvest_sig)
+	if harvest_ok:
+		g.world.apply_harvest_state(d.get("harvest", []))
+	if not compatible:
+		push_warning("Сохранение от другой версии острова: сундуки и кусты сброшены")
 	for b in d["bags"]:
 		g.drop_bag(b["pos"], (b["items"] as Dictionary).duplicate() if b["items"] is Dictionary else Inv.copy(b["items"]), b["name"])
 		var last: Dictionary = g.world.interactables.back()
