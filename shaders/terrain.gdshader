@@ -15,7 +15,7 @@ uniform vec3 mean_grass = vec3(0.12, 0.24, 0.05);
 uniform vec3 mean_sand = vec3(0.67, 0.54, 0.28);
 uniform vec3 mean_rock = vec3(0.19, 0.18, 0.17);
 // сила текстурных деталей (0 — только вершинные цвета)
-uniform float detail_k = 0.8;
+uniform float detail_k = 0.6;
 uniform float normal_k = 1.0;
 
 varying vec3 wpos;
@@ -43,8 +43,8 @@ void vertex() {
 
 void fragment() {
 	float m = smoothstep(0.3, 0.7, vnoise(wpos.xz * 0.045) * 0.7 + vnoise(wpos.xz * 0.17) * 0.3);
-	vec2 uv_g = wpos.xz * 0.34;
-	vec2 uv_s = wpos.xz * 0.3;
+	vec2 uv_g = wpos.xz * 0.21;
+	vec2 uv_s = wpos.xz * 0.24;
 	vec3 grass = sample2(tex_grass, uv_g, m) / mean_grass;
 	vec3 sand = sample2(tex_sand, uv_s, m) / mean_sand;
 	vec3 bw = pow(abs(wnrm), vec3(4.0));
@@ -56,9 +56,12 @@ void fragment() {
 	float sand_w = 1.0 - smoothstep(1.7, 2.7, wpos.y + edge);
 	float rock_w = smoothstep(0.2, 0.36, slope + edge * 0.08) * step(1.0, wpos.y);
 	vec3 detail = mix(mix(grass, sand, sand_w), rock, rock_w);
+	// цветовые скачки текстуры приглушаем: оттенок задаёт биом, текстура — в основном светотень
+	float dl = dot(detail, vec3(0.299, 0.587, 0.114));
+	detail = mix(vec3(dl), detail, 0.45);
 	// вершинные цвета заданы в sRGB — переводим в линейное пространство
 	vec3 base = pow(COLOR.rgb, vec3(2.2));
-	vec3 alb = base * mix(vec3(1.0), clamp(detail, vec3(0.25), vec3(2.2)), detail_k);
+	vec3 alb = base * mix(vec3(1.0), clamp(detail, vec3(0.45), vec3(1.6)), detail_k);
 	// мокрый песок у воды темнее и глаже
 	float wet = (1.0 - smoothstep(0.15, 0.7, wpos.y)) * sand_w;
 	alb *= mix(1.0, 0.62, wet);

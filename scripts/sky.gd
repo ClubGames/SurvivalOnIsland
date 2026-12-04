@@ -107,8 +107,10 @@ func update(hour: float) -> void:
 		sun.light_energy = 0.28
 		sun.light_color = Color(0.55, 0.65, 0.95)
 	env.ambient_light_color = Color(lerpf(0.3, 0.7, day), lerpf(0.36, 0.78, day), lerpf(0.6, 0.92, day))
-	env.ambient_light_energy = lerpf(0.45, 0.85, day)
-	env.ambient_light_sky_contribution = 0.55
+	# свет неба ярче ровного цвета — при нём окружающий свет слабее, чтобы трава не «выгорала»
+	var sky_amb := env.ambient_light_source == Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = lerpf(0.42, 0.7, day) if sky_amb else lerpf(0.45, 0.85, day)
+	env.ambient_light_sky_contribution = 0.5
 	# облака: днём белые с серо-голубой тенью, на закате розово-оранжевые, ночью тёмные
 	var cl := Color(0.09, 0.1, 0.14).lerp(Color(1.0, 0.98, 0.95), day).lerp(Color(1.0, 0.62, 0.4), dusk * 0.7)
 	var cs := Color(0.03, 0.035, 0.05).lerp(Color(0.55, 0.6, 0.68), day).lerp(Color(0.42, 0.3, 0.36), dusk * 0.6)

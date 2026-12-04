@@ -76,17 +76,17 @@ static func model(kind: String) -> Node3D:
 				_mi(Models.box(Vector3(0.4, 0.22, 0.25)), Tex.color_mat(Color(0.2, 0.2, 0.22), {"metallic": 0.7, "roughness": 0.4}), Vector3(0.55, 1.08, -0.15), g)
 				_mi(Models.box(Vector3(1.8, 0.5, 0.04)), rust, Vector3(0, 1.2, -0.42), g)
 		"sleeping_bag":
-			# стёганый мешок из мешковины, лежит вдоль X; изголовье с подушкой — в -X
-			var burlap := Tex.mat("canvas", Color(0.62, 0.52, 0.36), false, 2.0)
-			var patch := Tex.mat("canvas", Color(0.4, 0.45, 0.32), false, 2.0)
-			var pillow := Tex.mat("cloth", Color(0.82, 0.78, 0.66), false, 2.0)
-			_mi(Models.box(Vector3(1.85, 0.1, 0.8)), burlap, Vector3(0, 0.05, 0), g)
-			# швы-стёжки поперёк мешка
-			for i in 5:
-				_mi(Models.box(Vector3(0.04, 0.11, 0.78)), patch, Vector3(-0.55 + i * 0.32, 0.055, 0), g)
-			# откинутый верхний клапан
-			_mi(Models.box(Vector3(0.5, 0.05, 0.82)), patch, Vector3(-0.55, 0.13, 0), g, Vector3(0, 0, 0.08))
-			_mi(Models.box(Vector3(0.32, 0.12, 0.55)), pillow, Vector3(-0.74, 0.16, 0), g)
+			# стёганый мешок из ткани, лежит вдоль X; изголовье с подушкой — в -X
+			var shell := Tex.mat("cloth", Color(0.36, 0.42, 0.3), false, 2.0, {"roughness": 1.0})
+			var lining := Tex.mat("cloth", Color(0.66, 0.5, 0.32), false, 2.0, {"roughness": 1.0})
+			var pillow := Tex.mat("cloth", Color(0.84, 0.8, 0.7), false, 2.0, {"roughness": 1.0})
+			_mi(Models.box(Vector3(1.86, 0.06, 0.82)), shell, Vector3(0, 0.03, 0), g)
+			# пухлый верх мешка — две «подушки» стёжки
+			_mi(Models.box(Vector3(0.62, 0.09, 0.74)), shell, Vector3(0.58, 0.09, 0), g)
+			_mi(Models.box(Vector3(0.6, 0.085, 0.74)), shell, Vector3(-0.04, 0.088, 0), g)
+			# откинутый уголок с подкладкой у изголовья
+			_mi(Models.box(Vector3(0.56, 0.03, 0.8)), lining, Vector3(-0.62, 0.075, 0), g)
+			_mi(Models.box(Vector3(0.3, 0.11, 0.52)), pillow, Vector3(-0.68, 0.14, 0), g, Vector3(0, 0, 0.12))
 		"bed":
 			var frame := Tex.mat("planks", Color(0.62, 0.48, 0.34), false, 1.5)
 			var mattress := Tex.mat("canvas", Color(0.7, 0.66, 0.58), false, 2.0)

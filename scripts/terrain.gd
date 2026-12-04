@@ -192,7 +192,7 @@ func build(parent: Node3D) -> void:
 	mat.set_shader_parameter("mean_sand", Tex.mean_linear("sand"))
 	mat.set_shader_parameter("mean_rock", Tex.mean_linear("rock"))
 	# процедурные текстуры грубее — их детали слабее
-	mat.set_shader_parameter("detail_k", 0.8 if Tex.get_tex("grass").has("file") else 0.45)
+	mat.set_shader_parameter("detail_k", 0.6 if Tex.get_tex("grass").has("file") else 0.4)
 	mesh.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
