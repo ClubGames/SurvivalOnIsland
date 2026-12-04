@@ -1104,6 +1104,62 @@ func _vm_shots() -> void:
 	player.hp = 100.0
 
 ## Скриншоты добычи: падающее дерево и мелочь на земле
+## Скриншоты монументов с высоты под углом (+ деревня рыбаков со стороны моря и ночью)
+func _mon_shot_at(m: Dictionary, local_eye: Vector3, local_target: Vector3, name: String) -> void:
+	var rot := float(m["rot"])
+	var base := Vector3(float(m["x"]), float(m.get("baseY", m.get("target", 2.0))), float(m["z"]))
+	var e := base + local_eye.rotated(Vector3.UP, rot)
+	var t := base + local_target.rotated(Vector3.UP, rot)
+	player.velocity = Vector3.ZERO
+	player.position = e - Vector3(0, 1.6, 0)
+	await _frames(2)
+	player.position += e - player.eye_pos()
+	_look_at(t)
+	await _frames(12)
+	await _shot(name)
+
+func _mon_shots() -> void:
+	if shots_dir == "" or DisplayServer.get_name() == "headless":
+		return
+	player.alive = true
+	player.hp = 100000.0
+	hour = 12.5
+	player.set_physics_process(false)
+	var n := 30
+	var done := {}
+	for m in world.monuments:
+		var tp := String(m["type"])
+		if tp == "loose":
+			continue
+		var key := tp + ("_fish" if m.get("fishing", false) else "")
+		if done.has(key):
+			continue
+		done[key] = true
+		var r := float(m["r"])
+		if m.get("fishing", false):
+			await _mon_shot_at(m, Vector3(-r * 1.1, r * 0.75, -r * 0.9), Vector3(0, 0, 6), "%d_mon_%s_land" % [n, key])
+			n += 1
+			await _mon_shot_at(m, Vector3(-22, 9, 78), Vector3(0, 0, 18), "%d_mon_%s_sea" % [n, key])
+			n += 1
+			await _mon_shot_at(m, Vector3(5.5, 1.7, 30), Vector3(1, 0, -4), "%d_mon_%s_pier" % [n, key])
+			n += 1
+			hour = 22.5
+			await _frames(6)
+			await _mon_shot_at(m, Vector3(-r * 0.9, r * 0.5, r * 0.9), Vector3(0, 0, 0), "%d_mon_%s_night" % [n, key])
+			n += 1
+			hour = 12.5
+			await _frames(4)
+			continue
+		await _mon_shot_at(m, Vector3(r * 1.15, r * 0.8, r * 1.15), Vector3(0, 1.0, 0), "%d_mon_%s" % [n, key])
+		n += 1
+		await _mon_shot_at(m, Vector3(-r * 0.55, 1.7, -r * 0.6), Vector3(r * 0.2, 1.4, r * 0.2), "%d_mon_%s_close" % [n, key])
+		n += 1
+	player.set_physics_process(true)
+	var wr: Dictionary = world.monuments_of("wreck")[0]
+	player.position = Vector3(wr["x"], world.h(wr["x"], wr["z"]) + 1.0, wr["z"])
+	await _frames(3)
+	_log("монументов: %d, фонарей: %d, деревня рыбаков у моря: %s" % [world.monuments.filter(func(mm): return mm["type"] != "loose").size(), world.lamps.size(), str(world.monuments.any(func(mm): return mm.get("fishing", false)))])
+
 func _res_shots() -> void:
 	if shots_dir == "" or DisplayServer.get_name() == "headless":
 		return
@@ -1604,6 +1660,7 @@ func _run_autotest() -> void:
 	await _shot("08_hud")
 	await _vm_shots()
 	await _res_shots()
+	await _mon_shots()
 	var save_ok: bool = await _test_save_load()
 	if not save_ok:
 		_log("SAVE/LOAD FAIL")

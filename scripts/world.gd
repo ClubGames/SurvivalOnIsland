@@ -14,6 +14,7 @@ var interactables: Array = []
 var fires: Array = []
 var beams: Array = []
 var blinkers: Array = []
+var lamps: Array = []        # OmniLight3D фонарей монументов (горят ночью)
 var monuments: Array = []
 var map_image: Image
 var veg_body: StaticBody3D
@@ -153,10 +154,29 @@ func plan_monuments() -> void:
 	var wreck: Dictionary = monuments[0]
 	var wx: float = wreck["x"]
 	var wz: float = wreck["z"]
-	var v1_cond := func(x: float, z: float, hh: float, d: float, rl: float) -> bool:
+	# деревня рыбаков — на берегу: в сторону от центра острова через 40–60 м уже море
+	var outward := func(x: float, z: float) -> float: return atan2(x, z)
+	var fish_cond := func(x: float, z: float, hh: float, d: float, rl: float) -> bool:
+		if hh < 1.3 or hh > 6.5 * rl or d < R * 0.4:
+			return false
 		var dw := Vector2(x - wx, z - wz).length()
-		return hh > 3.0 and hh < 16.0 * rl and d < R * 0.75 and dw > 140.0 / rl and dw < 330.0 * rl
-	_place("village", 26, v1_cond, {"flat": 5.0, "extra": {"villageName": VILLAGE_NAMES[0]}})
+		if dw < 110.0 / rl:
+			return false
+		var dir := Vector2(x, z).normalized()
+		return h(x + dir.x * 44.0, z + dir.y * 44.0) < -0.8 and h(x + dir.x * 62.0, z + dir.y * 62.0) < -1.2 \
+			and h(x + dir.x * 30.0, z + dir.y * 30.0) < 2.5 and h(x - dir.x * 22.0, z - dir.y * 22.0) > 1.0 \
+			and h(x + dir.y * 22.0, z - dir.x * 22.0) > 0.6 and h(x - dir.y * 22.0, z + dir.x * 22.0) > 0.6
+	var shore_score := func(x: float, z: float, hh: float) -> float:
+		var dir := Vector2(x, z).normalized()
+		return -absf(h(x + dir.x * 36.0, z + dir.y * 36.0) + 0.3) - absf(hh - 2.5) * 0.5 + rng.randf() * 0.5
+	var n0 := monuments.size()
+	_place("village", 26, fish_cond, {"flat": 4.0, "rot": outward, "min_h": 2.0, "tries": 4000, "score": shore_score, "gap": 40.0,
+		"extra": {"villageName": VILLAGE_NAMES[0], "fishing": true, "clear": 40.0}})
+	if monuments.size() == n0:
+		var v1_cond := func(x: float, z: float, hh: float, d: float, rl: float) -> bool:
+			var dw := Vector2(x - wx, z - wz).length()
+			return hh > 3.0 and hh < 16.0 * rl and d < R * 0.75 and dw > 140.0 / rl and dw < 330.0 * rl
+		_place("village", 26, v1_cond, {"flat": 5.0, "extra": {"villageName": VILLAGE_NAMES[0]}})
 	_place("village", 26, func(x, z, hh, d, rl): return hh > 3 and hh < 18 * rl and d < R * 0.8, {"flat": 5.0, "gap": 220.0, "extra": {"villageName": VILLAGE_NAMES[1]}})
 	var anchors := monuments.duplicate()
 	var far_score := func(x: float, z: float, hh: float) -> float:
@@ -176,7 +196,7 @@ func plan_monuments() -> void:
 
 func near_monument(x: float, z: float, pad: float = 0.0) -> Dictionary:
 	for m in monuments:
-		if _dist_to(m, x, z) < float(m["r"]) + pad:
+		if _dist_to(m, x, z) < float(m.get("clear", m["r"])) + pad:
 			return m
 	return {}
 
@@ -876,5 +896,8 @@ func update(dt: float, elapsed: float, daylight: float) -> void:
 		node.rotation.y += dt * 0.6
 		node.visible = night > 0.3
 		(b["glass"] as StandardMaterial3D).emission_energy_multiplier = 0.3 + night * 2.5
+	var lamp_on := night > 0.35
+	for l in lamps:
+		(l as OmniLight3D).visible = lamp_on
 	for l in blinkers:
 		(l as Node3D).visible = sin(elapsed * 3.0) > 0.0
