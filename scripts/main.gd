@@ -906,7 +906,10 @@ static func _actor_census(d: Dictionary) -> String:
 	return "zombie=%d villager=%d guard=%d gangs=%d members=%d states=%s" % [int(counts.get("zombie", 0)), int(counts.get("villager", 0)), int(counts.get("guard", 0)), (d["gangs"] as Array).size(), members, ",".join(vstates)]
 
 func _test_save_load() -> bool:
-	_log("проверка сохранения...")
+	_log("проверка сохранения... (игрок жив: %s, hp %.0f, running %s)" % [player.alive, player.hp, running])
+	if not player.alive:
+		player.alive = true
+		hud.close_panel(true)
 	# меняем мир, чтобы было что восстанавливать: сумка, сорванный куст, пустой сундук, новое оружие
 	drop_bag(player.position + Vector3(2, 0, 0), {"scrap": 7, "bandage": 1}, "Тестовая сумка")
 	for it in world.interactables:
