@@ -1,0 +1,873 @@
+extends Node
+## Точка входа: меню, игровой цикл, директор событий (зомби, банды, жители), бой и взаимодействие
+
+var settings := {"sens": 1.0, "vol": 0.6, "quality": "med"}
+var sfx: Sfx
+var hud: Hud
+var game3d: Node3D
+var world: World
+var sky: DayNight
+var fx: Fx
+var player: Player
+var actors_root: Node3D
+var actors: Array = []
+var gangs: Array = []
+var stats := {"zombies": 0, "bandits": 0, "rescued": 0}
+var hour := 8.0
+var day := 1
+var elapsed := 0.0
+var was_night := false
+var zombie_timer := 0.0
+var gang_timer := 30.0
+var vill_timer := 0.0
+var guard_timer := 0.0
+var base_mon: Dictionary = {}
+var cage_used: Array = [false, false, false, false]
+var fire_lights: Array = []
+var running := false
+var seed_v := 0
+var autotest := false
+var shots_dir := ""
+var _menu_loading := false
+
+func _ready() -> void:
+	_setup_input()
+	_load_settings()
+	sfx = Sfx.new()
+	add_child(sfx)
+	sfx.set_volume(settings["vol"])
+	hud = Hud.new(self)
+	add_child(hud)
+	hud.menu_sens.set_value_no_signal(settings["sens"])
+	hud.menu_vol.set_value_no_signal(settings["vol"])
+	hud.menu_quality.select(["low", "med", "high"].find(settings["quality"]))
+	var args := OS.get_cmdline_user_args()
+	for a in args:
+		if a == "--autotest":
+			autotest = true
+		elif a.begins_with("--shots="):
+			shots_dir = a.substr(8)
+		elif a.begins_with("--seed="):
+			hud.menu_seed.text = a.substr(7)
+	if autotest or shots_dir != "":
+		if not hud.menu_seed.text.is_valid_int() or args.filter(func(x): return x.begins_with("--seed=")).is_empty():
+			hud.menu_seed.text = "12345"
+		start_game()
+	else:
+		hud.open_panel("menu")
+
+# ---------------- ввод ----------------
+func _add_action(name: String, keys: Array, mouse: int = -1) -> void:
+	if not InputMap.has_action(name):
+		InputMap.add_action(name)
+	for k in keys:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		InputMap.action_add_event(name, e)
+	if mouse >= 0:
+		var m := InputEventMouseButton.new()
+		m.button_index = mouse
+		InputMap.action_add_event(name, m)
+
+func _setup_input() -> void:
+	_add_action("move_forward", [KEY_W, KEY_UP])
+	_add_action("move_back", [KEY_S, KEY_DOWN])
+	_add_action("move_left", [KEY_A, KEY_LEFT])
+	_add_action("move_right", [KEY_D, KEY_RIGHT])
+	_add_action("sprint", [KEY_SHIFT])
+	_add_action("crouch", [KEY_CTRL, KEY_C])
+	_add_action("jump", [KEY_SPACE])
+	_add_action("fire", [], MOUSE_BUTTON_LEFT)
+	_add_action("interact", [KEY_E])
+	_add_action("reload", [KEY_R])
+	_add_action("flashlight", [KEY_F])
+	_add_action("heal", [KEY_H])
+	_add_action("eat", [KEY_Q])
+	_add_action("drink", [KEY_V])
+	_add_action("inventory", [KEY_TAB, KEY_I])
+	_add_action("map", [KEY_M])
+	_add_action("pause", [KEY_ESCAPE])
+	for i in range(1, 7):
+		_add_action("weapon_%d" % i, [KEY_0 + i])
+
+func _load_settings() -> void:
+	var cf := ConfigFile.new()
+	if cf.load("user://settings.cfg") == OK:
+		settings["sens"] = cf.get_value("game", "sens", 1.0)
+		settings["vol"] = cf.get_value("game", "vol", 0.6)
+		settings["quality"] = cf.get_value("game", "quality", "med")
+
+func save_settings() -> void:
+	settings["sens"] = hud.menu_sens.value
+	settings["vol"] = hud.menu_vol.value
+	settings["quality"] = ["low", "med", "high"][maxi(0, hud.menu_quality.selected)]
+	sfx.set_volume(settings["vol"])
+	var cf := ConfigFile.new()
+	for k in settings:
+		cf.set_value("game", k, settings[k])
+	cf.save("user://settings.cfg")
+
+func _apply_quality() -> void:
+	var vp := get_viewport()
+	match settings["quality"]:
+		"low":
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.scaling_3d_scale = 0.75
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		"high":
+			vp.msaa_3d = Viewport.MSAA_4X
+			vp.scaling_3d_scale = 1.0
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		_:
+			vp.msaa_3d = Viewport.MSAA_2X
+			vp.scaling_3d_scale = 1.0
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not running or player == null:
+		return
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var mm := event as InputEventMouseMotion
+	if mm != null:
+		if captured and hud.panel == "" and player.alive:
+			player.look(mm.relative, settings["sens"])
+		return
+	var mb := event as InputEventMouseButton
+	if mb != null:
+		if not mb.pressed:
+			return
+		if hud.panel == "" and not captured and player.alive:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			return
+		if hud.panel == "" and captured:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				player.press_fire()
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				player.cycle_weapon(1)
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				player.cycle_weapon(-1)
+		return
+	var key := event as InputEventKey
+	if key == null or not key.pressed or key.echo:
+		return
+	var p := hud.panel
+	if p == "death" or p == "menu":
+		return
+	if p != "":
+		if p == "inventory" and event.is_action("inventory"):
+			hud.close_panel()
+		elif p == "map" and event.is_action("map"):
+			hud.close_panel()
+		elif p == "loot" and event.is_action("interact"):
+			hud.loot_all()
+		elif p == "trade" and event.is_action("interact"):
+			hud.close_panel()
+		elif event.is_action("pause"):
+			hud.close_panel()
+		return
+	if not player.alive:
+		return
+	if event.is_action("pause"):
+		hud.open_panel("pause")
+	elif event.is_action("interact"):
+		interact()
+	elif event.is_action("reload"):
+		player.reload()
+	elif event.is_action("flashlight"):
+		player.flash_on = not player.flash_on
+		sfx.play("click")
+	elif event.is_action("heal"):
+		player.quick_heal()
+	elif event.is_action("eat"):
+		player.quick_eat()
+	elif event.is_action("drink"):
+		player.quick_drink()
+	elif event.is_action("inventory"):
+		hud.open_inventory()
+	elif event.is_action("map"):
+		hud.open_map()
+	else:
+		for i in range(1, 7):
+			if event.is_action("weapon_%d" % i):
+				for wid in player.weapons:
+					if Items.WEAPONS[wid]["slot"] == i:
+						player.set_weapon(wid)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and hud.panel == "" and not autotest:
+		hud.open_panel("pause")
+
+# ---------------- запуск ----------------
+func start_game() -> void:
+	if _menu_loading:
+		return
+	_menu_loading = true
+	hud.loading_lbl.text = "Генерация острова..."
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var s := hud.menu_seed.text.strip_edges()
+	var sd := 0
+	if s.is_valid_int():
+		sd = s.to_int()
+	else:
+		for ch in s.to_utf8_buffer():
+			sd = (sd * 31 + ch) % 2147483647
+	_init_game(sd)
+	_menu_loading = false
+	hud.loading_lbl.text = ""
+
+func _clear_game() -> void:
+	running = false
+	if game3d:
+		game3d.queue_free()
+	game3d = null
+	actors.clear()
+	gangs.clear()
+	fire_lights.clear()
+	player = null
+
+func back_to_menu() -> void:
+	_clear_game()
+	hud.hud_root.visible = false
+	hud.open_panel("menu")
+
+func restart_random() -> void:
+	_clear_game()
+	hud.hud_root.visible = false
+	hud.menu_seed.text = str(randi() % 99999)
+	hud.close_panel(true)
+	hud.open_panel("menu")
+	start_game()
+
+func _init_game(sd: int) -> void:
+	var t0 := Time.get_ticks_msec()
+	_clear_game()
+	seed_v = sd
+	_apply_quality()
+	game3d = Node3D.new()
+	game3d.name = "Game3D"
+	add_child(game3d)
+	sky = DayNight.new(game3d, settings["quality"])
+	world = World.new(game3d, sd)
+	hud.map_tex = ImageTexture.create_from_image(world.map_image)
+	fx = Fx.new()
+	game3d.add_child(fx)
+	actors_root = Node3D.new()
+	actors_root.name = "Actors"
+	game3d.add_child(actors_root)
+	player = Player.new()
+	game3d.add_child(player)
+	player.setup(self)
+	stats = {"zombies": 0, "bandits": 0, "rescued": 0}
+	hour = 8.0
+	day = 1
+	elapsed = 0.0
+	was_night = false
+	zombie_timer = 0.0
+	gang_timer = 30.0
+	vill_timer = 0.0
+	guard_timer = 0.0
+	cage_used = [false, false, false, false]
+
+	var wreck: Dictionary = world.monuments_of("wreck")[0]
+	var sp: Vector3 = wreck.get("spawn", Vector3(wreck["x"], 2, wreck["z"]))
+	player.position = Vector3(sp.x, world.h(sp.x, sp.z) + 0.3, sp.z)
+	player.yaw = atan2(-(float(wreck["x"]) - sp.x), -(float(wreck["z"]) - sp.z))
+	player.give("bandage", 1, true)
+	player.give("water", 1, true)
+
+	for v in world.monuments_of("village"):
+		for t in v["traders"]:
+			var tr := Trader.new()
+			tr.setup_trader(self, t)
+			actors.append(tr)
+		for i in 5:
+			var hp_list: Array = v["homePoints"]
+			var vl := Villager.new()
+			vl.setup_villager(self, v, hp_list[i % hp_list.size()])
+			actors.append(vl)
+	var bases := world.monuments_of("bandit_base")
+	base_mon = bases[0] if not bases.is_empty() else {}
+	if not base_mon.is_empty():
+		for gp in base_mon["guards"]:
+			var b := Bandit.new()
+			b.setup_bandit(self, gp, null, gp)
+			actors.append(b)
+		var vill := world.monuments_of("village")
+		if not vill.is_empty():
+			for i in 2:
+				var vl := Villager.new()
+				vl.setup_villager(self, vill[0], base_mon["cage"][i])
+				vl.state = "caged"
+				vl.cage_pos = base_mon["cage"][i]
+				vl.cage_slot = i
+				cage_used[i] = true
+				actors.append(vl)
+		spawn_gang()
+
+	for i in 3:
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.6, 0.25)
+		l.omni_range = 22.0
+		l.omni_attenuation = 1.4
+		l.light_energy = 0.0
+		l.shadow_enabled = false
+		game3d.add_child(l)
+		fire_lights.append(l)
+
+	hud.hud_root.visible = true
+	hud.close_panel(true)
+	hud.update_hotbar()
+	running = true
+	sky.update(hour)
+	sfx.start_ambient()
+	if not autotest:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	print("Остров сгенерирован за %d мс (сид %d). Монументов: %d, растительность: %s" % [Time.get_ticks_msec() - t0, sd, world.monuments.size(), str(world.veg_counts)])
+	hud.message("Вы очнулись на берегу после кораблекрушения...", "info")
+	hud.message("Обыщите обломки корабля — там может быть что-то полезное.", "info")
+	hud.message("Найдите деревню жителей (⌂ на карте, клавиша M), чтобы торговать.", "info")
+	if autotest or shots_dir != "":
+		_run_autotest()
+
+func is_night() -> bool:
+	return hour >= DayNight.NIGHT_START or hour < DayNight.NIGHT_END
+
+# ---------------- бой ----------------
+func find_target(me: Object, factions: Array, rng: float) -> Object:
+	var best: Object = null
+	var bd := rng
+	var mp: Vector3 = me.position
+	if factions.has("player") and player.alive:
+		var d := Vector2(player.position.x - mp.x, player.position.z - mp.z).length()
+		if d < bd:
+			bd = d
+			best = player
+	for a in actors:
+		if a == me or not is_instance_valid(a) or not a.alive or a.removed or not factions.has(a.faction):
+			continue
+		if a.faction == "zombie" and a.state == "rising":
+			continue
+		if a.faction == "villager" and a.state == "caged":
+			continue
+		var d := Vector2(a.position.x - mp.x, a.position.z - mp.z).length()
+		if d < bd:
+			bd = d
+			best = a
+	return best
+
+func damage_actor(t: Object, amount: float, source: Object, dir: Vector3) -> void:
+	if t == player:
+		var d := Vector3.ZERO
+		if source != null and is_instance_valid(source):
+			d = (source.position - player.position).normalized()
+		player.damage(amount, d)
+	elif is_instance_valid(t) and t.has_method("take_damage"):
+		t.take_damage(amount, source, dir)
+
+func _ray(from: Vector3, to: Vector3, mask: int) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(from, to, mask)
+	q.exclude = [player.get_rid()]
+	return game3d.get_world_3d().direct_space_state.intersect_ray(q)
+
+func line_of_sight(a: Vector3, b: Vector3) -> bool:
+	return _ray(a, b, 1).is_empty()
+
+func player_shoot(def: Dictionary, id: String) -> void:
+	var o := player.eye_pos()
+	var fwd := player.forward()
+	var muzzle := player.muzzle_world()
+	fx.flash(muzzle)
+	sfx.play(id)
+	var spread: float = def["spread"] * (2.2 if player.speed_now > 5.0 else (1.4 if player.speed_now > 0.0 else 1.0)) * (0.6 if player.crouching else 1.0)
+	var any_hit := false
+	var head := false
+	var warned := false
+	for i in int(def["pellets"]):
+		var d := (fwd + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
+		var r := _ray(o, o + d * float(def["range"]), 1 | 2)
+		var point: Vector3 = r["position"] if not r.is_empty() else o + d * float(def["range"])
+		if i < 3:
+			fx.tracer(muzzle, point)
+		if r.is_empty():
+			continue
+		var col = r["collider"]
+		if col is Actor:
+			var a: Actor = col
+			var is_head := point.y - a.position.y > 1.52
+			var dmg: float = def["damage"] * (2.0 if is_head else 1.0)
+			if id == "shotgun":
+				dmg *= maxf(0.3, 1.0 - o.distance_to(point) / float(def["range"]))
+			if a.faction == "villager" or a.faction == "trader":
+				if not warned:
+					hud.message("Житель: «Эй! Не стреляй в своих!»", "warn")
+					warned = true
+				continue
+			damage_actor(a, dmg, player, d)
+			any_hit = true
+			head = head or is_head
+		else:
+			fx.impact(point)
+	if any_hit:
+		hud.hit_marker(head)
+		sfx.play("hit")
+	for gg in gangs:
+		var L = gg.leader()
+		if L != null and L.dist_to(player.position) < 70.0:
+			gg.alert(player)
+	if not base_mon.is_empty() and Vector2(base_mon["x"] - player.position.x, base_mon["z"] - player.position.z).length() < 80.0:
+		alert_guards(player)
+
+func player_melee(def: Dictionary) -> void:
+	var fwd := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
+	var best: Actor = null
+	var bd: float = def["range"] + 0.4
+	for a in actors:
+		if not is_instance_valid(a) or not a.alive or a.removed or a.faction == "trader" or a.faction == "villager":
+			continue
+		var dx: float = a.position.x - player.position.x
+		var dz: float = a.position.z - player.position.z
+		var d := sqrt(dx * dx + dz * dz)
+		if d > bd or absf(a.position.y - player.position.y) > 2.0:
+			continue
+		if (dx * fwd.x + dz * fwd.z) / maxf(d, 0.001) < 0.55:
+			continue
+		best = a
+		bd = d
+	if best:
+		damage_actor(best, def["damage"] * randf_range(0.9, 1.1), player, fwd)
+		sfx.play("hit")
+		hud.hit_marker(false)
+
+func alert_guards(t: Object) -> void:
+	for a in actors:
+		if a is Bandit and a.gang == null and a.alive:
+			a.target = t
+			a.alert_t = 20.0
+
+func on_kill(actor, src: Object) -> void:
+	var by_player := src == player
+	if actor.faction == "zombie":
+		if by_player:
+			stats["zombies"] += 1
+		var loot := Items.roll_loot("zombie")
+		if not loot.is_empty() and not actor.burning:
+			drop_bag(actor.position, loot, "Останки зомби")
+	elif actor.faction == "bandit":
+		if by_player:
+			stats["bandits"] += 1
+			hud.message("Бандит убит", "good")
+		drop_bag(actor.position, Items.roll_loot("bandit"), "Сумка бандита")
+	elif actor.faction == "villager":
+		hud.message("Житель %s погиб" % actor.display_name, "warn")
+		if actor.cage_slot >= 0:
+			cage_used[actor.cage_slot] = false
+
+func drop_bag(pos: Vector3, items: Dictionary, nm: String) -> void:
+	var node := Models.crate("bag")
+	var y := world.h(pos.x, pos.z)
+	var hit := _ray(pos + Vector3(0, 1.5, 0), pos + Vector3(0, -3, 0), 1)
+	if not hit.is_empty():
+		y = hit["position"].y
+	node.position = Vector3(pos.x, y, pos.z)
+	game3d.add_child(node)
+	world.interactables.append({"type": "container", "kind": "bag", "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3, 0), "items": items, "respawn": 0.0, "remove_on_empty": true, "life": 300.0, "empty": false, "timer": 0.0})
+
+func on_container_changed(cont: Dictionary) -> void:
+	for k in cont["items"]:
+		if int(cont["items"][k]) > 0:
+			return
+	cont["empty"] = true
+	cont["timer"] = cont.get("respawn", 0.0)
+	if cont.get("remove_on_empty", false):
+		remove_interactable(cont)
+
+func remove_interactable(it: Dictionary) -> void:
+	if it.has("node") and is_instance_valid(it["node"]) and it["type"] != "bush":
+		it["node"].queue_free()
+	world.interactables.erase(it)
+
+func on_player_death() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	hud.close_panel(true)
+	await get_tree().create_timer(1.2).timeout
+	if player == null:
+		return
+	hud.death_stats.text = "Вы продержались %d дн. и %d ч.\nЗомби убито: %d · Бандитов: %d · Спасено жителей: %d" % [day - 1, int(hour), stats["zombies"], stats["bandits"], stats["rescued"]]
+	hud.open_panel("death")
+
+# ---------------- взаимодействие ----------------
+func find_interact():
+	var eye := player.eye_pos()
+	var fwd := player.forward()
+	var best = null
+	var bs := -INF
+	for it in world.interactables:
+		var p: Vector3 = it["pos"]
+		if absf(p.x - eye.x) > 4.0 or absf(p.z - eye.z) > 4.0:
+			continue
+		if it["type"] == "bush" and not it["has"]:
+			continue
+		var s := _score(p, eye, fwd, 2.6)
+		if s > bs:
+			bs = s
+			best = it
+	for a in actors:
+		if is_instance_valid(a) and a.alive and not a.removed and a.is_interactable() and a.dist_to(eye) < 4.0:
+			var s := _score(a.chest_pos(), eye, fwd, 3.0)
+			if s > bs:
+				bs = s
+				best = a
+	return best
+
+func _score(p: Vector3, eye: Vector3, fwd: Vector3, max_d: float) -> float:
+	var d := p.distance_to(eye)
+	if d > max_d:
+		return -INF
+	var dot := (p - eye).normalized().dot(fwd)
+	if dot < 0.75 and d > 1.3:
+		return -INF
+	return dot * 2.0 - d * 0.4
+
+func prompt_for(it) -> String:
+	if it == null:
+		return ""
+	if it is Trader:
+		return "[E] Торговать: %s" % it.display_name
+	if it is Villager:
+		return "[E] Освободить пленника (%s)" % it.display_name
+	match String(it["type"]):
+		"container":
+			if it["empty"] or it["items"].is_empty():
+				return "%s — пусто" % it["name"]
+			return "[E] Обыскать: %s" % it["name"]
+		"pickup":
+			return "[E] Подобрать: %s" % it["name"]
+		"bush":
+			return "[E] Собрать ягоды"
+	return ""
+
+func interact() -> void:
+	var it = find_interact()
+	if it == null:
+		return
+	if it is Trader:
+		hud.open_trade(it)
+		return
+	if it is Villager:
+		it.free_captive()
+		stats["rescued"] += 1
+		var reward := randi_range(12, 29)
+		player.give("scrap", reward)
+		sfx.play("coin")
+		var bonus: String = ["bandage", "canned", "water", "ammo_pistol"][randi() % 4]
+		player.give(bonus, 6 if bonus == "ammo_pistol" else 1)
+		hud.message("%s: «Спасибо, что освободил! Возьми это.» (+%d ⚙, %s)" % [it.display_name, reward, Items.item_name(bonus)], "good")
+		return
+	match String(it["type"]):
+		"container":
+			if it["empty"] or it["items"].is_empty():
+				hud.message("Пусто. Позже здесь может появиться новый лут.", "info")
+				return
+			hud.open_loot(it)
+		"pickup":
+			player.give(it["item"], it["count"])
+			sfx.play("pickup")
+			hud.message("+%d %s" % [it["count"], Items.item_name(it["item"])], "good")
+			remove_interactable(it)
+		"bush":
+			var n := randi_range(2, 4)
+			player.give("berries", n)
+			sfx.play("pickup")
+			hud.message("+%d Ягоды" % n, "good")
+			it["has"] = false
+			it["timer"] = 300.0
+			world.set_berries(it, false)
+
+# ---------------- директор ----------------
+func spawn_gang() -> void:
+	if base_mon.is_empty():
+		return
+	var g := Gang.new(self, base_mon, randi_range(3, 7))
+	gangs.append(g)
+
+func spawn_zombie() -> bool:
+	for t in 12:
+		var a := randf() * TAU
+		var d := randf_range(22.0, 60.0)
+		var x := player.position.x + cos(a) * d
+		var z := player.position.z + sin(a) * d
+		var hh := world.h(x, z)
+		if hh < 0.8:
+			continue
+		if not world.near_monument(x, z, -4.0).is_empty() and world.near_monument(x, z, -4.0)["type"] != "ruins":
+			continue
+		if not base_mon.is_empty() and Vector2(x - base_mon["x"], z - base_mon["z"]).length() < 24.0:
+			continue
+		var zb := Zombie.new()
+		zb.setup_zombie(self, Vector3(x, hh, z), day)
+		actors.append(zb)
+		return true
+	return false
+
+func director(dt: float) -> void:
+	var night := is_night()
+	if night and not was_night:
+		hud.message("Наступила ночь %d. Из земли лезут мертвецы!" % day, "warn")
+		sfx.play("groan", 0.6)
+	if not night and was_night:
+		hud.message("Рассвет! Мертвецы сгорают на солнце.", "good")
+	was_night = night
+	var zcount := 0
+	for a in actors:
+		if a.faction == "zombie" and a.alive:
+			zcount += 1
+			if a.dist_to(player.position) > 150.0:
+				a.remove()
+	if night:
+		var mx := mini(30, 7 + day * 3)
+		zombie_timer -= dt
+		if zombie_timer <= 0.0 and zcount < mx and player.alive:
+			zombie_timer = maxf(1.5, 5.0 - day * 0.4) * randf_range(0.6, 1.4)
+			spawn_zombie()
+	gangs = gangs.filter(func(g): return g.is_alive())
+	if gangs.size() < 2:
+		gang_timer -= dt
+		if gang_timer <= 0.0:
+			spawn_gang()
+			gang_timer = randf_range(200.0, 320.0)
+	for g in gangs:
+		g.update(dt)
+	if not base_mon.is_empty():
+		var guards := 0
+		for a in actors:
+			if a is Bandit and a.gang == null and a.alive:
+				guards += 1
+		if guards < 4:
+			guard_timer -= dt
+			if guard_timer <= 0.0 and Vector2(player.position.x - base_mon["x"], player.position.z - base_mon["z"]).length() > 90.0:
+				var gl: Array = base_mon["guards"]
+				var gp: Vector3 = gl[randi() % gl.size()]
+				var b := Bandit.new()
+				b.setup_bandit(self, gp, null, gp)
+				actors.append(b)
+				guard_timer = 120.0
+	vill_timer -= dt
+	if vill_timer <= 0.0:
+		vill_timer = 90.0
+		for v in world.monuments_of("village"):
+			var n := 0
+			for a in actors:
+				if a is Villager and a.village == v and a.alive and a.state != "caged" and a.state != "captive":
+					n += 1
+			if n < 5 and Vector2(player.position.x - v["x"], player.position.z - v["z"]).length() > 60.0:
+				var vl := Villager.new()
+				vl.setup_villager(self, v, v["homePoints"][0])
+				actors.append(vl)
+	for it in world.interactables.duplicate():
+		if it.has("life"):
+			it["life"] -= dt
+			if it["life"] <= 0.0:
+				remove_interactable(it)
+	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+
+func update_fires() -> void:
+	var pp := player.position
+	var near := []
+	for f in world.fires:
+		near.append([f, f.distance_to(pp)])
+	near.sort_custom(func(a, b): return a[1] < b[1])
+	var night_k := 1.0 - sky.daylight * 0.8
+	for i in fire_lights.size():
+		var l: OmniLight3D = fire_lights[i]
+		if i < near.size() and near[i][1] < 90.0:
+			l.position = near[i][0] + Vector3(0, 1.0, 0)
+			l.light_energy = randf_range(2.6, 3.4) * night_k
+		else:
+			l.light_energy = 0.0
+	for n in near:
+		if n[1] < 80.0:
+			fx.campfire(n[0])
+
+# ---------------- цикл ----------------
+func _physics_process(dt: float) -> void:
+	if not running or autotest:
+		return
+	var active := hud.panel == "" or hud.panel == "death"
+	if active:
+		update(dt, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hud.panel == "")
+
+func update(dt: float, input_active: bool) -> void:
+	elapsed += dt
+	var rate := 9.3 / 240.0 if is_night() else 14.7 / 430.0
+	var prev := hour
+	hour += dt * rate
+	if hour >= 24.0:
+		hour -= 24.0
+	if hour >= 6.0 and prev < 6.0:
+		day += 1
+	player.tick(dt, input_active)
+	sky.update(hour)
+	world.update(dt, elapsed, sky.daylight)
+	world.water_mat.set_shader_parameter("sky_color", sky.horizon)
+	world.water_mat.set_shader_parameter("light_k", lerpf(0.25, 1.0, sky.daylight))
+	director(dt)
+	var pp := player.position
+	# расталкивание NPC
+	var n := actors.size()
+	for i in n:
+		var a: Actor = actors[i]
+		if not a.alive:
+			continue
+		for j in range(i + 1, n):
+			var b: Actor = actors[j]
+			if not b.alive:
+				continue
+			var dx := b.position.x - a.position.x
+			var dz := b.position.z - a.position.z
+			var d2 := dx * dx + dz * dz
+			if d2 < 0.56 and d2 > 0.000001:
+				var d := sqrt(d2)
+				var push := (0.75 - d) * 4.0
+				a.sep -= Vector3(dx / d, 0, dz / d) * push
+				b.sep += Vector3(dx / d, 0, dz / d) * push
+		if player.alive:
+			var dx := pp.x - a.position.x
+			var dz := pp.z - a.position.z
+			var d2 := dx * dx + dz * dz
+			if d2 < 0.55 and d2 > 0.000001:
+				var d := sqrt(d2)
+				a.sep -= Vector3(dx / d, 0, dz / d) * (0.74 - d) * 8.0
+	var frame := Engine.get_physics_frames()
+	for i in actors.size():
+		var a: Actor = actors[i]
+		if not is_instance_valid(a) or a.removed:
+			continue
+		var d := a.dist_to(pp)
+		var far := d > 160.0
+		a.visible = not far
+		if far:
+			if (frame + a.id) % 4 != 0:
+				continue
+			a.tick(dt * 4.0, 4.0)
+		else:
+			a.tick(dt, 1.0)
+	update_fires()
+	if hud.panel == "":
+		hud.set_prompt(prompt_for(find_interact()))
+	hud.update_hud(dt)
+	sfx.set_sea(maxf(0.0, 1.0 - maxf(0.0, world.h(pp.x, pp.z)) / 10.0))
+
+# ---------------- автотест (CI) ----------------
+func _log(msg: String) -> void:
+	print("[autotest] " + msg)
+
+func _shot(name: String) -> void:
+	if shots_dir == "" or DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	DirAccess.make_dir_recursive_absolute(shots_dir)
+	img.save_jpg(shots_dir.path_join(name + "_full.jpg"), 0.85)
+	img.resize(640, 360, Image.INTERPOLATE_LANCZOS)
+	img.save_jpg(shots_dir.path_join(name + ".jpg"), 0.7)
+	_log("скриншот " + name)
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+func _look_at(target: Vector3) -> void:
+	var e := player.eye_pos()
+	var d := target - e
+	player.yaw = atan2(-d.x, -d.z)
+	player.pitch = atan2(d.y, Vector2(d.x, d.z).length())
+	player.rotation.y = player.yaw
+	player.camera.rotation.x = player.pitch
+
+func _sim(seconds: float, step: float = 0.05) -> void:
+	var steps := int(seconds / step)
+	var done := 0
+	while done < steps:
+		for k in mini(40, steps - done):
+			update(step, false)
+		done += 40
+		await get_tree().physics_frame
+
+func _run_autotest() -> void:
+	_log("старт, сид %d" % seed_v)
+	var types := []
+	for m in world.monuments:
+		types.append(m["type"])
+	_log("монументы: " + ", ".join(types))
+	_log("NPC: %d, банд: %d, интерактивных объектов: %d" % [actors.size(), gangs.size(), world.interactables.size()])
+	await _frames(10)
+	# стартовый вид у корабля
+	var wreck: Dictionary = world.monuments_of("wreck")[0]
+	_look_at(Vector3(wreck["x"], world.h(wreck["x"], wreck["z"]) + 2.0, wreck["z"]))
+	await _frames(30)
+	await _shot("01_wreck_day")
+	# деревня
+	var vill := world.monuments_of("village")
+	if not vill.is_empty():
+		var v: Dictionary = vill[0]
+		var vp := Vector3(v["x"] + 14.0, 0, v["z"] + 18.0)
+		player.position = Vector3(vp.x, world.h(vp.x, vp.z) + 0.2, vp.z)
+		await _frames(5)
+		_look_at(Vector3(v["x"], world.h(v["x"], v["z"]) + 1.5, v["z"]))
+		await _frames(30)
+		await _shot("02_village")
+	# база бандитов
+	if not base_mon.is_empty():
+		var bp: Vector3 = base_mon["gate"] + Vector3(0, 0, 0)
+		var dirv := (bp - Vector3(base_mon["x"], bp.y, base_mon["z"])).normalized()
+		var cam := bp + dirv * 25.0
+		player.position = Vector3(cam.x, world.h(cam.x, cam.z) + 6.0, cam.z)
+		await _frames(3)
+		_look_at(Vector3(base_mon["x"], base_mon["baseY"] + 1.0, base_mon["z"]))
+		await _frames(20)
+		await _shot("03_bandit_base")
+	# симуляция суток
+	var errors_before := 0
+	player.position = Vector3(wreck["x"], world.h(wreck["x"], wreck["z"]) + 1.0, wreck["z"])
+	player.hp = 100000.0
+	_log("симуляция дня...")
+	await _sim(300.0)
+	_log("час %.1f, день %d, NPC %d, банд %d, статистика %s" % [hour, day, actors.size(), gangs.size(), str(stats)])
+	hour = 21.0
+	_log("симуляция ночи...")
+	await _sim(120.0)
+	var zc := actors.filter(func(a): return a.faction == "zombie" and a.alive).size()
+	_log("ночью зомби: %d, час %.1f" % [zc, hour])
+	player.hp = 100.0
+	_look_at(player.position + Vector3(10, 1, 10))
+	if zc > 0:
+		var z = actors.filter(func(a): return a.faction == "zombie" and a.alive)[0]
+		_look_at(z.position + Vector3(0, 1.4, 0))
+	await _frames(20)
+	await _shot("04_night")
+	hour = 5.4
+	await _sim(60.0)
+	zc = actors.filter(func(a): return a.faction == "zombie" and a.alive).size()
+	_log("после рассвета зомби: %d, час %.1f" % [zc, hour])
+	# торговля и лут
+	var cont = null
+	for it in world.interactables:
+		if it["type"] == "container" and not it["empty"]:
+			cont = it
+			break
+	if cont != null:
+		hud.open_loot(cont)
+		hud.loot_all()
+		hud.close_panel(true)
+	for a in actors:
+		if a is Trader:
+			player.give("scrap", 500, true)
+			hud.open_trade(a)
+			hud.buy("pistol", 1, Items.price_of("pistol"))
+			hud.close_panel(true)
+			break
+	_log("инвентарь: %s, оружие: %s" % [str(player.inv), str(player.weapons)])
+	_log("AUTOTEST OK %d" % errors_before)
+	await _frames(5)
+	get_tree().quit(0)

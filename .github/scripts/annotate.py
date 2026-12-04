@@ -1,0 +1,34 @@
+"""Превращает лог Godot в аннотации GitHub Actions (их можно читать через API без доступа к логам)."""
+import sys
+
+path, title = sys.argv[1], sys.argv[2]
+code = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+try:
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+except FileNotFoundError:
+    lines = []
+
+
+def esc(s):
+    return s.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+
+
+errors, info = [], []
+for i, l in enumerate(lines):
+    low = l.lower()
+    if "script error" in low or "parse error" in low or l.startswith("ERROR") or "shader error" in low or "error:" in low:
+        ctx = " | ".join(x.strip() for x in lines[i:i + 3])
+        if ctx not in errors:
+            errors.append(ctx)
+    elif l.startswith("[autotest]") or "Остров сгенерирован" in l or l.startswith("WARNING"):
+        info.append(l)
+
+chunk = 60
+for k in range(0, min(len(errors), chunk * 6), chunk):
+    print(f"::error title={title} ошибки ({k + 1}-{min(len(errors), k + chunk)} из {len(errors)})::" + esc("\n".join(errors[k:k + chunk]))[:60000])
+if info:
+    print(f"::warning title={title} лог::" + esc("\n".join(info[-80:]))[:60000])
+tail = "\n".join(lines[-25:])
+print(f"::notice title={title} код {code}, хвост лога::" + esc(tail)[:30000])
+if code != 0 or any("parse error" in e.lower() or "script error" in e.lower() for e in errors):
+    sys.exit(1)

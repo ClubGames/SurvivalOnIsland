@@ -1,7 +1,0 @@
-name: probe
-on: [workflow_dispatch, push]
-jobs:
-  probe:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "::warning title=probe::hello $(nproc) cores"

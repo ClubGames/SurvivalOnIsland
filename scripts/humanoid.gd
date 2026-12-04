@@ -1,0 +1,168 @@
+class_name Humanoid
+extends Node3D
+## Процедурная модель человека/зомби из боксов с анимацией в коде. Лицом смотрит в +Z.
+
+var body: Node3D
+var hips: Node3D
+var head_pivot: Node3D
+var arm_l: Node3D
+var arm_r: Node3D
+var leg_l: Node3D
+var leg_r: Node3D
+var weapon: Node3D
+var meshes: Array[MeshInstance3D] = []
+
+const PALETTES := {
+	"villager": {"skin": Color(0.77, 0.55, 0.36), "shirts": [Color(0.85, 0.78, 0.6), Color(0.5, 0.63, 0.72), Color(0.65, 0.77, 0.54), Color(0.85, 0.63, 0.48)], "pants": Color(0.42, 0.35, 0.25)},
+	"trader": {"skin": Color(0.69, 0.48, 0.3), "shirts": [Color(0.35, 0.49, 0.6)], "pants": Color(0.3, 0.24, 0.16)},
+	"bandit": {"skin": Color(0.82, 0.63, 0.48), "shirts": [Color(0.17, 0.17, 0.17), Color(0.23, 0.2, 0.15), Color(0.25, 0.19, 0.19)], "pants": Color(0.16, 0.19, 0.23)},
+	"zombie": {"skin": Color(0.44, 0.56, 0.35), "shirts": [Color(0.35, 0.32, 0.28), Color(0.29, 0.35, 0.42), Color(0.42, 0.29, 0.23), Color(0.47, 0.44, 0.38)], "pants": Color(0.23, 0.23, 0.27)},
+}
+
+func _box(size: Vector3, m: Material, pos: Vector3, parent: Node3D) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = m
+	mi.position = pos
+	parent.add_child(mi)
+	meshes.append(mi)
+	return mi
+
+func _cyl(rt: float, rb: float, h: float, m: Material, pos: Vector3, parent: Node3D, seg: int = 10) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = rt
+	cm.bottom_radius = rb
+	cm.height = h
+	cm.radial_segments = seg
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = m
+	mi.position = pos
+	parent.add_child(mi)
+	meshes.append(mi)
+	return mi
+
+func build(kind: String, weapon_id: String = "") -> Humanoid:
+	var pal: Dictionary = PALETTES[kind]
+	var skin_m := Tex.color_mat(pal["skin"])
+	var shirts: Array = pal["shirts"]
+	var shirt_m := Tex.mat("cloth", shirts[randi() % shirts.size()], false, 1.0)
+	var pants_m := Tex.mat("cloth", pal["pants"], false, 1.0)
+	body = Node3D.new(); add_child(body)
+	hips = Node3D.new(); hips.position.y = 0.95; body.add_child(hips)
+	_box(Vector3(0.5, 0.66, 0.28), shirt_m, Vector3(0, 0.33, 0), hips)
+	head_pivot = Node3D.new(); head_pivot.position.y = 0.7; hips.add_child(head_pivot)
+	_box(Vector3(0.32, 0.34, 0.32), skin_m, Vector3(0, 0.17, 0), head_pivot)
+	var face := MeshInstance3D.new()
+	var q := QuadMesh.new(); q.size = Vector2(0.32, 0.34)
+	face.mesh = q
+	var fm := StandardMaterial3D.new()
+	fm.albedo_texture = Tex.face(kind)
+	fm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	fm.roughness = 0.9
+	face.material_override = fm
+	face.position = Vector3(0, 0.17, 0.162)
+	head_pivot.add_child(face)
+	meshes.append(face)
+
+	arm_l = _make_arm(1.0, shirt_m, skin_m)
+	arm_r = _make_arm(-1.0, shirt_m, skin_m)
+	leg_l = _make_leg(1.0, pants_m)
+	leg_r = _make_leg(-1.0, pants_m)
+
+	match kind:
+		"villager":
+			if randf() < 0.7:
+				var hat := Tex.mat("thatch", Color(1, 0.95, 0.8), false, 1.0)
+				_cyl(0.34, 0.36, 0.03, hat, Vector3(0, 0.35, 0), head_pivot, 12)
+				_cyl(0.0, 0.2, 0.18, hat, Vector3(0, 0.44, 0), head_pivot, 10)
+			else:
+				_box(Vector3(0.34, 0.08, 0.34), Tex.color_mat(Color(0.16, 0.1, 0.06)), Vector3(0, 0.36, 0), head_pivot)
+		"trader":
+			var hat_m := Tex.mat("cloth", Color(0.42, 0.29, 0.16), false, 1.0)
+			_cyl(0.32, 0.32, 0.03, hat_m, Vector3(0, 0.35, 0), head_pivot, 14)
+			_cyl(0.19, 0.2, 0.18, hat_m, Vector3(0, 0.44, 0), head_pivot, 14)
+			_box(Vector3(0.42, 0.5, 0.22), Tex.mat("canvas", Color(0.6, 0.45, 0.25), false, 1.0), Vector3(0, 0.35, -0.25), hips)
+			_box(Vector3(0.52, 0.06, 0.3), Tex.color_mat(Color(0.54, 0.42, 0.23)), Vector3(0, 0.05, 0), hips)
+		"bandit":
+			var red := Tex.mat("cloth", Color(0.56, 0.1, 0.1), false, 1.0)
+			_box(Vector3(0.35, 0.1, 0.35), red, Vector3(0, 0.33, 0), head_pivot)
+			_box(Vector3(0.12, 0.08, 0.2), red, Vector3(0, 0.3, -0.22), head_pivot)
+			_box(Vector3(0.54, 0.08, 0.32), Tex.color_mat(Color(0.23, 0.16, 0.1)), Vector3(0, 0.05, 0), hips)
+			var strap := _box(Vector3(0.08, 0.75, 0.31), Tex.color_mat(Color(0.29, 0.23, 0.16)), Vector3(0, 0.33, 0), hips)
+			strap.rotation.z = 0.7
+		"zombie":
+			_box(Vector3(0.2, 0.15, 0.02), skin_m, Vector3(0.1, 0.2, 0.145), hips)
+			_box(Vector3(0.12, 0.2, 0.02), Tex.color_mat(Color(0.35, 0.1, 0.1)), Vector3(-0.12, 0.45, 0.145), hips)
+
+	if weapon_id != "":
+		weapon = Models.weapon(weapon_id)
+		weapon.position = Vector3(0, -0.62, 0.05)
+		weapon.rotation.x = -PI / 2.0
+		arm_r.add_child(weapon)
+		for c in weapon.find_children("*", "MeshInstance3D", true, false):
+			meshes.append(c)
+	return self
+
+func _make_arm(side: float, shirt_m: Material, skin_m: Material) -> Node3D:
+	var p := Node3D.new()
+	p.position = Vector3(side * 0.33, 0.62, 0)
+	hips.add_child(p)
+	_box(Vector3(0.15, 0.36, 0.15), shirt_m, Vector3(0, -0.16, 0), p)
+	_box(Vector3(0.13, 0.32, 0.13), skin_m, Vector3(0, -0.48, 0), p)
+	return p
+
+func _make_leg(side: float, pants_m: Material) -> Node3D:
+	var p := Node3D.new()
+	p.position = Vector3(side * 0.13, 0.95, 0)
+	body.add_child(p)
+	_box(Vector3(0.19, 0.88, 0.2), pants_m, Vector3(0, -0.44, 0), p)
+	_box(Vector3(0.2, 0.1, 0.3), Tex.color_mat(Color(0.16, 0.12, 0.09)), Vector3(0, -0.88, 0.04), p)
+	return p
+
+## Анимация: phase — фаза шага, speed — скорость, pose — normal/zombie/captive/sit, attack 0..1, dead 0..1+
+func animate(phase: float, speed: float, pose: String, attack: float, dead: float, aim: bool) -> void:
+	var k := minf(1.0, speed / 3.0)
+	var sw := sin(phase) * k * 0.8
+	leg_l.rotation.x = sw
+	leg_r.rotation.x = -sw
+	hips.position.y = 0.95 + absf(cos(phase)) * k * 0.05
+	hips.rotation = Vector3.ZERO
+	head_pivot.rotation = Vector3.ZERO
+	match pose:
+		"zombie":
+			arm_l.rotation = Vector3(-1.45 + sin(phase * 0.5) * 0.15, 0, 0.1)
+			arm_r.rotation = Vector3(-1.35 - sin(phase * 0.5) * 0.15 - attack * 0.8, 0, -0.1)
+			head_pivot.rotation.z = sin(phase * 0.3) * 0.2
+			hips.rotation.x = 0.15
+		"captive":
+			arm_l.rotation = Vector3(0.5, 0, -0.35)
+			arm_r.rotation = Vector3(0.5, 0, 0.35)
+			hips.rotation.x = 0.2
+			head_pivot.rotation.x = 0.35
+		"sit":
+			leg_l.rotation.x = -1.4
+			leg_r.rotation.x = -1.4
+			hips.position.y = 0.45
+			arm_l.rotation = Vector3(0.5, 0, -0.35)
+			arm_r.rotation = Vector3(0.5, 0, 0.35)
+			head_pivot.rotation.x = 0.4
+		_:
+			arm_l.rotation = Vector3(-sw * 0.8, 0, 0.05)
+			if aim:
+				arm_r.rotation = Vector3(-1.5, 0, 0)
+				arm_l.rotation = Vector3(-1.3, 0, -0.5)
+			else:
+				arm_r.rotation = Vector3(sw * 0.8 - attack * 2.2, 0, -0.05)
+	if dead > 0.0:
+		var t := minf(1.0, dead * 2.5)
+		body.rotation.x = -t * PI / 2.0
+		body.position.y = t * 0.15
+
+func set_overlay(m: Material) -> void:
+	for mi in meshes:
+		if is_instance_valid(mi):
+			mi.material_overlay = m
