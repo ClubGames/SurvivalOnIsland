@@ -874,6 +874,8 @@ func open_panel(name: String) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_prompt("")
 	crosshair.visible = false
+	if name != "menu" and is_instance_valid(game.player):
+		update_hud(0.0)
 
 func close_panel(force: bool = false) -> void:
 	if panel == "death" and not force:
@@ -902,9 +904,14 @@ void fragment(){
 	// тёплое зарево у горизонта справа
 	c += vec3(0.45, 0.2, 0.05) * pow(max(0.0, 1.0 - distance(uv, vec2(0.78, 0.72)) * 1.6), 3.0) * 0.6;
 	// звёзды
-	vec2 g = floor(uv * vec2(160.0, 90.0));
-	float st = step(0.996, hash(g)) * (1.0 - uv.y) * (0.5 + 0.5 * sin(TIME * 2.0 + hash(g) * 30.0));
-	c += vec3(st) * 0.8;
+	vec2 gp = uv * vec2(120.0, 67.5);
+	vec2 g = floor(gp);
+	vec2 off = vec2(hash(g + 3.1), hash(g + 7.7)) * 0.6 + 0.2;
+	float d = length(fract(gp) - off);
+	float on = step(0.985, hash(g));
+	float tw = 0.55 + 0.45 * sin(TIME * (1.0 + hash(g + 1.3) * 2.0) + hash(g) * 30.0);
+	float st = on * smoothstep(0.09, 0.0, d) * tw * smoothstep(0.75, 0.1, uv.y) * (0.35 + 0.65 * hash(g + 9.4));
+	c += vec3(0.9, 0.95, 1.0) * st;
 	// силуэт острова
 	float x = uv.x;
 	float h = 0.74 - 0.10 * exp(-pow((x - 0.7) * 4.0, 2.0)) - 0.05 * exp(-pow((x - 0.88) * 7.0, 2.0)) + 0.01 * sin(x * 40.0);
@@ -1401,6 +1408,7 @@ func refresh_trade() -> void:
 	if trade_sell.get_child_count() == 0:
 		trade_sell.add_child(_label("Нечего продать", 15, C_DIM))
 	trade_scrap.text = str(p.count("scrap"))
+	update_hud(0.0)
 
 func buy(id: String, n: int, price: int) -> void:
 	var p = game.player
