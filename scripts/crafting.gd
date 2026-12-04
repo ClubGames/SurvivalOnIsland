@@ -36,6 +36,8 @@ const RECIPES := {
 	"furnace": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"stones": 200, "wood": 50, "cloth": 10}},
 	"door_wood": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"wood": 300}},
 	"lock": {"cat": "deploy", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 75}},
+	"sleeping_bag": {"cat": "deploy", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"cloth": 30}},
+	"bed": {"cat": "deploy", "out": 1, "time": 15.0, "wb": 1, "bp": 0, "cost": {"cloth": 40, "wood": 150, "metal_frag": 50}},
 	"workbench1": {"cat": "deploy", "out": 1, "time": 15.0, "wb": 0, "bp": 0, "cost": {"wood": 200, "stones": 100, "scrap": 30}},
 	"workbench2": {"cat": "deploy", "out": 1, "time": 30.0, "wb": 1, "bp": 0, "cost": {"metal_frag": 250, "wood": 200, "scrap": 150}},
 	"rope": {"cat": "resources", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"cloth": 10}},

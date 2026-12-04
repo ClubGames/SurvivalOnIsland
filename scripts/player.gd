@@ -343,7 +343,9 @@ func press_fire() -> void:
 	fire_latch = true
 
 # ---------------- обновление ----------------
-func tick(dt: float, active: bool) -> void:
+## active — управление боем/взглядом (мышь захвачена, окон нет); move_ok — можно ходить (в т.ч. с открытым инвентарём)
+func tick(dt: float, active: bool, move_ok: bool = false) -> void:
+	var walk := active or move_ok
 	if not alive:
 		return
 	var g = game
@@ -361,12 +363,12 @@ func tick(dt: float, active: bool) -> void:
 	# --- движение ---
 	var fx := 0.0
 	var fz := 0.0
-	if active:
+	if walk:
 		fz = Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 		fx = Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
-	crouching = active and Input.is_action_pressed("crouch") and not swimming
+	crouching = walk and Input.is_action_pressed("crouch") and not swimming
 	var moving := absf(fx) > 0.01 or absf(fz) > 0.01
-	var sprint := active and Input.is_action_pressed("sprint") and moving and fz > 0.0 and stamina > 1.0 and not crouching
+	var sprint := walk and Input.is_action_pressed("sprint") and moving and fz > 0.0 and stamina > 1.0 and not crouching
 	var speed := 2.6 if swimming else (2.2 if crouching else (7.2 if sprint else 4.4))
 	if sprint:
 		stamina = maxf(0.0, stamina - dt * 16.0)
@@ -398,7 +400,7 @@ func tick(dt: float, active: bool) -> void:
 	else:
 		if is_on_floor():
 			vy = minf(vy, 0.0)
-			if active and Input.is_action_just_pressed("jump") and stamina > 5.0:
+			if walk and Input.is_action_just_pressed("jump") and stamina > 5.0:
 				vy = 6.2
 				stamina -= 5.0
 		else:

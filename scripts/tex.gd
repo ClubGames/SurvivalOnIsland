@@ -1,6 +1,6 @@
 class_name Tex
 extends RefCounted
-## Процедурные текстуры и материалы — генерируются в коде, без файлов
+## Текстуры и материалы: файлы из assets/textures (если есть), иначе процедурные — генерируются в коде
 
 static var _tex := {}
 static var _mats := {}
@@ -152,6 +152,61 @@ static func _finish(name: String, img: Image, normal_strength: float = 0.0) -> D
 	_tex[name] = res
 	return res
 
+## Сгенерированные текстуры-файлы (assets/textures/<имя>.jpg и <имя>_n.jpg — нормали), см. art/build_textures.py.
+## Если файла нет — текстура рисуется процедурно, как раньше.
+const FILE_DIR := "res://assets/textures/"
+## Максимальный размер файловых текстур (на «низком» качестве — 512)
+static var max_size := 1024
+
+static func _load_img(path: String) -> Image:
+	if not ResourceLoader.exists(path):
+		return null
+	var t := load(path) as Texture2D
+	if t == null:
+		return null
+	var img := t.get_image()
+	if img == null or img.is_empty():
+		return null
+	if img.is_compressed():
+		img.decompress()
+	if img.has_mipmaps():
+		img.clear_mipmaps()
+	img.convert(Image.FORMAT_RGB8)
+	if img.get_width() > max_size:
+		img.resize(max_size, max_size, Image.INTERPOLATE_LANCZOS)
+	img.generate_mipmaps()
+	return img
+
+static func _file_tex(name: String) -> Dictionary:
+	var img := _load_img(FILE_DIR + name + ".jpg")
+	if img == null:
+		return {}
+	var res := {"albedo": ImageTexture.create_from_image(img), "file": true}
+	var nimg := _load_img(FILE_DIR + name + "_n.jpg")
+	if nimg != null:
+		res["normal"] = ImageTexture.create_from_image(nimg)
+	return res
+
+## Средний цвет текстуры в линейном пространстве (для шейдера рельефа: текстура / средний = детали)
+static func mean_linear(name: String) -> Vector3:
+	var t: Texture2D = get_tex(name)["albedo"]
+	var img := t.get_image()
+	if img == null or img.is_empty():
+		return Vector3(0.5, 0.5, 0.5)
+	img = img.duplicate() as Image
+	if img.is_compressed():
+		img.decompress()
+	if img.has_mipmaps():
+		img.clear_mipmaps()
+	img.convert(Image.FORMAT_RGB8)
+	img.resize(16, 16, Image.INTERPOLATE_BILINEAR)
+	var acc := Vector3.ZERO
+	for y in 16:
+		for x in 16:
+			var c := img.get_pixel(x, y).srgb_to_linear()
+			acc += Vector3(c.r, c.g, c.b)
+	return acc / 256.0
+
 const TEX_PARAMS := {
 	"grass": [256, 0.03, 11, 2.0], "sand": [256, 0.05, 12, 1.5], "rock": [256, 0.02, 13, 6.0], "bark": [128, 0.04, 14, 5.0],
 	"planks": [256, 0.02, 15, 3.0], "crate": [128, 0.04, 16, 3.0], "military": [128, 0.05, 17, 2.0], "rust": [256, 0.03, 18, 4.0],
@@ -163,6 +218,10 @@ const TEX_PARAMS := {
 static func get_tex(name: String) -> Dictionary:
 	if _tex.has(name):
 		return _tex[name]
+	var from_file := _file_tex(name)
+	if not from_file.is_empty():
+		_tex[name] = from_file
+		return from_file
 	if not TEX_PARAMS.has(name):
 		var bad := Image.create(8, 8, false, Image.FORMAT_RGBA8)
 		bad.fill(Color.MAGENTA)

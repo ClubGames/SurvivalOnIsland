@@ -181,7 +181,7 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 	var deps: Array = []
 	for dp in g.deploys:
 		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
-			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1))})
+			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1)), "owner": String(dp.get("owner", ""))})
 	d["deploys"] = deps
 	var blds: Array = []
 	for b in g.builds:
@@ -317,6 +317,7 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 	# постройки
 	for dd in d.get("deploys", []):
 		var dp: Dictionary = g.spawn_deploy_local(String(dd["kind"]), dd["pos"], float(dd["rot"]), int(dd.get("nid", -1)) if use_nid else -1)
+		dp["owner"] = String(dd.get("owner", ""))
 		if dp.has("items"):
 			dp["items"] = Inv.copy(dd["items"])
 		if dp.has("t"):

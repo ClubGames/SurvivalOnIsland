@@ -17,6 +17,13 @@ var font: Font             # для рисования на карте/комп�
 
 # ---- HUD
 var prompt_box: HBoxContainer
+# полоска здоровья того, на что смотрит игрок (постройка, NPC, глыба)
+var target_box: PanelContainer
+var target_name: Label
+var target_val: Label
+var target_bar: ProgressBar
+var target_fill: StyleBoxFlat
+var _target_key := ""
 var prompt_key: PanelContainer
 var prompt_lbl: Label
 var msg_box: VBoxContainer
@@ -96,6 +103,8 @@ var pause_btns := {}
 var pause_net_lbl: Label
 var pause_host_btn: Button
 var death_btns := {}
+var death_spawns: VBoxContainer   # кнопки «Очнуться: спальник / кровать»
+var _death_spawn_t := 0.0
 var net_lbl: Label
 var _net_lbl_t := 0.0
 
@@ -646,6 +655,62 @@ func _build_hud() -> void:
 	reload_bar.add_theme_stylebox_override("fill", _sb(C_ACC, 2, Color.TRANSPARENT, 0, 0))
 	reload_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ammo_box.add_child(reload_bar)
+	_build_target_box()
+
+func _build_target_box() -> void:
+	target_box = PanelContainer.new()
+	target_box.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.06, 0.07, 0.62), 8, Color(1, 1, 1, 0.08), 1, 8))
+	target_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	target_box.position = Vector2(-160, 66)
+	target_box.custom_minimum_size = Vector2(320, 0)
+	target_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_box.visible = false
+	hud_root.add_child(target_box)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_box.add_child(vb)
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(hb)
+	target_name = _label("", 15, C_TEXT, f_bold, true)
+	target_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	target_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	target_name.custom_minimum_size = Vector2(120, 0)
+	hb.add_child(target_name)
+	target_val = _label("", 14, C_DIM, f_bold, true)
+	hb.add_child(target_val)
+	target_bar = ProgressBar.new()
+	target_bar.show_percentage = false
+	target_bar.custom_minimum_size = Vector2(0, 7)
+	target_bar.max_value = 1.0
+	target_bar.step = 0.0
+	target_bar.add_theme_stylebox_override("background", _sb(Color(1, 1, 1, 0.12), 3, Color.TRANSPARENT, 0, 0))
+	target_fill = _sb(Color(0.45, 0.8, 0.35), 3, Color.TRANSPARENT, 0, 0)
+	target_bar.add_theme_stylebox_override("fill", target_fill)
+	target_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(target_bar)
+
+## Показать здоровье цели: name — пусто, чтобы скрыть; mx <= 0 — без полоски (только имя)
+func set_target(nm: String, hp: float = 0.0, mx: float = 0.0, unit: String = "") -> void:
+	if target_box == null:
+		return
+	var key := "%s|%d|%d|%s" % [nm, int(ceil(hp)), int(mx), unit]
+	if key == _target_key:
+		return
+	_target_key = key
+	target_box.visible = nm != ""
+	if nm == "":
+		return
+	target_name.text = nm
+	var has_bar := mx > 0.0
+	target_bar.visible = has_bar
+	target_val.visible = has_bar
+	if has_bar:
+		var k := clampf(hp / mx, 0.0, 1.0)
+		target_bar.value = k
+		target_val.text = "%d / %d%s" % [int(ceil(hp)), int(mx), (" " + unit) if unit != "" else ""]
+		target_fill.bg_color = Color(0.86, 0.25, 0.2) if k < 0.3 else (Color(0.93, 0.72, 0.25) if k < 0.6 else Color(0.45, 0.8, 0.35))
 
 func _draw_crosshair() -> void:
 	var p = game.player
@@ -923,6 +988,11 @@ func _update_hud_queue() -> void:
 func update_hud(dt: float) -> void:
 	var p = game.player
 	pulse += dt
+	if panel == "death":
+		_death_spawn_t -= dt
+		if _death_spawn_t <= 0.0:
+			_death_spawn_t = 0.25
+			_tick_death_spawns()
 	var vals := {"hp": float(p.hp), "food": float(p.food), "water": float(p.water), "stamina": float(p.stamina)}
 	for k in bars:
 		var b: Dictionary = bars[k]
@@ -1063,6 +1133,8 @@ func close_panel(force: bool = false) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 # ---------------- главное меню ----------------
+const MENU_CARD_W := 520
+
 func _build_menu() -> void:
 	var s := _screen("menu", 0.0)
 	var bg := ColorRect.new()
@@ -1144,9 +1216,16 @@ void fragment(){
 	s.add_child(ver)
 
 	# правые карточки: новая игра / настройки / управление
-	var holder := Control.new()
-	holder.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	holder.position = Vector2(-640, -250)
+	# колонка у правого края на всю высоту экрана; карточка центрируется в ней по вертикали и не выходит за экран
+	var holder := CenterContainer.new()
+	holder.anchor_left = 1.0
+	holder.anchor_right = 1.0
+	holder.anchor_top = 0.0
+	holder.anchor_bottom = 1.0
+	holder.offset_left = -MENU_CARD_W - 150
+	holder.offset_right = -70
+	holder.offset_top = 40
+	holder.offset_bottom = -40
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	s.add_child(holder)
 
@@ -1176,9 +1255,12 @@ void fragment(){
 	cn.add_child(start)
 
 	var cl := _menu_card_panel(holder, "load", "Сохранения")
-	cl.add_child(_label("Сохранений может быть сколько угодно. Автосохранение пишет в сохранение текущей партии.", 14, C_DIM))
+	var ld := _label("Сохранений может быть сколько угодно. Автосохранение пишет в сохранение текущей партии.", 14, C_DIM)
+	ld.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ld.custom_minimum_size = Vector2(MENU_CARD_W - 40, 0)
+	cl.add_child(ld)
 	var lsc := ScrollContainer.new()
-	lsc.custom_minimum_size = Vector2(0, 430)
+	lsc.custom_minimum_size = Vector2(MENU_CARD_W - 40, 400)
 	lsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	cl.add_child(lsc)
 	menu_saves_list = VBoxContainer.new()
@@ -1241,7 +1323,8 @@ func _keycap(t: String) -> Control:
 
 func _menu_card_panel(holder: Control, id: String, title: String) -> VBoxContainer:
 	var pc := PanelContainer.new()
-	pc.custom_minimum_size = Vector2(500, 0)
+	pc.custom_minimum_size = Vector2(MENU_CARD_W, 0)
+	pc.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	holder.add_child(pc)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 14)
@@ -1686,6 +1769,9 @@ func _build_death() -> void:
 	death_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(death_stats)
 	vb.add_child(_gap(16))
+	death_spawns = VBoxContainer.new()
+	death_spawns.add_theme_constant_override("separation", 8)
+	vb.add_child(death_spawns)
 	death_btns["respawn"] = _button("Очнуться на берегу", Callable(game, "respawn_net"), 19, "Primary")
 	vb.add_child(death_btns["respawn"])
 	death_load = _button("Загрузить последнее сохранение", Callable(game, "continue_game"), 19, "Primary")
@@ -1699,6 +1785,7 @@ func _build_death() -> void:
 
 ## Экран смерти: в сетевой игре — возрождение вместо загрузки
 func refresh_death() -> void:
+	_fill_death_spawns()
 	var on: bool = game.net.mode != ""
 	(death_btns["respawn"] as Control).visible = on
 	(death_btns["saves"] as Control).visible = not on
@@ -1706,6 +1793,43 @@ func refresh_death() -> void:
 	if on and death_load:
 		death_load.visible = false
 	(death_btns["menu"] as Button).text = ("Отключиться и выйти в меню" if game.net.mode == "client" else "Закрыть сервер и выйти в меню") if on else "В главное меню"
+
+## Экран смерти: по кнопке на каждое своё спальное место (ближние к месту гибели — выше)
+func _fill_death_spawns() -> void:
+	if death_spawns == null:
+		return
+	for c in death_spawns.get_children():
+		death_spawns.remove_child(c)
+		c.queue_free()
+	var pts: Array = game.spawn_points()
+	for sp in pts.slice(0, 5):
+		var b := _button("", Callable(game, "respawn_at").bind(int(sp["nid"])), 19, "Primary")
+		b.set_meta("nid", int(sp["nid"]))
+		if Icons.has(String(sp.get("kind", ""))):
+			Icons.set_button(b, String(sp["kind"]), 26)
+		death_spawns.add_child(b)
+	death_spawns.visible = not pts.is_empty()
+	_tick_death_spawns()
+
+func _tick_death_spawns() -> void:
+	if death_spawns == null or not death_spawns.visible:
+		return
+	var by_nid := {}
+	for sp in game.spawn_points():
+		by_nid[int(sp["nid"])] = sp
+	for c in death_spawns.get_children():
+		var b := c as Button
+		if b == null:
+			continue
+		var sp: Dictionary = by_nid.get(int(b.get_meta("nid")), {})
+		if sp.is_empty():
+			b.disabled = true
+			b.text = "Спальное место пропало"
+			continue
+		var left := float(sp["left"])
+		b.disabled = left > 0.0
+		var where := "%d м от места гибели" % int(sp["dist"])
+		b.text = ("Очнуться: %s · %s" % [String(sp["name"]).to_lower(), where]) if left <= 0.0 else ("%s · через %d с" % [String(sp["name"]), ceili(left)])
 
 ## Кнопки «Продолжить» в меню и «Загрузить» на экране смерти видны, только если есть сохранение
 func refresh_save_info() -> void:

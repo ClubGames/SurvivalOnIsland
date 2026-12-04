@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 1
+const PROTO := 2
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -484,6 +484,9 @@ func _sync_actors() -> void:
 	if not gone.is_empty():
 		_to_ready("h_despawn", [gone])
 
+## Снимок NPC: id, x, y, z, поворот, скорость, сдвиг по высоте, удар, флаги, поза, доля здоровья
+const SNAP_STRIDE := 11
+
 func _send_snaps() -> void:
 	var has_ready := false
 	for pid in players:
@@ -497,7 +500,7 @@ func _send_snaps() -> void:
 			continue
 		var pi_: int = Actor.POSES.find(a.pose)
 		arr.append_array(PackedFloat32Array([float(a.id), a.position.x, a.position.y, a.position.z, a.rotation.y, float(a.speed_now),
-			float(a.y_offset), float(a.attack_anim), float(a.net_flags()), float(maxi(0, pi_))]))
+			float(a.y_offset), float(a.attack_anim), float(a.net_flags()), float(maxi(0, pi_)), clampf(float(a.hp) / maxf(1.0, float(a.max_hp)), 0.0, 1.0)]))
 	_to_ready("h_snap", [float(game.hour), int(game.day), arr])
 
 @rpc("authority", "call_remote", "reliable")
@@ -576,11 +579,12 @@ func h_snap(hour: float, day: int, arr: PackedFloat32Array) -> void:
 	game.day = day
 	var n := arr.size()
 	var i := 0
-	while i + 9 < n:
+	while i + SNAP_STRIDE - 1 < n:
 		var a = client_actors.get(int(arr[i]))
 		if a != null and is_instance_valid(a) and not a.removed:
 			a.net_apply(Vector3(arr[i + 1], arr[i + 2], arr[i + 3]), arr[i + 4], arr[i + 5], arr[i + 6], arr[i + 7], int(arr[i + 8]), int(arr[i + 9]))
-		i += 10
+			a.hp = arr[i + 10] * float(a.max_hp)   # здоровье — долей, чтобы показывать полоску над NPC
+		i += SNAP_STRIDE
 
 # --- эффекты и звуки NPC у клиентов ---
 const FX_OK := ["blood", "flash", "tracer", "impact", "dirt"]
@@ -771,13 +775,14 @@ func on_new_deploy(dp: Dictionary) -> void:
 	if mode != "host":
 		return
 	_to_ready("h_deploy", [{"nid": int(dp["nid"]), "kind": String(dp["kind"]), "pos": dp["base"], "rot": float(dp["rot"]),
-		"items": Inv.copy(dp["items"]) if dp.has("items") else [], "lit": bool(dp.get("lit", false))}])
+		"items": Inv.copy(dp["items"]) if dp.has("items") else [], "lit": bool(dp.get("lit", false)), "owner": String(dp.get("owner", ""))}])
 
 @rpc("authority", "call_remote", "reliable")
 func h_deploy(d: Dictionary) -> void:
 	if game.world == null or not find_it(int(d["nid"])).is_empty():
 		return
 	var dp: Dictionary = game.spawn_deploy_local(String(d["kind"]), d["pos"], float(d["rot"]), int(d["nid"]))
+	dp["owner"] = String(d.get("owner", ""))
 	if dp.has("items") and not (d["items"] as Array).is_empty():
 		dp["items"] = Inv.copy(d["items"])
 	if bool(d.get("lit", false)):
@@ -922,7 +927,9 @@ func c_deploy(kind: String, pos: Vector3, rot: float) -> void:
 	if mode != "host" or not Deploy.SIZES.has(kind):
 		return
 	var s := multiplayer.get_remote_sender_id()
-	if not game.place_deploy(kind, pos, rot, true):
+	var pp = puppets.get(s)
+	var who: String = String(pp.display_name) if pp != null and is_instance_valid(pp) else "?"
+	if not game.place_deploy(kind, pos, rot, true, who):
 		rpc_id(s, "h_got", {kind: 1}, "")
 		rpc_id(s, "h_msg", "Здесь уже нельзя поставить — место заняли", "warn")
 

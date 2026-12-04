@@ -19,13 +19,15 @@ func _init(parent: Node, quality: String) -> void:
 	sky_mat.shader = load("res://shaders/sky.gdshader")
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
-	sky.process_mode = Sky.PROCESS_MODE_QUALITY
-	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	# небо меняется каждый кадр (облака, время суток) — отражения и окружающий свет обновляются постепенно
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	sky.radiance_size = Sky.RADIANCE_SIZE_128 if quality == "high" else Sky.RADIANCE_SIZE_64
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	# окружающий свет — частично от неба (тени голубоватые, на закате тёплые), отражения неба на гладких поверхностях
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY if quality != "low" else Environment.AMBIENT_SOURCE_COLOR
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if quality != "low" else Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.0
 	env.tonemap_white = 6.0
@@ -33,15 +35,24 @@ func _init(parent: Node, quality: String) -> void:
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_curve = 1.2
 	env.fog_sky_affect = 0.0
+	# воздушная перспектива: дальние горы растворяются в цвете неба, а не в сером тумане
+	env.fog_aerial_perspective = 0.55
+	env.fog_sun_scatter = 0.25
 	env.glow_enabled = quality != "low"
 	env.glow_intensity = 0.6
 	env.glow_bloom = 0.05
 	env.glow_hdr_threshold = 1.2
-	env.ssao_enabled = quality == "high"
+	env.ssao_enabled = quality != "low"
 	env.ssao_radius = 1.5
-	env.ssao_intensity = 1.5
+	env.ssao_intensity = 1.6 if quality == "high" else 1.2
+	env.ssao_light_affect = 0.15
+	# отражённый свет между поверхностями (SSIL) — только на высоком качестве
+	env.ssil_enabled = quality == "high"
+	env.ssil_radius = 4.0
+	env.ssil_intensity = 0.8
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.1
+	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.06
 	var we := WorldEnvironment.new()
 	we.environment = env
 	parent.add_child(we)
@@ -53,6 +64,8 @@ func _init(parent: Node, quality: String) -> void:
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
 	sun.shadow_blur = 1.0
+	# мягкие тени (полутень растёт с расстоянием до предмета)
+	sun.light_angular_distance = 0.6 if quality == "high" else 0.0
 	parent.add_child(sun)
 
 static func sstep(a: float, b: float, x: float) -> float:
@@ -95,4 +108,9 @@ func update(hour: float) -> void:
 		sun.light_color = Color(0.55, 0.65, 0.95)
 	env.ambient_light_color = Color(lerpf(0.3, 0.7, day), lerpf(0.36, 0.78, day), lerpf(0.6, 0.92, day))
 	env.ambient_light_energy = lerpf(0.45, 0.85, day)
-	env.ambient_light_sky_contribution = 0.0
+	env.ambient_light_sky_contribution = 0.55
+	# облака: днём белые с серо-голубой тенью, на закате розово-оранжевые, ночью тёмные
+	var cl := Color(0.09, 0.1, 0.14).lerp(Color(1.0, 0.98, 0.95), day).lerp(Color(1.0, 0.62, 0.4), dusk * 0.7)
+	var cs := Color(0.03, 0.035, 0.05).lerp(Color(0.55, 0.6, 0.68), day).lerp(Color(0.42, 0.3, 0.36), dusk * 0.6)
+	sky_mat.set_shader_parameter("cloud_light", cl)
+	sky_mat.set_shader_parameter("cloud_shade", cs)

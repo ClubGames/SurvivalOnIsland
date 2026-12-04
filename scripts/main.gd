@@ -36,10 +36,13 @@ var deploys: Array = []       # постройки игрока (ящики, п�
 var builds: Array = []        # детали домов (Building): фундаменты, стены, двери…
 var markers: Array = []       # метки игрока на карте (MarkerUI)
 var net: Net                  # сетевая игра по локальной сети
+var spawn_cool := {}         # nid спального места -> elapsed, когда на нём снова можно возродиться
+var npc_doors: Array = []     # двери, открытые NPC: [запись, когда закрыть]
 var next_nid := 1000000       # номера сумок и построек (совпадают у всех игроков сетевой игры)
 var client_world := false     # мир получен от хозяина (NPC — марионетки), даже если связь уже закрыта
 var net_test := ""            # автотест сети: "host" или "client"
-const LIVE_PANELS := ["", "death"]   # окна, при которых мир не останавливается; в сетевой игре мир идёт всегда
+const LIVE_PANELS := ["", "death", "inventory", "craft"]   # окна, при которых мир не останавливается; в сетевой игре мир идёт всегда
+const WALK_PANELS := ["", "inventory", "craft"]   # окна, в которых персонаж может ходить
 const CRAFT_PANELS := ["inventory", "craft"]   # на паузе в этих окнах продолжается только крафт и печи
 var _menu_loading := false
 
@@ -150,6 +153,7 @@ func save_settings() -> void:
 
 func _apply_quality() -> void:
 	var vp := get_viewport()
+	Tex.max_size = 512 if settings["quality"] == "low" else 1024
 	match settings["quality"]:
 		"low":
 			vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -482,6 +486,8 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	deploys.clear()
 	builds.clear()
 	markers.clear()
+	spawn_cool.clear()
+	npc_doors.clear()
 	seed_v = sd
 	_apply_quality()
 	game3d = Node3D.new()
@@ -997,6 +1003,22 @@ func on_player_death() -> void:
 
 ## Гибель в сетевой игре: все вещи остаются в рюкзаке на месте смерти (их может забрать кто угодно)
 func _net_death() -> void:
+	_drop_all_to_bag("Рюкзак: %s" % net.my_name)
+	var who := player.last_attacker
+	if who != "":
+		net.announce("%s погиб (%s)" % [net.my_name, who], "warn")
+	else:
+		net.announce("%s погиб" % net.my_name, "warn")
+	net.send_stash()
+	var me := player
+	await get_tree().create_timer(1.2).timeout
+	if player == null or player != me or player.alive:
+		return
+	hud.death_stats.text = "Ваши вещи остались в рюкзаке на месте гибели — успейте забрать их, пока это не сделал кто-то другой."
+	hud.open_panel("death")
+
+## Все вещи игрока — в рюкзак на месте гибели
+func _drop_all_to_bag(nm: String) -> Dictionary:
 	var all: Array = []
 	for arr in [player.belt, player.main, player.wear]:
 		for st in arr:
@@ -1010,20 +1032,82 @@ func _net_death() -> void:
 	player.wear = Inv.make(3)
 	player.queue.clear()
 	player.changed()
-	if not all.is_empty():
-		drop_bag(player.position, bag_items, "Рюкзак: %s" % net.my_name)
-	var who := player.last_attacker
-	if who != "":
-		net.announce("%s погиб (%s)" % [net.my_name, who], "warn")
-	else:
-		net.announce("%s погиб" % net.my_name, "warn")
-	net.send_stash()
-	var me := player
-	await get_tree().create_timer(1.2).timeout
-	if player == null or player != me or player.alive:
+	if all.is_empty():
+		return {}
+	return drop_bag(player.position, bag_items, nm)
+
+## Спальное место принадлежит этому игроку (в одиночной игре — все)
+func owns_spawn(d: Dictionary) -> bool:
+	if net.mode == "":
+		return true
+	var o := String(d.get("owner", ""))
+	return o == "" or o == net.my_name
+
+## Спальные места, на которых можно возродиться: [{nid, name, dist, left}], ближние к месту гибели — первыми
+func spawn_points() -> Array:
+	var res: Array = []
+	if player == null:
+		return res
+	for d in deploys:
+		if not Deploy.is_spawn(String(d["kind"])) or not owns_spawn(d):
+			continue
+		var nid := int(d.get("nid", -1))
+		res.append({"nid": nid, "kind": String(d["kind"]), "name": String(d["name"]), "dist": (d["base"] as Vector3).distance_to(player.position),
+			"left": maxf(0.0, float(spawn_cool.get(nid, 0.0)) - elapsed)})
+	res.sort_custom(func(a, b): return float(a["dist"]) < float(b["dist"]))
+	return res
+
+## Возрождение на спальнике или кровати. В одиночной игре вещи остаются в рюкзаке на месте гибели
+func respawn_at(nid: int) -> void:
+	if player == null or player.alive:
 		return
-	hud.death_stats.text = "Ваши вещи остались в рюкзаке на месте гибели — успейте забрать их, пока это не сделал кто-то другой."
-	hud.open_panel("death")
+	var d: Dictionary = {}
+	for dd in deploys:
+		if int(dd.get("nid", -1)) == nid and Deploy.is_spawn(String(dd["kind"])) and owns_spawn(dd):
+			d = dd
+			break
+	if d.is_empty():
+		hud.message("Этого спального места больше нет", "warn")
+		hud.refresh_death()
+		return
+	if float(spawn_cool.get(nid, 0.0)) > elapsed:
+		return
+	var kind := String(d["kind"])
+	if net.mode == "":
+		var bag := _drop_all_to_bag("Рюкзак")
+		if not bag.is_empty():
+			bag["life"] = 900.0
+	var base: Vector3 = d["base"]
+	var rot := float(d["rot"])
+	# встаём рядом со спальным местом (сбоку), а не внутри него
+	var side := Vector3(sin(rot), 0, cos(rot)) * ((Deploy.SIZES[kind] as Vector3).z * 0.5 + 0.45)
+	var pos := base + side
+	var hit := _ray(pos + Vector3(0, 2.0, 0), pos + Vector3(0, -2.0, 0), 1)
+	pos.y = (hit["position"].y if not hit.is_empty() else maxf(base.y, world.h(pos.x, pos.z))) + 0.3
+	spawn_cool[nid] = elapsed + float(Deploy.SPAWN_COOL[kind])
+	_revive(pos)
+	player.yaw = rot + PI
+	hud.message("Вы проснулись: %s. Ваши вещи остались в рюкзаке там, где вы погибли." % String(d["name"]).to_lower(), "info")
+
+## Оживить игрока в точке: немного здоровья, булыжник и бинт
+func _revive(pos: Vector3) -> void:
+	player.position = pos
+	player.velocity = Vector3.ZERO
+	player.alive = true
+	player.hp = 60.0
+	player.food = maxf(player.food, 50.0)
+	player.water = maxf(player.water, 50.0)
+	player.stamina = 100.0
+	player.last_attacker = ""
+	player.give("rock", 1, true)
+	player.give("bandage", 1, true)
+	player.sel = 0
+	player.changed()
+	hud.close_panel(true)
+	if not autotest:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if net.mode != "":
+		net.send_stash()
 
 ## Возрождение в сетевой игре: случайный берег, с собой только булыжник и бинт
 func respawn_net() -> void:
@@ -1045,22 +1129,8 @@ func respawn_net() -> void:
 		var wreck: Dictionary = world.monuments_of("wreck")[0]
 		var sp: Vector3 = wreck.get("spawn", Vector3(wreck["x"], 2, wreck["z"]))
 		pos = Vector3(sp.x, world.h(sp.x, sp.z) + 0.3, sp.z)
-	player.position = pos
-	player.velocity = Vector3.ZERO
-	player.alive = true
-	player.hp = 60.0
-	player.food = maxf(player.food, 50.0)
-	player.water = maxf(player.water, 50.0)
-	player.stamina = 100.0
-	player.last_attacker = ""
-	player.give("rock", 1, true)
-	player.give("bandage", 1, true)
-	player.sel = 0
-	player.changed()
-	hud.close_panel(true)
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_revive(pos)
 	hud.message("Вы очнулись на берегу. Ваш рюкзак остался там, где вы погибли.", "info")
-	net.send_stash()
 
 # ---------------- взаимодействие ----------------
 func find_interact():
@@ -1117,6 +1187,10 @@ func prompt_for(it) -> String:
 					return "[E] Открыть: %s" % it["name"]
 				"furnace":
 					return "[E] Печь%s" % (" — горит" if it.get("lit", false) else "")
+				"sleeping_bag", "bed":
+					if not owns_spawn(it):
+						return "%s игрока %s" % [it["name"], it["owner"]]
+					return "[E] Подобрать: %s (место возрождения)" % String(it["name"]).to_lower()
 				_:
 					return "[E] %s — крафт" % it["name"]
 		"pickup":
@@ -1163,6 +1237,9 @@ func interact() -> void:
 		"deploy":
 			if String(it["kind"]).begins_with("workbench"):
 				hud.open_craft(it)
+			elif Deploy.is_spawn(String(it["kind"])):
+				if owns_spawn(it):
+					pickup_deploy(it)
 			else:
 				if not _open_busy_check(it):
 					return
@@ -1203,7 +1280,8 @@ func deploy_space_free(pos: Vector3, kind: String, remote: bool = false) -> bool
 	return true
 
 ## remote — ставит другой игрок (у хозяина): без звука и сообщения
-func place_deploy(kind: String, pos: Vector3, rot: float, remote: bool = false) -> bool:
+## owner — кто поставил (для спальников: возрождаться на нём может только хозяин)
+func place_deploy(kind: String, pos: Vector3, rot: float, remote: bool = false, owner: String = "") -> bool:
 	if not deploy_space_free(pos, kind, remote):
 		return false
 	if net.mode == "client":
@@ -1211,15 +1289,20 @@ func place_deploy(kind: String, pos: Vector3, rot: float, remote: bool = false) 
 		sfx.play("place")
 		return true
 	var d := spawn_deploy_local(kind, pos, rot)
+	d["owner"] = owner if owner != "" else net.my_name
 	net.on_new_deploy(d)
 	if not remote:
 		sfx.play("place")
-		hud.message("Установлено: %s" % d["name"], "good")
+		if Deploy.is_spawn(kind):
+			hud.message("Установлено: %s — теперь после смерти можно очнуться здесь" % d["name"], "good")
+		else:
+			hud.message("Установлено: %s" % d["name"], "good")
 	return true
 
 func spawn_deploy_local(kind: String, pos: Vector3, rot: float, nid: int = -1) -> Dictionary:
 	var d := Deploy.spawn(self, kind, pos, rot)
 	d["nid"] = nid if nid >= 0 else new_nid()
+	d["owner"] = ""
 	if nid >= next_nid:
 		next_nid = nid
 	deploys.append(d)
@@ -1247,6 +1330,52 @@ func build_op(b: Dictionary, op: String, arg: Variant, paid: Dictionary = {}) ->
 			hud.message(err, "warn")
 		if not paid.is_empty():
 			give_got(paid, "")
+
+## NPC (люди) открывают незапертую дверь у себя на пути; через пару секунд она закрывается сама (хозяин)
+func npc_try_door(a: Actor, ang: float) -> void:
+	if builds.is_empty() or net.mode == "client" or client_world:
+		return
+	var from := a.position + Vector3(0, 1.0, 0)
+	var r := _ray(from, from + Vector3(sin(ang), 0, cos(ang)) * 1.7, 1)
+	if r.is_empty():
+		return
+	var col = r["collider"]
+	if not (col is Node) or not (col as Node).has_meta("build"):
+		return
+	var b: Dictionary = (col as Node).get_meta("build")
+	if b.get("removed", false) or String(b["piece"]) != "door" or bool(b["open"]) or String(b["lock"]) != "":
+		return
+	if Building.apply_op(self, b, "toggle", "", "") != "":
+		return
+	for e in npc_doors:
+		if e[0] == b:
+			e[1] = elapsed + 2.5
+			return
+	npc_doors.append([b, elapsed + 2.5])
+
+func _tick_npc_doors() -> void:
+	for i in range(npc_doors.size() - 1, -1, -1):
+		var e: Array = npc_doors[i]
+		var b: Dictionary = e[0]
+		if b.get("removed", false) or not bool(b["open"]):
+			npc_doors.remove_at(i)
+			continue
+		if elapsed < float(e[1]):
+			continue
+		# не захлопываем дверь, пока кто-то стоит в проёме
+		var dp: Vector3 = b["pos"]
+		var busy: bool = player != null and player.alive and Vector2(player.position.x - dp.x, player.position.z - dp.z).length() < 1.8
+		for a in actors:
+			if busy:
+				break
+			if is_instance_valid(a) and a.alive and Vector2(a.position.x - dp.x, a.position.z - dp.z).length() < 1.8:
+				busy = true
+		if busy:
+			e[1] = elapsed + 1.0
+			continue
+		npc_doors.remove_at(i)
+		if String(b["lock"]) == "":
+			Building.apply_op(self, b, "toggle", "", "")
 
 ## Урон постройке от NPC (хозяин)
 func damage_build(b: Dictionary, amount: float) -> void:
@@ -1457,9 +1586,14 @@ func _physics_process(dt: float) -> void:
 		return
 	var active: bool = LIVE_PANELS.has(hud.panel) or net.mode != ""
 	if active:
+		if CRAFT_PANELS.has(hud.panel):
+			# пробел/Enter не должны «нажимать» кнопку инвентаря, на которой остался фокус после клика
+			var fo := get_viewport().gui_get_focus_owner()
+			if fo is BaseButton:
+				fo.release_focus()
 		update(dt, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hud.panel == "")
 	elif hud.panel != "menu":
-		# одиночная игра на паузе (инвентарь, карта, меню паузы): мир стоит, интерфейс живёт
+		# одиночная игра на паузе (карта, меню паузы, торговля и т.п.): мир стоит, интерфейс живёт
 		if CRAFT_PANELS.has(hud.panel):
 			_tick_crafting(dt)
 		hud.update_hud(dt)
@@ -1483,7 +1617,9 @@ func update(dt: float, input_active: bool) -> void:
 			last_save_t = elapsed - 100.0   # попробуем ещё раз через 20 с
 	if save_msg_t > 0.0:
 		save_msg_t -= dt
-	player.tick(dt, input_active)
+	var fo2 := get_viewport().gui_get_focus_owner()
+	var can_walk: bool = WALK_PANELS.has(hud.panel) and not (fo2 is LineEdit) and get_window().has_focus()
+	player.tick(dt, input_active, can_walk and not autotest)
 	_tick_crafting(dt)
 	sky.update(hour)
 	world.player_pos = player.position
@@ -1499,6 +1635,8 @@ func update(dt: float, input_active: bool) -> void:
 	else:
 		director(dt)
 		_update_npcs(dt, pp)
+		if not npc_doors.is_empty():
+			_tick_npc_doors()
 	update_fires()
 	if hud.panel == "inventory" and not hud.inv_ui.cont.is_empty():
 		var cp: Vector3 = hud.inv_ui.cont["pos"]
@@ -1506,8 +1644,78 @@ func update(dt: float, input_active: bool) -> void:
 			hud.close_panel()
 	if hud.panel == "":
 		hud.set_prompt(prompt_for(find_interact()))
+		_update_look_target()
+	else:
+		hud.set_target("")
 	hud.update_hud(dt)
 	sfx.set_sea(maxf(0.0, 1.0 - maxf(0.0, world.h(pp.x, pp.z)) / 10.0))
+
+const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец"}
+
+## Полоска здоровья над прицелом: постройка, спальное место, NPC, другой игрок, дерево или глыба
+func _update_look_target() -> void:
+	var info := look_info()
+	if info.is_empty():
+		hud.set_target("")
+	else:
+		hud.set_target(String(info["name"]), float(info.get("hp", 0.0)), float(info.get("max", 0.0)), String(info.get("unit", "")))
+
+func look_info() -> Dictionary:
+	if player == null or not player.alive:
+		return {}
+	var eye := player.eye_pos()
+	var r := _ray(eye, eye + player.forward() * 60.0, 1 | 2)
+	if r.is_empty():
+		return {}
+	var col = r["collider"]
+	var dist := eye.distance_to(r["position"])
+	if col is Actor:
+		var a: Actor = col
+		if not a.alive or a.removed:
+			return {}
+		if a is NetPlayer:
+			return {"name": a.display_name}
+		var nm := String(NPC_NAMES.get(a.kind, a.kind))
+		if a.kind == "trader":
+			return {"name": "Торговец · " + a.display_name}
+		elif a.display_name != "":
+			nm += " " + a.display_name
+		return {"name": nm, "hp": a.hp, "max": a.max_hp}
+	if dist > 8.0 or not (col is Node):
+		return {}
+	var n: Node = col
+	if n.has_meta("build"):
+		var b: Dictionary = n.get_meta("build")
+		if b.get("removed", false):
+			return {}
+		var nm2 := Building.piece_name(b)
+		if String(b["piece"]) != "door":
+			nm2 += " · " + Building.tier_name(String(b["tier"]))
+		elif String(b.get("lock", "")) != "":
+			nm2 += " · с замком"
+		return {"name": nm2, "hp": float(b["hp"]), "max": Building.max_hp(String(b["piece"]), String(b["tier"]))}
+	var d := Deploy.from_node(deploys, n)
+	if not d.is_empty() and Deploy.is_spawn(String(d["kind"])):
+		# спальное место: чьё оно и когда снова можно на нём возродиться
+		var dn := String(d["name"])
+		var left := float(spawn_cool.get(int(d.get("nid", -1)), 0.0)) - elapsed
+		if net.mode != "" and String(d.get("owner", "")) != "":
+			dn += " · " + String(d["owner"])
+		dn += (" · перезарядка %d с" % ceili(left)) if left > 0.0 else " · место возрождения"
+		return {"name": dn}
+	if dist > 5.0:
+		return {}
+	var e: Dictionary = {}
+	if n.has_meta("harvest"):
+		e = n.get_meta("harvest")
+	else:
+		e = world.harvest_near(r["position"], 0.7)
+	if e.is_empty() or int(e["max"]) <= 0 or int(e["left"]) <= 0:
+		return {}
+	if e["kind"] == "tree":
+		return {"name": "Дерево", "hp": float(e["left"]), "max": float(e["max"]), "unit": "дерева"}
+	var ore_names := {"stone": "Каменная глыба", "metal": "Металлическая руда", "sulfur": "Серная руда"}
+	return {"name": String(ore_names.get(String(e["ore"]), "Глыба")), "hp": float(e["left"]), "max": float(e["max"])}
 
 ## Клиент: NPC повторяют снимки хозяина
 func _update_puppet_npcs(dt: float, pp: Vector3) -> void:
@@ -1759,6 +1967,9 @@ func _begin_autotest() -> void:
 		hud._menu_card("net")
 		await _frames(10)
 		await _shot("00_net")
+		hud._menu_card("load")
+		await _frames(10)
+		await _shot("00_load")
 		hud._menu_card("new")
 	start_game()
 
@@ -2402,7 +2613,37 @@ func _test_building() -> bool:
 		errs.append("дверь не открывается/закрывается")
 	if prompt_for(door).find("Открыть") < 0:
 		errs.append("подсказка двери: " + prompt_for(door))
+	# NPC открывает незапертую дверь на своём пути, а через пару секунд она закрывается сама
+	var npc: Actor = null
+	for ac in actors:
+		if is_instance_valid(ac) and ac.alive and not (ac is Trader):
+			npc = ac
+			break
+	if npc != null:
+		var npc_keep := npc.position
+		var dbase: Vector3 = door["base"]
+		npc.position = dbase + Vector3(0, 0.05, 1.2)
+		await get_tree().physics_frame
+		npc_try_door(npc, PI)
+		if not bool(door["open"]):
+			errs.append("NPC не открыл незапертую дверь")
+		npc.position = npc_keep
+		if not npc_doors.is_empty():
+			npc_doors[0][1] = elapsed - 1.0
+		_tick_npc_doors()
+		if bool(door["open"]):
+			errs.append("дверь за NPC не закрылась")
+	else:
+		errs.append("нет NPC для проверки дверей")
 	Building.apply_op(self, door, "lock", "Чужой", "Чужой")
+	if npc != null:
+		var npc_keep2 := npc.position
+		npc.position = (door["base"] as Vector3) + Vector3(0, 0.05, 1.2)
+		await get_tree().physics_frame
+		npc_try_door(npc, PI)
+		npc.position = npc_keep2
+		if bool(door["open"]):
+			errs.append("NPC открыл запертую дверь")
 	if Building.apply_op(self, door, "toggle", "", net.my_name) == "" or bool(door["open"]):
 		errs.append("чужой замок не держит дверь")
 	if Building.apply_op(self, door, "toggle", "", "Чужой") != "" or not bool(door["open"]):
@@ -2420,6 +2661,7 @@ func _test_building() -> bool:
 	if markers.size() != 3 or (SaveGame.collect(self)["player"]["markers"] as Array).size() != 3:
 		errs.append("метки не сохраняются в партию")
 	await _build_shots(p0, p1, w_back)
+	await _test_beds(errs, p0)
 	# обрушение: сносим правый фундамент — падает всё, что держалось только на нём
 	build_op(f1, "demolish", "")
 	await _frames(2)
@@ -2433,6 +2675,109 @@ func _test_building() -> bool:
 		return true
 	_log("BUILD ошибки: " + "; ".join(errs))
 	return false
+
+## Спальник и кровать: установка, возрождение (вещи — в рюкзак на месте гибели), перезарядка, сохранение
+func _test_beds(errs: Array, p0: Vector3) -> void:
+	var main0 := Inv.copy(player.main)
+	var belt0 := Inv.copy(player.belt)
+	var wear0 := Inv.copy(player.wear)
+	var keep := player.position
+	var bag_pos := Vector3(p0.x - 1.2, 0, p0.z + 7.0)
+	var bed_pos := Vector3(p0.x + 2.2, 0, p0.z + 7.2)
+	bag_pos.y = world.h(bag_pos.x, bag_pos.z)
+	bed_pos.y = world.h(bed_pos.x, bed_pos.z)
+	if not place_deploy("sleeping_bag", bag_pos, 0.3, true) or not place_deploy("bed", bed_pos, -0.2, true):
+		errs.append("спальник/кровать не ставятся")
+		return
+	var pts := spawn_points()
+	if pts.size() < 2:
+		errs.append("мест возрождения %d вместо 2" % pts.size())
+		return
+	var bag_d: Dictionary = {}
+	for d in deploys:
+		if String(d["kind"]) == "sleeping_bag":
+			bag_d = d
+	if prompt_for(bag_d).find("Подобрать") < 0:
+		errs.append("подсказка спальника: " + prompt_for(bag_d))
+	if String(bag_d.get("owner", "")) != net.my_name:
+		errs.append("хозяин спальника: '%s'" % String(bag_d.get("owner", "")))
+	# «гибель» вдали от спальника
+	player.position = keep
+	player.give("wood", 77, true)
+	var death_pos := player.position
+	player.alive = false
+	player.hp = 0.0
+	await _bed_shots(bag_pos, bed_pos)
+	var n_int := world.interactables.size()
+	respawn_at(int(bag_d["nid"]))
+	if not player.alive or Vector2(player.position.x - bag_pos.x, player.position.z - bag_pos.z).length() > 2.5:
+		errs.append("возрождение на спальнике: жив %s, до спальника %.1f м" % [player.alive, Vector2(player.position.x - bag_pos.x, player.position.z - bag_pos.z).length()])
+	if player.count("wood") != 0 or player.count("rock") != 1:
+		errs.append("после возрождения: дерево %d, булыжник %d" % [player.count("wood"), player.count("rock")])
+	var dropped: Dictionary = {}
+	for it in world.interactables:
+		if String(it.get("kind", "")) == "bag" and (it["pos"] as Vector3).distance_to(death_pos) < 3.0:
+			dropped = it
+	if dropped.is_empty() or Inv.count(dropped["items"], "wood") < 77 or world.interactables.size() != n_int + 1:
+		errs.append("рюкзак с вещами на месте гибели не появился")
+	# перезарядка: сразу снова на этом спальнике нельзя
+	var sp2 := spawn_points()
+	var bag_left := 0.0
+	for sp in sp2:
+		if int(sp["nid"]) == int(bag_d["nid"]):
+			bag_left = float(sp["left"])
+	if bag_left < 100.0:
+		errs.append("перезарядка спальника: %.0f с" % bag_left)
+	player.alive = false
+	var before := player.position
+	respawn_at(int(bag_d["nid"]))
+	if player.alive or player.position != before:
+		errs.append("возрождение во время перезарядки")
+	player.alive = true
+	player.hp = 100000.0
+	# хозяин спальника попадает в сохранение
+	var deps: Array = SaveGame.collect_world(self, true)["deploys"]
+	var saved_owner := false
+	for dd in deps:
+		if String(dd["kind"]) == "sleeping_bag" and String(dd.get("owner", "")) == net.my_name:
+			saved_owner = true
+	if not saved_owner:
+		errs.append("хозяин спальника не сохраняется")
+	if not dropped.is_empty():
+		remove_interactable(dropped)
+	player.main = main0
+	player.belt = belt0
+	player.wear = wear0
+	player.changed()
+	player.position = keep
+	spawn_cool.clear()
+
+## Снимки: спальник и кровать, экран смерти с кнопками возрождения
+func _bed_shots(bag_pos: Vector3, bed_pos: Vector3) -> void:
+	if shots_dir == "" or DisplayServer.get_name() == "headless":
+		return
+	var alive0 := player.alive
+	var keep := player.position
+	player.alive = true
+	var c := (bag_pos + bed_pos) / 2.0
+	var cam := c + Vector3(-2.5, 0, 4.2)
+	player.position = Vector3(cam.x, world.h(cam.x, cam.z) + 0.2, cam.z)
+	player.set_weapon("fists")
+	world.player_pos = player.position
+	_look_at(c + Vector3(0, 0.1, 0))
+	await get_tree().physics_frame
+	_update_look_target()
+	hud.update_hud(0.0)
+	await _frames(10)
+	await _shot("14_beds")
+	hud.set_target("")
+	player.position = keep
+	player.alive = alive0
+	hud.death_stats.text = "Вы продержались %d дн. и %d ч." % [day - 1, int(hour)]
+	hud.open_panel("death")
+	await _frames(8)
+	await _shot("14_death")
+	hud.close_panel(true)
 
 ## Скриншоты дома, призрака детали, меню строительства и меток
 func _build_shots(p0: Vector3, p1: Vector3, wall: Dictionary) -> void:
@@ -2471,6 +2816,21 @@ func _build_shots(p0: Vector3, p1: Vector3, wall: Dictionary) -> void:
 	await _frames(8)
 	await _shot("12_hammer")
 	hud.close_panel(true)
+	# полоска здоровья стены над прицелом
+	var wb: Vector3 = wall["base"]
+	var wr := float(wall["rot"])
+	var wn := Vector3(sin(wr), 0, cos(wr))
+	var wcam := wb + wn * 2.6 + Vector3(0.6, 0, 0)
+	if Vector2(wcam.x - c.x, wcam.z - c.z).length() < Vector2(wb.x - c.x, wb.z - c.z).length():
+		wcam = wb - wn * 2.6 + Vector3(0.6, 0, 0)
+	player.position = Vector3(wcam.x, maxf(wb.y, world.h(wcam.x, wcam.z)) + 0.1, wcam.z)
+	_look_at(wb + Vector3(0, 1.4, 0))
+	await get_tree().physics_frame
+	_update_look_target()
+	hud.update_hud(0.0)
+	await _frames(8)
+	await _shot("12_wall_hp")
+	hud.set_target("")
 	# метки: в мире, на компасе и на карте (с открытым редактором)
 	player.set_weapon("fists")
 	player.position = Vector3(c.x - 30.0, world.h(c.x - 30.0, c.z + 34.0) + 1.0, c.z + 34.0)

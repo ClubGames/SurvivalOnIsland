@@ -1,9 +1,16 @@
 class_name Deploy
 extends RefCounted
-## Размещаемые постройки: ящик, печь, верстаки. Модели, коллизия, работа печи.
+## Размещаемые постройки: ящик, печь, верстаки, спальник и кровать. Модели, коллизия, работа печи.
 
-const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2"}
-const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85)}
+const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
+	"sleeping_bag": "Спальник", "bed": "Кровать"}
+const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
+	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1)}
+## Спальные места: на них можно возродиться после смерти; число — перезарядка в секундах после возрождения
+const SPAWN_COOL := {"sleeping_bag": 120.0, "bed": 60.0}
+
+static func is_spawn(kind: String) -> bool:
+	return SPAWN_COOL.has(kind)
 const SLOTS := {"box": 18, "furnace": 6}
 const FURNACE_TICK := 1.2      # секунд на одну порцию
 const WOOD_PER_CHARCOAL := 1   # каждое сгоревшее полено даёт уголь
@@ -68,6 +75,36 @@ static func model(kind: String) -> Node3D:
 			if kind == "workbench2":
 				_mi(Models.box(Vector3(0.4, 0.22, 0.25)), Tex.color_mat(Color(0.2, 0.2, 0.22), {"metallic": 0.7, "roughness": 0.4}), Vector3(0.55, 1.08, -0.15), g)
 				_mi(Models.box(Vector3(1.8, 0.5, 0.04)), rust, Vector3(0, 1.2, -0.42), g)
+		"sleeping_bag":
+			# стёганый мешок из мешковины, лежит вдоль X; изголовье с подушкой — в -X
+			var burlap := Tex.mat("canvas", Color(0.62, 0.52, 0.36), false, 2.0)
+			var patch := Tex.mat("canvas", Color(0.4, 0.45, 0.32), false, 2.0)
+			var pillow := Tex.mat("cloth", Color(0.82, 0.78, 0.66), false, 2.0)
+			_mi(Models.box(Vector3(1.85, 0.1, 0.8)), burlap, Vector3(0, 0.05, 0), g)
+			# швы-стёжки поперёк мешка
+			for i in 5:
+				_mi(Models.box(Vector3(0.04, 0.11, 0.78)), patch, Vector3(-0.55 + i * 0.32, 0.055, 0), g)
+			# откинутый верхний клапан
+			_mi(Models.box(Vector3(0.5, 0.05, 0.82)), patch, Vector3(-0.55, 0.13, 0), g, Vector3(0, 0, 0.08))
+			_mi(Models.box(Vector3(0.32, 0.12, 0.55)), pillow, Vector3(-0.74, 0.16, 0), g)
+		"bed":
+			var frame := Tex.mat("planks", Color(0.62, 0.48, 0.34), false, 1.5)
+			var mattress := Tex.mat("canvas", Color(0.7, 0.66, 0.58), false, 2.0)
+			var blanket := Tex.mat("cloth", Color(0.36, 0.4, 0.5), false, 2.0)
+			var pillow2 := Tex.mat("cloth", Color(0.86, 0.82, 0.72), false, 2.0)
+			# ножки и рама
+			for x in [-1.0, 1.0]:
+				for z in [-0.5, 0.5]:
+					_mi(Models.box(Vector3(0.1, 0.42 if x > 0 else 0.85, 0.1)), frame, Vector3(x, (0.42 if x > 0 else 0.85) / 2.0, z), g)
+			_mi(Models.box(Vector3(2.0, 0.1, 0.06)), frame, Vector3(0, 0.3, -0.52), g)
+			_mi(Models.box(Vector3(2.0, 0.1, 0.06)), frame, Vector3(0, 0.3, 0.52), g)
+			_mi(Models.box(Vector3(1.96, 0.05, 1.0)), frame, Vector3(0, 0.3, 0), g)
+			# спинки
+			_mi(Models.box(Vector3(0.06, 0.4, 1.0)), frame, Vector3(-1.0, 0.62, 0), g)
+			_mi(Models.box(Vector3(0.06, 0.16, 1.0)), frame, Vector3(1.0, 0.4, 0), g)
+			_mi(Models.box(Vector3(1.9, 0.16, 0.94)), mattress, Vector3(0, 0.41, 0), g)
+			_mi(Models.box(Vector3(1.2, 0.05, 0.98)), blanket, Vector3(0.33, 0.5, 0), g)
+			_mi(Models.box(Vector3(0.36, 0.12, 0.6)), pillow2, Vector3(-0.72, 0.54, 0), g)
 	return g
 
 ## Создаёт постройку в мире; возвращает запись для world.interactables
@@ -158,3 +195,10 @@ static func _put(items: Array, id: String, n: int) -> bool:
 			items[i] = Inv.new_stack(id, n)
 			return true
 	return false
+
+## Запись постройки по узлу коллизии (для полоски над прицелом)
+static func from_node(deploys: Array, n: Node) -> Dictionary:
+	for it in deploys:
+		if it["node"] == n:
+			return it
+	return {}

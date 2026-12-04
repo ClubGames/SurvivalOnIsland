@@ -35,6 +35,8 @@ var mv := Vector3.ZERO      # желаемая горизонтальная ск
 var sep := Vector3.ZERO     # расталкивание соседей (считает Main)
 var burning := false
 var display_name := ""
+var opens_doors := false   # люди открывают незапертые двери; зомби их ломают
+var door_t := 0.0
 # клиент сетевой игры: NPC — «кукла», которая повторяет состояние от хозяина
 var net_puppet := false
 var net_pos := Vector3.ZERO
@@ -47,6 +49,7 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	_next_id += 1
 	game = g
 	kind = k
+	opens_doors = k == "villager" or k == "bandit" or k == "trader"
 	max_hp = opts.get("hp", 60.0)
 	hp = max_hp
 	collision_layer = 2
@@ -121,6 +124,11 @@ func move_to(p: Vector3, speed: float, dt: float, stop_dist: float = 0.5, avoid_
 			speed_now = 0.0
 			mv = Vector3.ZERO
 			return false
+	if opens_doors and not net_puppet:
+		door_t -= dt
+		if door_t <= 0.0:
+			door_t = 0.3
+			game.npc_try_door(self, ang)
 	var sp := minf(speed, dist / maxf(dt, 0.001))
 	mv = Vector3(sin(ang), 0, cos(ang)) * sp
 	speed_now = speed
