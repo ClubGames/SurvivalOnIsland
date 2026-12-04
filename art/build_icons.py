@@ -29,6 +29,7 @@ ORDER = [
     "wood", "stones", "metal_ore", "sulfur_ore", "metal_frag", "sulfur", "charcoal", "gunpowder", "cloth",
     "pipe", "spring", "rock", "stone_hatchet", "stone_pickaxe", "hatchet", "pickaxe",
     "burlap_hood", "burlap_shirt", "burlap_pants", "helmet", "wood_armor", "box", "furnace", "workbench1", "workbench2",
+    "mushroom",
 ]
 
 
@@ -106,7 +107,7 @@ def shrink_sources() -> None:
 def main() -> None:
     os.makedirs(OUT, exist_ok=True)
     only = set(sys.argv[1:])
-    sheet = Image.new("RGBA", (CELL * 8, CELL * 5), (0, 0, 0, 0))
+    sheet = Image.new("RGBA", (CELL * 8, CELL * ((len(ORDER) + 7) // 8)), (0, 0, 0, 0))
     missing = []
     for k, name in enumerate(ORDER):
         src = src_of(name)

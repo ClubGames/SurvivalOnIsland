@@ -193,6 +193,16 @@ static func held_item(id: String) -> Node3D:
 			for p in [Vector3(0, 0, 0), Vector3(0.03, 0.005, 0.01), Vector3(-0.028, 0.004, 0.012), Vector3(0.012, 0.004, -0.03), Vector3(-0.012, 0.03, -0.006), Vector3(0.014, 0.028, 0.012)]:
 				_mi(sphere(0.019, 8, 5), bm, p, Vector3.ZERO, m)
 			_mi(box(Vector3(0.05, 0.003, 0.025)), Tex.color_mat(Color(0.25, 0.55, 0.2)), Vector3(0.01, 0.05, 0), Vector3(0.2, 0.5, 0.3), m)
+		"mushroom":
+			var cap := Tex.color_mat(Color(0.55, 0.32, 0.16), {"roughness": 0.6})
+			var stem_m := Tex.color_mat(Color(0.93, 0.9, 0.82))
+			for mp in [[Vector3(0, 0, 0), 1.0, 0.0], [Vector3(0.035, -0.012, 0.012), 0.75, 0.35], [Vector3(-0.03, -0.015, -0.01), 0.65, -0.4]]:
+				var o: Vector3 = mp[0]
+				var k: float = mp[1]
+				var st := _mi(cyl(0.011 * k, 0.014 * k, 0.06 * k, 8), stem_m, o, Vector3(0, 0, float(mp[2]) * 0.4), m)
+				var cp := _mi(sphere(0.032 * k, 10, 6), cap, o + Vector3(0, 0.03 * k, 0), Vector3.ZERO, m)
+				cp.scale = Vector3(1.0, 0.55, 1.0)
+				st.scale = Vector3.ONE
 		"fish":
 			var fm := Tex.color_mat(Color(0.75, 0.48, 0.25), {"roughness": 0.6})
 			var fb := _mi(sphere(0.05, 12, 8), fm, Vector3(0, 0.005, 0), Vector3.ZERO, m)

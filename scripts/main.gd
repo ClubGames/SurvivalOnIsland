@@ -554,23 +554,57 @@ func _try_gather(def: Dictionary) -> void:
 		e = (col as Node).get_meta("harvest")
 	else:
 		e = world.harvest_near(point, 0.7)
-	fx.impact(point)
+	var is_tree: bool = not e.is_empty() and e["kind"] == "tree"
+	if e.is_empty():
+		fx.impact(point)
+	elif is_tree:
+		fx.impact(point, Color(0.62, 0.45, 0.25), 10)
+	else:
+		fx.impact(point, Color(0.9, 0.78, 0.3) if e["ore"] == "sulfur" else (Color(0.7, 0.5, 0.35) if e["ore"] == "metal" else Color(0.62, 0.6, 0.57)), 10)
 	player.vm.hit_kick(0.6 if e.is_empty() else 0.9)
 	if e.is_empty():
 		sfx.play("hit", 0.4)
 		return
 	var gather: Dictionary = def.get("gather", {})
-	var is_tree: bool = e["kind"] == "tree"
 	sfx.play("chop" if is_tree else "mine")
 	if int(gather.get("wood" if is_tree else "ore", 0)) <= 0:
 		hud.message("Нужен инструмент: булыжник, %s" % ("топор" if is_tree else "кирка"), "warn")
 		return
-	var got := world.hit_harvest(e, gather)
+	var got := world.hit_harvest(e, gather, player.position)
 	for id in got:
 		player.give(id, int(got[id]), true)
 		hud.pickup(id, int(got[id]))
 	if int(e["left"]) <= 0:
-		hud.message("Дерево срублено" if is_tree else "Глыба разбита", "info")
+		hud.message("Дерево срублено — вырастет снова минут через 10" if is_tree else "Глыба разбита — появится снова минут через 7", "info")
+		if is_tree:
+			sfx.play("timber", 0.8)
+
+## Звуки и пыль от ресурсов: упавшее дерево, разбитая глыба
+func _world_events() -> void:
+	for ev in world.events:
+		var p: Vector3 = ev["pos"]
+		var d := p.distance_to(player.position)
+		match String(ev["t"]):
+			"thud":
+				var b: Vector3 = ev["base"]
+				for k in 4:
+					fx.dirt(b.lerp(p, k / 3.0), 4)
+				sfx.at("thud", d, 0.05)
+			"rubble":
+				fx.impact(p + Vector3(0, 0.6, 0), Color(0.6, 0.58, 0.55), 24)
+				fx.dirt(p, 8)
+				sfx.at("thud", d, 0.05, 0.6)
+	world.events.clear()
+
+## Подобрать мелкий ресурс с земли (камни, хворост, руда, грибы, кокосы)
+func take_collect(it: Dictionary) -> void:
+	var am: Array = it["amount"]
+	var n := randi_range(int(am[0]), int(am[1]))
+	player.give(it["item"], n, true)
+	hud.pickup(it["item"], n)
+	sfx.play("pickup")
+	it["timer"] = float(it["respawn"]) * randf_range(0.8, 1.2)
+	world.set_plant(it, false)
 
 func alert_guards(t: Object) -> void:
 	for a in actors:
@@ -610,10 +644,17 @@ func drop_bag(pos: Vector3, items_in: Variant, nm: String) -> void:
 	world.interactables.append({"type": "container", "kind": "bag", "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3, 0), "items": items, "respawn": 0.0, "remove_on_empty": true, "life": 300.0, "empty": false, "timer": 0.0})
 
 func on_container_changed(cont: Dictionary) -> void:
-	if cont.get("type", "") != "container" or not Inv.is_empty(cont["items"]):
+	if cont.get("type", "") != "container":
 		return
+	if not Inv.is_empty(cont["items"]):
+		# сундук начали обыскивать — запускаем таймер обновления лута
+		if float(cont.get("respawn", 0.0)) > 0.0 and not cont["empty"] and not cont.get("looted", false):
+			cont["looted"] = true
+			cont["timer"] = cont["respawn"]
+		return
+	if not cont.get("looted", false):
+		cont["timer"] = cont.get("respawn", 0.0)
 	cont["empty"] = true
-	cont["timer"] = cont.get("respawn", 0.0)
 	if cont.get("remove_on_empty", false):
 		remove_interactable(cont)
 
@@ -643,7 +684,7 @@ func find_interact():
 		var p: Vector3 = it["pos"]
 		if absf(p.x - eye.x) > 4.0 or absf(p.z - eye.z) > 4.0:
 			continue
-		if (it["type"] == "bush" or it["type"] == "plant") and not it["has"]:
+		if (it["type"] == "bush" or it["type"] == "plant" or it["type"] == "collect") and not it["has"]:
 			continue
 		var s := _score(p, eye, fwd, 2.6)
 		if s > bs:
@@ -680,6 +721,8 @@ func prompt_for(it) -> String:
 			return "[E] Обыскать: %s" % it["name"]
 		"plant":
 			return "[E] Собрать: %s" % it["name"]
+		"collect":
+			return "[E] Подобрать: %s" % it["name"]
 		"deploy":
 			match String(it["kind"]):
 				"box":
@@ -714,7 +757,10 @@ func interact() -> void:
 	match String(it["type"]):
 		"container":
 			if it["empty"] or Inv.is_empty(it["items"]):
-				hud.message("Пусто. Позже здесь может появиться новый лут.", "info")
+				if float(it.get("respawn", 0.0)) > 0.0:
+					hud.message("Пусто. Новый лут появится примерно через %d мин." % maxi(1, ceili(float(it["timer"]) / 60.0)), "info")
+				else:
+					hud.message("Пусто.", "info")
 				return
 			hud.open_loot(it)
 		"plant":
@@ -724,6 +770,8 @@ func interact() -> void:
 			sfx.play("pickup")
 			it["timer"] = 300.0
 			world.set_plant(it, false)
+		"collect":
+			take_collect(it)
 		"deploy":
 			if String(it["kind"]).begins_with("workbench"):
 				hud.open_craft(it)
@@ -933,7 +981,9 @@ func update(dt: float, input_active: bool) -> void:
 	player.tick(dt, input_active)
 	_tick_crafting(dt)
 	sky.update(hour)
+	world.player_pos = player.position
 	world.update(dt, elapsed, sky.daylight)
+	_world_events()
 	world.water_mat.set_shader_parameter("sky_color", sky.horizon)
 	world.water_mat.set_shader_parameter("light_k", lerpf(0.25, 1.0, sky.daylight))
 	director(dt)
@@ -1053,6 +1103,54 @@ func _vm_shots() -> void:
 		n += 1
 	player.hp = 100.0
 
+## Скриншоты добычи: падающее дерево и мелочь на земле
+func _res_shots() -> void:
+	if shots_dir == "" or DisplayServer.get_name() == "headless":
+		return
+	player.alive = true
+	player.hp = 100000.0
+	hour = 12.0
+	player.set_weapon("hatchet" if player.count("hatchet") > 0 else "fists")
+	# лиственное дерево подальше от монументов
+	var tree: Dictionary = {}
+	for e in world.harvest_all:
+		if e["kind"] == "tree" and e["type"] == "tree" and not e.get("gone", false) and world.near_monument((e["pos"] as Vector3).x, (e["pos"] as Vector3).z, 20).is_empty():
+			tree = e
+			break
+	if not tree.is_empty():
+		var tp: Vector3 = tree["pos"]
+		var cp := tp + Vector3(7.0, 0, 3.0)
+		player.position = Vector3(cp.x, world.h(cp.x, cp.z) + 0.3, cp.z)
+		await _frames(3)
+		_look_at(tp + Vector3(-3.0, 3.0, 2.0))
+		await _frames(5)
+		while int(tree["left"]) > 0:
+			world.hit_harvest(tree, {"wood": 1000}, player.position + Vector3(0, 0, -2))
+		await get_tree().create_timer(0.75).timeout
+		await _shot("24_tree_fall")
+		await get_tree().create_timer(2.6).timeout
+		await _shot("25_stump")
+	# мелочь на земле: несколько штук рядом
+	var col: Dictionary = {}
+	for it in world.interactables:
+		if it["type"] == "collect" and it["kind"] == "metal_ore" and it["has"]:
+			col = it
+			break
+	if not col.is_empty():
+		var c: Vector3 = col["pos"]
+		var n := 0
+		for k in ["stones", "wood", "mushroom", "sulfur_ore"]:
+			n += 1
+			var a := n * 1.2
+			world.add_collect(k, c.x + cos(a) * 1.4, c.z + sin(a) * 1.4)
+		var cp2 := c + Vector3(0, 0, 3.2)
+		player.position = Vector3(cp2.x, world.h(cp2.x, cp2.z) + 0.3, cp2.z)
+		await _frames(3)
+		_look_at(c + Vector3(0, -0.2, 0))
+		await _frames(10)
+		await _shot("26_collectibles")
+	player.hp = 100.0
+
 func _frames(n: int) -> void:
 	for i in n:
 		await get_tree().process_frame
@@ -1120,6 +1218,21 @@ func _test_save_load() -> bool:
 			it["timer"] = 300.0
 			world.set_berries(it, false)
 			break
+	var n_res := 0
+	for e in world.harvest_all:
+		if n_res >= 2:
+			break
+		if not e.get("gone", false) and int(e["left"]) == int(e["max"]):
+			if n_res == 0:
+				while int(e["left"]) > 0:
+					world.hit_harvest(e, {"wood": 1000, "ore": 1000})
+			else:
+				world.hit_harvest(e, {"wood": 5, "ore": 5})
+			n_res += 1
+	for it in world.interactables:
+		if it["type"] == "collect" and it["has"]:
+			take_collect(it)
+			break
 	player.give("rifle", 1, true)
 	player.give("ammo_rifle", 12, true)
 	player.set_weapon("rifle")
@@ -1154,6 +1267,8 @@ func _test_save_load() -> bool:
 		errs.append("объекты мира: %d -> %d" % [(data["present"] as Array).size(), (after["present"] as Array).size()])
 	if str(data["objs"]) != str(after["objs"]):
 		errs.append("состояние сундуков/кустов отличается")
+	if str(data.get("harvest", [])) != str(after.get("harvest", [])) or (data.get("harvest", []) as Array).size() < 2:
+		errs.append("деревья/глыбы: %s -> %s" % [str(data.get("harvest", [])), str(after.get("harvest", []))])
 	if (data["bags"] as Array).size() != (after["bags"] as Array).size():
 		errs.append("сумки: %d -> %d" % [(data["bags"] as Array).size(), (after["bags"] as Array).size()])
 	if str(data["cage_used"]) != str(after["cage_used"]):
@@ -1167,6 +1282,109 @@ func _test_save_load() -> bool:
 	await _sim(20.0)
 	player.hp = 100.0
 	_log("сохранение/загрузка: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
+	return errs.is_empty()
+
+## Проверка добычи до конца и восстановления: деревья, глыбы, мелочь на земле, лут в сундуках
+func _test_resources() -> bool:
+	var errs: Array = []
+	var far := Vector3(1e6, 0, 1e6)
+	var tree: Dictionary = {}
+	var ore: Dictionary = {}
+	for e in world.harvest_all:
+		if e.get("gone", false) or int(e["left"]) < int(e["max"]):
+			continue
+		if tree.is_empty() and e["kind"] == "tree":
+			tree = e
+		if ore.is_empty() and e["kind"] == "ore":
+			ore = e
+	if tree.is_empty() or ore.is_empty():
+		_log("ресурсы: нет дерева или глыбы для проверки")
+		return false
+	# дерево рубится до конца, падает, остаётся пень
+	var wood := 0
+	var hits := 0
+	while int(tree["left"]) > 0 and hits < 200:
+		var got := world.hit_harvest(tree, Items.WEAPONS["hatchet"]["gather"], player.position)
+		wood += int(got.get("wood", 0))
+		hits += 1
+	if not tree.get("gone", false) or not world.depleted.has(tree) or not tree.has("stump"):
+		errs.append("дерево не срублено до конца")
+	if wood < int(tree["max"]):
+		errs.append("за дерево мало древесины: %d из %d" % [wood, int(tree["max"])])
+	world.player_pos = tree["pos"]
+	world.update(2000.0, elapsed, 1.0)
+	if not tree.get("gone", false):
+		errs.append("дерево выросло на глазах у игрока")
+	world.player_pos = far
+	world.update(0.1, elapsed, 1.0)
+	world.update(7.0, elapsed, 1.0)
+	if tree.get("gone", true) or int(tree["left"]) != int(tree["max"]) or tree.has("stump"):
+		errs.append("дерево не восстановилось")
+	# глыба разбивается и появляется снова
+	var stones := 0
+	hits = 0
+	while int(ore["left"]) > 0 and hits < 200:
+		var got2 := world.hit_harvest(ore, Items.WEAPONS["pickaxe"]["gather"], player.position)
+		stones += int(got2.get("stones", 0))
+		hits += 1
+	if not ore.get("gone", false) or (ore["node"] as Node3D).visible:
+		errs.append("глыба не разбита до конца")
+	world.player_pos = far
+	world.update(2000.0, elapsed, 1.0)
+	world.update(7.0, elapsed, 1.0)
+	if ore.get("gone", true) or not (ore["node"] as Node3D).visible or absf((ore["mesh"] as Node3D).scale.x - float(ore["s"])) > 0.01:
+		errs.append("глыба не восстановилась")
+	# недобитый ресурс восстанавливается, если его не трогать
+	world.hit_harvest(ore, Items.WEAPONS["pickaxe"]["gather"], player.position)
+	if int(ore["left"]) >= int(ore["max"]):
+		errs.append("удар по глыбе ничего не дал")
+	world.update(World.REGEN_IDLE + 1.0, elapsed, 1.0)
+	if int(ore["left"]) != int(ore["max"]):
+		errs.append("недобитая глыба не восстановилась")
+	# мелочь на земле
+	var col: Dictionary = {}
+	for it in world.interactables:
+		if it["type"] == "collect" and it["kind"] == "stones" and it["has"]:
+			col = it
+			break
+	if col.is_empty():
+		errs.append("нет камней на земле")
+	else:
+		var st0 := player.count("stones")
+		take_collect(col)
+		if player.count("stones") <= st0 or col["has"]:
+			errs.append("камни с земли не подбираются")
+		world.player_pos = col["pos"]
+		world.update(2000.0, elapsed, 1.0)
+		if col["has"]:
+			errs.append("камни появились на глазах у игрока")
+		world.player_pos = far
+		world.update(0.1, elapsed, 1.0)
+		if not col["has"]:
+			errs.append("камни на земле не появились снова")
+	# сундук: начали обыскивать — через время лут обновляется
+	var cont: Dictionary = {}
+	for it in world.interactables:
+		if it["type"] == "container" and float(it.get("respawn", 0.0)) > 0.0 and not it["empty"] and not it.get("looted", false) and not Inv.is_empty(it["items"]):
+			cont = it
+			break
+	if cont.is_empty():
+		errs.append("нет сундука для проверки")
+	else:
+		var dct := Inv.to_dict(cont["items"])
+		Inv.remove(cont["items"], String(dct.keys()[0]), 1)
+		on_container_changed(cont)
+		if not cont.get("looted", false) and not cont["empty"]:
+			errs.append("таймер сундука не запустился")
+		world.player_pos = far
+		world.update(float(cont["respawn"]) + 1.0, elapsed, 1.0)
+		if cont.get("looted", false) or cont["empty"] or Inv.is_empty(cont["items"]):
+			errs.append("лут в сундуке не обновился")
+	world.player_pos = player.position
+	_log("ресурсы: дерево %d ударов → %d дерева, глыба → %d камня, мелочь на земле %s" % [int(tree["max"]), wood, stones, str(world.veg_counts.get("collect", {}))])
+	for e in errs:
+		_log("  ОШИБКА РЕСУРСОВ: " + str(e))
+	_log("восстановление ресурсов: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
 	return errs.is_empty()
 
 ## Проверка добычи, крафта, построек и печи
@@ -1345,6 +1563,11 @@ func _run_autotest() -> void:
 		await _frames(2)
 		get_tree().quit(5)
 		return
+	if not _test_resources():
+		_log("RESOURCES FAIL")
+		await _frames(2)
+		get_tree().quit(6)
+		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:
 		player.alive = true
@@ -1380,6 +1603,7 @@ func _run_autotest() -> void:
 	await _frames(4)
 	await _shot("08_hud")
 	await _vm_shots()
+	await _res_shots()
 	var save_ok: bool = await _test_save_load()
 	if not save_ok:
 		_log("SAVE/LOAD FAIL")

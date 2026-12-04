@@ -28,6 +28,7 @@ const ITEMS := {
 	"canned": {"name": "Консервы", "icon": "▣", "desc": "Сытость +40.", "use": {"food": 40}, "price": 8.0, "stack": 10},
 	"coconut": {"name": "Кокос", "icon": "●", "desc": "Сытость +12, жажда +15.", "use": {"food": 12, "water": 15}, "price": 3.0, "stack": 10},
 	"berries": {"name": "Ягоды", "icon": "❀", "desc": "Сытость +8, жажда +4.", "use": {"food": 8, "water": 4}, "price": 2.0, "stack": 20},
+	"mushroom": {"name": "Грибы", "icon": "♣", "desc": "Растут в лесу у деревьев. Сытость +10, жажда +3.", "use": {"food": 10, "water": 3}, "price": 2.0, "stack": 20},
 	"fish": {"name": "Жареная рыба", "icon": "◆", "desc": "Сытость +35.", "use": {"food": 35}, "price": 7.0, "stack": 10},
 	"water": {"name": "Бутылка воды", "icon": "▼", "desc": "Жажда +45.", "use": {"water": 45}, "price": 5.0, "stack": 10},
 	# --- патроны ---

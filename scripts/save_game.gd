@@ -95,8 +95,8 @@ static func collect(g) -> Dictionary:
 			present.append(uid)
 			match String(it["type"]):
 				"container":
-					objs[uid] = {"items": Inv.copy(it["items"]), "empty": it["empty"], "timer": it["timer"]}
-				"bush", "plant":
+					objs[uid] = {"items": Inv.copy(it["items"]), "empty": it["empty"], "timer": it["timer"], "looted": bool(it.get("looted", false))}
+				"bush", "plant", "collect":
 					objs[uid] = {"has": it["has"], "timer": it["timer"]}
 		elif String(it["type"]) == "container":
 			var node: Node3D = it["node"]
@@ -112,6 +112,9 @@ static func collect(g) -> Dictionary:
 	d["present"] = present
 	d["bags"] = bags
 	d["n_monuments"] = (g.world.monuments as Array).size()
+	# деревья и глыбы: недобитые и срубленные
+	d["harvest"] = g.world.harvest_state()
+	d["n_harvest"] = (g.world.harvest_all as Array).size()
 	# банды
 	var gang_list: Array = []
 	for gg in g.gangs:
@@ -230,14 +233,17 @@ static func apply(g, d: Dictionary) -> void:
 					it["items"] = Inv.from_dict(o["items"], 12) if o["items"] is Dictionary else Inv.copy(o["items"])
 					it["empty"] = o["empty"]
 					it["timer"] = o["timer"]
+					it["looted"] = bool(o.get("looted", false))
 				elif String(it["type"]) == "bush":
 					it["has"] = o["has"]
 					it["timer"] = o["timer"]
 					if not it["has"]:
 						g.world.set_berries(it, false)
-				elif String(it["type"]) == "plant":
+				elif String(it["type"]) == "plant" or String(it["type"]) == "collect":
 					it["timer"] = o["timer"]
 					g.world.set_plant(it, bool(o["has"]))
+		if int(d.get("n_harvest", -1)) == (g.world.harvest_all as Array).size():
+			g.world.apply_harvest_state(d.get("harvest", []))
 	else:
 		push_warning("Сохранение от другой версии острова: сундуки сброшены")
 	for b in d["bags"]:

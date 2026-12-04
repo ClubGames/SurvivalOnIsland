@@ -136,9 +136,9 @@ func flash(p: Vector3) -> void:
 	flash_light.light_energy = 3.0
 	flash_t = 0.06
 
-func impact(p: Vector3) -> void:
-	for i in 6:
-		lit.add(p, rv(2.0) + Vector3(0, 1.5, 0), randf_range(0.3, 0.6), randf_range(0.03, 0.07), 9.8, Color(0.5, 0.45, 0.38))
+func impact(p: Vector3, c: Color = Color(0.5, 0.45, 0.38), n: int = 6) -> void:
+	for i in n:
+		lit.add(p, rv(2.0) + Vector3(0, 1.5, 0), randf_range(0.3, 0.6), randf_range(0.03, 0.07), 9.8, c.darkened(randf() * 0.25))
 	glow.add(p, Vector3.ZERO, 0.05, 0.12, 0.0, Color(1.0, 0.85, 0.5, 1))
 
 func tracer(a: Vector3, b: Vector3) -> void:

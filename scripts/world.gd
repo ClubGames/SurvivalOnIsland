@@ -27,6 +27,24 @@ var harvest_all: Array = []
 var depleted: Array = []
 var chunk_mm := {}           # тип -> {ключ чанка: [MultiMesh, ...]}
 var ore_meshes := {}
+# восстановление ресурсов
+const RESPAWN_CLEAR := 30.0  # деревья и глыбы не вырастают ближе этого к игроку
+const SMALL_CLEAR := 18.0    # мелочь, кусты и сундуки — ближе этого
+const REGEN_IDLE := 240.0    # недобитый ресурс восстанавливается, если его не трогать 4 минуты
+var player_pos := Vector3(1e9, 0, 1e9)
+var anims: Array = []        # тряска от удара, падение дерева, рост
+var touched: Array = []      # частично добытые ресурсы
+var events: Array = []       # {"t": "thud", "pos": Vector3} — main проигрывает звук и пыль
+var stump_mesh: Mesh
+var collect_meshes := {}
+const COLLECT := {
+	"stones": {"name": "Камни", "item": "stones", "amount": [20, 35], "respawn": 300.0},
+	"wood": {"name": "Хворост", "item": "wood", "amount": [25, 45], "respawn": 300.0},
+	"metal_ore": {"name": "Металлическая руда", "item": "metal_ore", "amount": [10, 18], "respawn": 450.0},
+	"sulfur_ore": {"name": "Серная руда", "item": "sulfur_ore", "amount": [10, 18], "respawn": 450.0},
+	"mushroom": {"name": "Грибы", "item": "mushroom", "amount": [1, 3], "respawn": 360.0},
+	"coconut": {"name": "Кокос", "item": "coconut", "amount": [1, 2], "respawn": 480.0},
+}
 
 func _init(parent: Node3D, s: int) -> void:
 	seed_v = s
@@ -58,6 +76,7 @@ func _init(parent: Node3D, s: int) -> void:
 	print("  растительность: %d мс" % (Time.get_ticks_msec() - t0))
 	scatter_loose()
 	scatter_resources()
+	scatter_collectibles()
 	map_image = terrain.build_map_image(512)
 	print("  карта: %d мс" % (Time.get_ticks_msec() - t0))
 	# стабильные номера объектов мира — по ним сохранение находит сундуки, кусты и подбираемое
@@ -315,7 +334,7 @@ func scatter_vegetation() -> void:
 			counts["palm"] += 1
 			_add_tree("palm", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 110)
 			if rng.randf() < 0.25:
-				add_pickup("coconut", x + rng.randf_range(-1.5, 1.5), z + rng.randf_range(-1.5, 1.5))
+				add_collect("coconut", x + rng.randf_range(-1.5, 1.5), z + rng.randf_range(-1.5, 1.5))
 		elif hh > 3 and hh < 26 and sl < 0.35 and counts["tree"] < limits["tree"] and r < 0.05 + T.forest(x, z) * 0.25 and near_monument(x, z, 5).is_empty():
 			var s := rng.randf_range(0.75, 1.35)
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.85, 1.2), s)), Vector3(x, hh - 0.2, z))
@@ -418,20 +437,22 @@ func harvest_near(p: Vector3, extra: float = 0.6) -> Dictionary:
 					best = e
 	return best
 
-## Удар инструментом по ресурсу: возвращает {id: количество}
-func hit_harvest(e: Dictionary, gather: Dictionary) -> Dictionary:
+## Удар инструментом по ресурсу: возвращает {id: количество}.
+## from — откуда бьют (дерево падает от игрока)
+func hit_harvest(e: Dictionary, gather: Dictionary, from: Vector3 = Vector3.INF) -> Dictionary:
 	var out := {}
-	if e["kind"] == "tree":
-		var a := mini(int(gather.get("wood", 0)), int(e["left"]))
-		if a <= 0:
-			return out
-		e["left"] = int(e["left"]) - a
+	var is_tree: bool = e["kind"] == "tree"
+	var a := mini(int(gather.get("wood" if is_tree else "ore", 0)), int(e["left"]))
+	if a <= 0:
+		return out
+	e["left"] = int(e["left"]) - a
+	var last := int(e["left"]) <= 0
+	# бонус за последний удар
+	if last:
+		a += maxi(1, int(e["max"]) / 8)
+	if is_tree:
 		out["wood"] = a
 	else:
-		var a := mini(int(gather.get("ore", 0)), int(e["left"]))
-		if a <= 0:
-			return out
-		e["left"] = int(e["left"]) - a
 		match String(e["ore"]):
 			"stone":
 				out["stones"] = a
@@ -442,31 +463,170 @@ func hit_harvest(e: Dictionary, gather: Dictionary) -> Dictionary:
 				out["sulfur_ore"] = a
 				out["stones"] = maxi(1, a / 3)
 		# глыба уменьшается по мере добычи
-		var k := 0.45 + 0.55 * float(e["left"]) / float(e["max"])
-		(e["mesh"] as Node3D).scale = Vector3.ONE * k * float(e["s"])
-	if int(e["left"]) <= 0:
-		_deplete(e, true)
+		(e["mesh"] as Node3D).scale = Vector3.ONE * _ore_k(e) * float(e["s"])
+	e["idle"] = 0.0
+	if last:
+		touched.erase(e)
+		_deplete(e, true, from)
+	else:
+		if not touched.has(e):
+			touched.append(e)
+		var ax := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+		_play(e, "shake", ax)
 	return out
 
-func _deplete(e: Dictionary, gone: bool) -> void:
+func _ore_k(e: Dictionary) -> float:
+	return 0.45 + 0.55 * float(e["left"]) / float(e["max"])
+
+## Трансформ дерева во всех MultiMesh его чанка
+func _tree_set(e: Dictionary, tf: Transform3D) -> void:
+	var lists: Dictionary = chunk_mm.get(e["type"], {})
+	for mm in lists.get(e["key"], []):
+		if mm != null:
+			(mm as MultiMesh).set_instance_transform(int(e["idx"]), tf)
+
+func _tree_hidden(e: Dictionary) -> Transform3D:
+	var tf: Transform3D = e["xf"]
+	return Transform3D(Basis.IDENTITY.scaled(Vector3(0.001, 0.001, 0.001)), tf.origin - Vector3(0, 50, 0))
+
+func _play(e: Dictionary, mode: String, axis: Vector3 = Vector3.RIGHT) -> void:
+	for i in range(anims.size() - 1, -1, -1):
+		if is_same(anims[i]["e"], e):
+			if mode == "shake" and String(anims[i]["m"]) != "shake":
+				return   # падающее или растущее дерево не трясём
+			anims.remove_at(i)
+	anims.append({"e": e, "m": mode, "t": 0.0, "axis": axis, "thud": false})
+
+func _stump(e: Dictionary, on: bool) -> void:
+	if not on:
+		if e.has("stump") and is_instance_valid(e["stump"]):
+			(e["stump"] as Node3D).queue_free()
+		e.erase("stump")
+		return
+	if e.has("stump"):
+		return
+	if stump_mesh == null:
+		var bark := Tex.mat("bark", Color(0.55, 0.42, 0.3), false, 1.0)
+		var top := Tex.color_mat(Color(0.82, 0.66, 0.44), {"roughness": 0.9})
+		stump_mesh = Models.merge([[Models.cyl(0.26, 0.32, 0.5, 10), Transform3D(Basis.IDENTITY, Vector3(0, 0.25, 0)), bark],
+			[Models.cyl(0.25, 0.25, 0.02, 10), Transform3D(Basis.IDENTITY, Vector3(0, 0.5, 0)), top]])
+	var tf: Transform3D = e["xf"]
+	var mi := MeshInstance3D.new()
+	mi.mesh = stump_mesh
+	var s := tf.basis.get_scale().x
+	var w := 0.85 if e["type"] == "palm" else 1.0
+	mi.scale = Vector3(s * w, s * 0.8, s * w)
+	mi.position = tf.origin
+	mi.rotation.y = randf() * TAU
+	mi.visibility_range_end = 220.0
+	root.add_child(mi)
+	e["stump"] = mi
+
+## gone=true — ресурс исчерпан (с анимацией падения, если не instant); false — вырос снова
+func _deplete(e: Dictionary, gone: bool, from: Vector3 = Vector3.INF, instant: bool = false) -> void:
+	e["gone"] = gone
+	(e["cs"] as CollisionShape3D).set_deferred("disabled", gone)
 	if e["kind"] == "tree":
-		var lists: Dictionary = chunk_mm.get(e["type"], {})
-		var tf: Transform3D = e["xf"]
-		var hide := Transform3D(Basis.IDENTITY.scaled(Vector3(0.001, 0.001, 0.001)), tf.origin - Vector3(0, 50, 0))
-		for mm in lists.get(e["key"], []):
-			if mm != null:
-				(mm as MultiMesh).set_instance_transform(int(e["idx"]), hide if gone else tf)
-		(e["cs"] as CollisionShape3D).set_deferred("disabled", gone)
+		_stump(e, gone)
+		if gone:
+			if instant:
+				_tree_set(e, _tree_hidden(e))
+			else:
+				var p: Vector3 = e["pos"]
+				var dir := Vector3(p.x - from.x, 0, p.z - from.z) if from.is_finite() else Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+				if dir.length() < 0.01:
+					dir = Vector3.FORWARD
+				_play(e, "fall", Vector3.UP.cross(dir.normalized()).normalized())
+		else:
+			_play(e, "grow")
 	else:
 		(e["node"] as Node3D).visible = not gone
-		(e["cs"] as CollisionShape3D).set_deferred("disabled", gone)
 		if not gone:
-			(e["mesh"] as Node3D).scale = Vector3.ONE * float(e["s"])
+			(e["mesh"] as Node3D).scale = Vector3.ONE * float(e["s"]) * 0.15
+			_play(e, "grow")
+		elif not instant:
+			events.append({"t": "rubble", "pos": e["pos"]})
 	if gone:
-		e["timer"] = 600.0 if e["kind"] == "tree" else 420.0
-		depleted.append(e)
+		e["left"] = 0
+		e["timer"] = (600.0 if e["kind"] == "tree" else 420.0) * randf_range(0.85, 1.15)
+		if not depleted.has(e):
+			depleted.append(e)
 	else:
 		e["left"] = e["max"]
+		e["timer"] = 0.0
+
+func _clear_of_player(p: Vector3, r: float) -> bool:
+	return Vector2(p.x - player_pos.x, p.z - player_pos.z).length() > r
+
+func _tick_anims(dt: float) -> void:
+	for i in range(anims.size() - 1, -1, -1):
+		var a: Dictionary = anims[i]
+		a["t"] = float(a["t"]) + dt
+		var t: float = a["t"]
+		var e: Dictionary = a["e"]
+		var tree: bool = e["kind"] == "tree"
+		var tf: Transform3D = e["xf"] if tree else Transform3D.IDENTITY
+		var done := false
+		match String(a["m"]):
+			"shake":
+				done = t >= 0.35
+				var sax: Vector3 = a["axis"]
+				var ang := 0.0 if done else sin(t * 40.0) * 0.03 * (1.0 - t / 0.35)
+				if tree:
+					_tree_set(e, Transform3D(Basis(sax, ang) * tf.basis, tf.origin))
+				else:
+					(e["mesh"] as Node3D).position = sax * ang * 2.0
+			"fall":
+				var axis: Vector3 = a["axis"]
+				var ang := minf(1.42, 1.1 * t * t + 0.1 * t)
+				if ang >= 1.42 and not a["thud"]:
+					a["thud"] = true
+					var top := tf.origin + Basis(axis, ang) * Vector3(0, 5.0 * tf.basis.get_scale().y, 0)
+					events.append({"t": "thud", "pos": top, "base": tf.origin})
+				var sc := 1.0
+				if t > 2.4:
+					sc = maxf(0.001, 1.0 - (t - 2.4) / 0.7)
+				done = t >= 3.1
+				if done:
+					_tree_set(e, _tree_hidden(e))
+				else:
+					_tree_set(e, Transform3D((Basis(axis, ang) * tf.basis).scaled(Vector3(sc, sc, sc)), tf.origin - Vector3(0, (1.0 - sc) * 0.6, 0)))
+			"grow":
+				var k := smoothstep(0.0, 1.0, minf(1.0, t / 6.0))
+				var sc := lerpf(0.15, 1.0, k)
+				done = t >= 6.0
+				if tree:
+					_tree_set(e, Transform3D(tf.basis.scaled(Vector3(sc, sc, sc)), tf.origin))
+				else:
+					(e["mesh"] as Node3D).scale = Vector3.ONE * float(e["s"]) * sc
+		if done:
+			anims.remove_at(i)
+
+## Сохранение: [индекс, осталось, таймер, исчерпан] для тронутых ресурсов
+func harvest_state() -> Array:
+	var out: Array = []
+	for i in harvest_all.size():
+		var e: Dictionary = harvest_all[i]
+		var gone: bool = e.get("gone", false)
+		if gone or int(e["left"]) < int(e["max"]):
+			out.append([i, int(e["left"]), snappedf(float(e["timer"]), 0.01), gone])
+	return out
+
+func apply_harvest_state(list: Array) -> void:
+	for v in list:
+		var i := int(v[0])
+		if i < 0 or i >= harvest_all.size():
+			continue
+		var e: Dictionary = harvest_all[i]
+		if bool(v[3]):
+			_deplete(e, true, Vector3.INF, true)
+			e["timer"] = float(v[2])
+		else:
+			e["left"] = clampi(int(v[1]), 1, int(e["max"]))
+			e["idle"] = 0.0
+			touched.append(e)
+			if e["kind"] == "ore":
+				(e["mesh"] as Node3D).scale = Vector3.ONE * _ore_k(e) * float(e["s"])
 
 func _ore_mesh(kind: String) -> Mesh:
 	if ore_meshes.has(kind):
@@ -566,16 +726,95 @@ func set_plant(it: Dictionary, has: bool) -> void:
 	it["has"] = has
 	(it["node"] as Node3D).visible = has
 
-func add_pickup(item: String, x: float, z: float, count: int = 1) -> void:
+func _collect_mesh(kind: String) -> Mesh:
+	if collect_meshes.has(kind):
+		return collect_meshes[kind]
+	var parts: Array = []
+	var r := RandomNumberGenerator.new()
+	r.seed = kind.hash()
+	var rock := Tex.mat("rock", Color(0.78, 0.77, 0.74), true, 0.8)
+	match kind:
+		"stones", "metal_ore", "sulfur_ore":
+			var nug: Material = null
+			if kind == "metal_ore":
+				nug = Tex.color_mat(Color(0.85, 0.5, 0.25), {"metallic": 0.5, "roughness": 0.4})
+			elif kind == "sulfur_ore":
+				nug = Tex.color_mat(Color(1.0, 0.86, 0.2), {"roughness": 0.5})
+			for i in 5:
+				var a := i * TAU / 5.0 + r.randf() * 0.5
+				var rr := r.randf_range(0.1, 0.19)
+				var pos := Vector3(cos(a) * 0.2 * (i % 3), rr * 0.5, sin(a) * 0.2 * (i % 3))
+				var b := Basis.from_euler(Vector3(r.randf(), r.randf() * TAU, r.randf())).scaled(Vector3(rr * 1.2, rr * 0.8, rr))
+				parts.append([Models.deformed(Models.sphere(1.0, 8, 6), 0.25, i * 13 + kind.length(), Vector3.ONE), Transform3D(b, pos), rock])
+				if nug != null:
+					parts.append([Models.box(Vector3(0.06, 0.05, 0.06)), Transform3D(Basis.from_euler(Vector3(a, a, 0.3)), pos + Vector3(0, rr * 0.7, 0)), nug])
+		"wood":
+			var bark := Tex.mat("bark", Color(0.62, 0.48, 0.32), false, 1.0)
+			for i in 7:
+				var a := r.randf() * TAU
+				var ln := r.randf_range(0.6, 1.0)
+				var rad := r.randf_range(0.025, 0.045)
+				var b := Basis(Vector3.UP, a) * Basis(Vector3.FORWARD, PI / 2.0 + r.randf_range(-0.25, 0.25))
+				parts.append([Models.cyl(rad, rad * 1.2, ln, 6), Transform3D(b, Vector3(r.randf_range(-0.12, 0.12), rad + (i / 3) * 0.05, r.randf_range(-0.12, 0.12))), bark])
+		"mushroom":
+			var cap := Tex.color_mat(Color(0.6, 0.33, 0.15), {"roughness": 0.6})
+			var stem := Tex.color_mat(Color(0.93, 0.9, 0.82), {"roughness": 0.8})
+			for i in 4:
+				var a := i * 1.9
+				var k := r.randf_range(0.7, 1.15)
+				var pos := Vector3(cos(a) * 0.12 * (i % 3), 0, sin(a) * 0.12 * (i % 3))
+				parts.append([Models.cyl(0.025 * k, 0.03 * k, 0.16 * k, 7), Transform3D(Basis.IDENTITY, pos + Vector3(0, 0.08 * k, 0)), stem])
+				parts.append([Models.sphere(0.08 * k, 10, 6), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 0.5, 1)), pos + Vector3(0, 0.16 * k, 0)), cap])
+		_:
+			parts.append([Models.sphere(0.16, 10, 7), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.1, 1)), Vector3(0, 0.15, 0)), Tex.mat("bark", Color(0.45, 0.3, 0.15), false, 1.0)])
+	var m := Models.merge(parts)
+	collect_meshes[kind] = m
+	return m
+
+## Мелкий ресурс на земле: подбирается без инструмента и появляется снова
+func add_collect(kind: String, x: float, z: float) -> void:
 	var hh := h(x, z)
 	if hh < 0.2:
 		return
+	var c: Dictionary = COLLECT[kind]
 	var mi := MeshInstance3D.new()
-	mi.mesh = Models.sphere(0.16, 8, 6)
-	mi.material_override = Tex.mat("bark", Color(0.45, 0.3, 0.15), false, 1.0)
-	mi.position = Vector3(x, hh + 0.13, z)
+	mi.mesh = _collect_mesh(kind)
+	mi.position = Vector3(x, hh - 0.03, z)
+	mi.rotation.y = rng.randf() * TAU
+	mi.visibility_range_end = 120.0
 	root.add_child(mi)
-	interactables.append({"type": "pickup", "item": item, "count": count, "pos": mi.position, "node": mi, "name": Items.item_name(item)})
+	interactables.append({"type": "collect", "kind": kind, "item": c["item"], "name": c["name"], "amount": c["amount"], "respawn": c["respawn"],
+		"node": mi, "pos": mi.position + Vector3(0, 0.25, 0), "has": true, "timer": 0.0})
+
+func scatter_collectibles() -> void:
+	var counts := {"stones": 0, "wood": 0, "metal_ore": 0, "sulfur_ore": 0, "mushroom": 0}
+	var limits := {"stones": 90, "wood": 90, "metal_ore": 40, "sulfur_ore": 35, "mushroom": 60}
+	for t in 30000:
+		var a := rng.randf() * TAU
+		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 0.93
+		var x := cos(a) * d
+		var z := sin(a) * d
+		var hh := h(x, z)
+		if hh < 1.0 or terrain.slope(x, z) > 0.45 or not near_monument(x, z, 5).is_empty():
+			continue
+		var fo := terrain.forest(x, z)
+		var r := rng.randf()
+		var kind := ""
+		if r < 0.3:
+			kind = "stones"
+		elif r < 0.6:
+			kind = "wood" if (fo > 0.2 or hh < 6.0) else ""
+		elif r < 0.75:
+			kind = "metal_ore" if hh > 7.0 else ""
+		elif r < 0.88:
+			kind = "sulfur_ore" if hh > 9.0 else ""
+		else:
+			kind = "mushroom" if (fo > 0.35 and hh > 3.5) else ""
+		if kind == "" or counts[kind] >= limits[kind]:
+			continue
+		add_collect(kind, x, z)
+		counts[kind] += 1
+	veg_counts["collect"] = counts
 
 func scatter_loose() -> void:
 	var n := 0
@@ -598,26 +837,39 @@ func set_berries(it: Dictionary, visible: bool) -> void:
 
 func update(dt: float, elapsed: float, daylight: float) -> void:
 	for it in interactables:
-		if it["type"] == "container" and float(it["respawn"]) > 0.0 and it["empty"]:
-			it["timer"] -= dt
-			if it["timer"] <= 0.0:
-				it["items"] = Inv.from_dict(Items.roll_loot(it["kind"]), 12)
-				it["empty"] = false
-		elif it["type"] == "plant" and not it["has"]:
-			it["timer"] -= dt
-			if it["timer"] <= 0.0:
-				set_plant(it, true)
-		elif it["type"] == "bush" and not it["has"]:
-			it["timer"] -= dt
-			if it["timer"] <= 0.0:
-				it["has"] = true
-				set_berries(it, true)
+		var tp: String = it["type"]
+		if tp == "container":
+			# лут обновляется через время после того, как сундук обыскали (даже не до конца)
+			if float(it["respawn"]) > 0.0 and (it["empty"] or it.get("looted", false)):
+				it["timer"] = maxf(0.0, float(it["timer"]) - dt)
+				if it["timer"] <= 0.0 and _clear_of_player(it["pos"], SMALL_CLEAR):
+					it["items"] = Inv.from_dict(Items.roll_loot(String(it.get("loot", it["kind"]))), 12)
+					it["empty"] = false
+					it["looted"] = false
+		elif (tp == "plant" or tp == "collect" or tp == "bush") and not it["has"]:
+			it["timer"] = maxf(0.0, float(it["timer"]) - dt)
+			if it["timer"] <= 0.0 and _clear_of_player(it["pos"], SMALL_CLEAR):
+				if tp == "bush":
+					it["has"] = true
+					set_berries(it, true)
+				else:
+					set_plant(it, true)
 	for i in range(depleted.size() - 1, -1, -1):
 		var e: Dictionary = depleted[i]
-		e["timer"] = float(e["timer"]) - dt
-		if float(e["timer"]) <= 0.0:
+		e["timer"] = maxf(0.0, float(e["timer"]) - dt)
+		if float(e["timer"]) <= 0.0 and _clear_of_player(e["pos"], RESPAWN_CLEAR):
 			depleted.remove_at(i)
 			_deplete(e, false)
+	# недобитые деревья и глыбы потихоньку восстанавливаются
+	for i in range(touched.size() - 1, -1, -1):
+		var e: Dictionary = touched[i]
+		e["idle"] = float(e.get("idle", 0.0)) + dt
+		if float(e["idle"]) > REGEN_IDLE:
+			touched.remove_at(i)
+			e["left"] = e["max"]
+			if e["kind"] == "ore":
+				(e["mesh"] as Node3D).scale = Vector3.ONE * float(e["s"])
+	_tick_anims(dt)
 	var night := 1.0 - daylight
 	for b in beams:
 		var node: Node3D = b["node"]

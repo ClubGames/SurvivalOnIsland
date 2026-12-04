@@ -292,7 +292,7 @@ func quick_heal() -> void:
 	game.hud.message("Нет бинтов и аптечек", "warn")
 
 func quick_eat() -> void:
-	for id in ["fish", "canned", "coconut", "berries"]:
+	for id in ["fish", "canned", "coconut", "mushroom", "berries"]:
 		if count(id) > 0:
 			use_item(id)
 			return
