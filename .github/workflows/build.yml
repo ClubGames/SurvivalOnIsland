@@ -159,9 +159,13 @@ jobs:
           path: game
       - name: Run exported .exe headless autotest
         shell: bash
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: utf-8
         run: |
           set +e
-          timeout 900 ./game/SurvivalOnIsland.exe --headless --log-file winlog.log -- --autotest > autotest.log 2>&1
+          timeout -k 10 400 ./game/SurvivalOnIsland.exe --headless --log-file winlog.log -- --autotest > autotest.log 2>&1
           code=$?
           cat autotest.log winlog.log > all.log 2>/dev/null
+          echo "exe exit code: $code"; tail -40 all.log
           python .github/scripts/annotate.py all.log "Windows .exe" $code

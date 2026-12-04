@@ -27,7 +27,9 @@ void fragment() {
 	float sand_w = 1.0 - smoothstep(1.8, 2.8, wpos.y);
 	float rock_w = smoothstep(0.2, 0.38, slope) * step(1.0, wpos.y);
 	float detail = mix(mix(g / 0.42, s / 0.72, sand_w), r / 0.42, rock_w);
-	ALBEDO = COLOR.rgb * clamp(0.55 + detail * 0.45, 0.4, 1.4);
+	// вершинные цвета заданы в sRGB — переводим в линейное пространство
+	vec3 base = pow(COLOR.rgb, vec3(2.2));
+	ALBEDO = base * clamp(0.6 + detail * 0.4, 0.5, 1.25);
 	ROUGHNESS = mix(0.95, 0.75, sand_w * step(wpos.y, 0.3));
 	if (rock_w > 0.01) {
 		NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), texture(nrm_rock, wpos.xz * 0.12 + wpos.y * 0.07).rgb, rock_w);
