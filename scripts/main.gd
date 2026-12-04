@@ -1119,13 +1119,13 @@ func _res_shots() -> void:
 			break
 	if not tree.is_empty():
 		var tp: Vector3 = tree["pos"]
-		var cp := tp + Vector3(7.0, 0, 3.0)
+		var cp := tp + Vector3(10.0, 0, 0.0)
 		player.position = Vector3(cp.x, world.h(cp.x, cp.z) + 0.3, cp.z)
 		await _frames(3)
-		_look_at(tp + Vector3(-3.0, 3.0, 2.0))
+		_look_at(tp + Vector3(0, 2.2, -1.5))
 		await _frames(5)
 		while int(tree["left"]) > 0:
-			world.hit_harvest(tree, {"wood": 1000}, player.position + Vector3(0, 0, -2))
+			world.hit_harvest(tree, {"wood": 1000}, tp + Vector3(0, 0, 5.0))
 		await get_tree().create_timer(0.75).timeout
 		await _shot("24_tree_fall")
 		await get_tree().create_timer(2.6).timeout
@@ -1381,7 +1381,7 @@ func _test_resources() -> bool:
 		if cont.get("looted", false) or cont["empty"] or Inv.is_empty(cont["items"]):
 			errs.append("лут в сундуке не обновился")
 	world.player_pos = player.position
-	_log("ресурсы: дерево %d ударов → %d дерева, глыба → %d камня, мелочь на земле %s" % [int(tree["max"]), wood, stones, str(world.veg_counts.get("collect", {}))])
+	_log("ресурсы: дерево (запас %d) → %d дерева, глыба → %d камня, мелочь на земле %s" % [int(tree["max"]), wood, stones, str(world.veg_counts.get("collect", {}))])
 	for e in errs:
 		_log("  ОШИБКА РЕСУРСОВ: " + str(e))
 	_log("восстановление ресурсов: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
