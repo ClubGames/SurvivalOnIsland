@@ -53,6 +53,11 @@ const ITEMS := {
 	"pistol": {"name": "Самодельный пистолет", "icon": "⌐", "desc": "Ненадёжный, но стреляет.", "weapon": true, "price": 90.0},
 	"shotgun": {"name": "Двустволка", "icon": "═", "desc": "Разносит всё вблизи.", "weapon": true, "price": 170.0},
 	"rifle": {"name": "Винтовка", "icon": "━", "desc": "Точная и дальнобойная.", "weapon": true, "price": 280.0},
+	# --- строительство ---
+	"building_plan": {"name": "План строительства", "icon": "▦", "desc": "Чертёж дома: фундаменты, стены, проёмы, перекрытия и лестницы. Детали ставятся из соломы за дерево.", "build": true, "price": 2.0},
+	"hammer": {"name": "Киянка", "icon": "⚒", "desc": "Улучшает постройки до дерева, камня и металла, чинит, поворачивает и сносит их.", "weapon": true, "price": 8.0},
+	"door_wood": {"name": "Деревянная дверь", "icon": "▯", "desc": "Ставится в дверной проём. Открывается клавишей E.", "build": true, "price": 30.0},
+	"lock": {"name": "Замок", "icon": "⊠", "desc": "Вешается на дверь: открыть её сможет только хозяин замка.", "build": true, "price": 12.0, "stack": 5},
 	# --- размещаемое ---
 	"box": {"name": "Деревянный ящик", "icon": "▤", "desc": "Хранилище на 18 ячеек. Возьмите в руки и нажмите ЛКМ, чтобы поставить.", "deploy": "box", "price": 15.0},
 	"furnace": {"name": "Печь", "icon": "♨", "desc": "Плавит руду в фрагменты и серу. Топливо — дерево.", "deploy": "furnace", "price": 25.0},
@@ -70,6 +75,7 @@ const WEAPONS := {
 	"pickaxe": {"name": "Кирка", "melee": true, "damage": 26.0, "range": 2.4, "rate": 0.85, "gather": {"wood": 4, "ore": 24}},
 	"club": {"name": "Дубина", "melee": true, "damage": 24.0, "range": 2.5, "rate": 0.75, "gather": {"wood": 2, "ore": 1}},
 	"machete": {"name": "Мачете", "melee": true, "damage": 38.0, "range": 2.6, "rate": 0.55, "gather": {"wood": 5, "ore": 1}},
+	"hammer": {"name": "Киянка", "melee": true, "damage": 10.0, "range": 2.4, "rate": 0.55},
 	"pistol": {"name": "Самодельный пистолет", "melee": false, "damage": 28.0, "range": 90.0, "rate": 0.3, "mag": 8, "reload": 1.6, "ammo": "ammo_pistol", "spread": 0.018, "pellets": 1, "auto": false},
 	"shotgun": {"name": "Двустволка", "melee": false, "damage": 16.0, "range": 32.0, "rate": 0.9, "mag": 2, "reload": 2.2, "ammo": "ammo_shell", "spread": 0.085, "pellets": 8, "auto": false},
 	"rifle": {"name": "Винтовка", "melee": false, "damage": 70.0, "range": 250.0, "rate": 1.1, "mag": 5, "reload": 2.5, "ammo": "ammo_rifle", "spread": 0.003, "pellets": 1, "auto": false},

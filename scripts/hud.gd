@@ -63,6 +63,9 @@ var menu_new_note: Label
 
 # ---- окна
 var inv_ui: InvUI
+var build_ui: BuildUI
+var markers_ui: MarkerUI
+var build_hint: Label
 var pickup_box: VBoxContainer
 var hud_queue: HBoxContainer
 var _hud_queue_sig := ""
@@ -140,6 +143,8 @@ func _ready() -> void:
 	_build_pause()
 	inv_ui = InvUI.new(self)
 	inv_ui.build()
+	build_ui = BuildUI.new(self)
+	build_ui.build()
 	_build_trade()
 	_build_map()
 	_build_death()
@@ -558,6 +563,14 @@ func _build_hud() -> void:
 	wname_lbl.position = Vector2(-200, -126)
 	wname_lbl.size = Vector2(400, 26)
 	hud_root.add_child(wname_lbl)
+	# подсказка строительства (план, киянка, дверь, замок)
+	build_hint = _label("", 15, C_TEXT, f_bold, true)
+	build_hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	build_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	build_hint.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	build_hint.position = Vector2(-340, -222)
+	build_hint.size = Vector2(680, 84)
+	hud_root.add_child(build_hint)
 	hotbar = HBoxContainer.new()
 	hotbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hotbar.position = Vector2(-237, -92)
@@ -676,6 +689,7 @@ func _draw_minimap() -> void:
 		minimap.draw_circle(q, 13, Color(0, 0, 0, 0.4))
 		if not Icons.draw_at(minimap, "map_" + String(m["type"]), q, 26.0):
 			minimap.draw_string(font, q + Vector2(-7, 6), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 14, 15, ic[1])
+	markers_ui.draw_on_minimap(minimap, inner, src, k)
 	_draw_arrow(minimap, sz / 2.0, game.player.yaw, 8.0)
 	# рамка со скруглением поверх (углы закрываются цветом рамки)
 	minimap.draw_style_box(_sb(Color.TRANSPARENT, 12, Color(0.05, 0.055, 0.06, 0.95), 4, 0), Rect2(Vector2(-1, -1), sz + Vector2(2, 2)))
@@ -731,6 +745,7 @@ func _draw_compass() -> void:
 			compass.draw_string(font, at + Vector2(-8, 6), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 16, 14, Color(ic[1], a))
 		compass.draw_string_outline(f_bold, at + Vector2(-30, 22), "%d м" % int(dist), HORIZONTAL_ALIGNMENT_CENTER, 60, 11, 3, Color(0, 0, 0, 0.6 * a))
 		compass.draw_string(f_bold, at + Vector2(-30, 22), "%d м" % int(dist), HORIZONTAL_ALIGNMENT_CENTER, 60, 11, Color(1, 1, 1, 0.75 * a))
+	markers_ui.draw_on_compass(compass, heading, fov, cy)
 	var mid := Vector2(w / 2.0, cy - 9)
 	compass.draw_colored_polygon(PackedVector2Array([mid + Vector2(-5, -4), mid + Vector2(5, -4), mid + Vector2(0, 3)]), C_ACC)
 
@@ -1001,6 +1016,12 @@ func update_hud(dt: float) -> void:
 	crosshair.queue_redraw()
 	minimap.queue_redraw()
 	compass.queue_redraw()
+	markers_ui.overlay.queue_redraw()
+	var bh := Building.hint(p) if panel == "" else ""
+	build_hint.text = bh
+	build_hint.visible = bh != ""
+	if panel == "map" and markers_ui.editing:
+		bigmap.queue_redraw()
 
 # ================= Панели =================
 func open_panel(name: String) -> void:
@@ -1604,14 +1625,21 @@ func sell(id: String) -> void:
 # ---------------- карта ----------------
 func _build_map() -> void:
 	var s := _screen("map", 0.7)
-	var vb := _window(s, "Карта острова", Vector2(760, 0))
+	var vb := _window(s, "Карта острова", Vector2(1040, 0))
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 16)
+	vb.add_child(hb)
 	bigmap = Control.new()
 	bigmap.custom_minimum_size = Vector2(720, 720)
 	bigmap.draw.connect(_draw_bigmap)
-	vb.add_child(bigmap)
+	hb.add_child(bigmap)
+	markers_ui = MarkerUI.new(self)
+	markers_ui.build(hb, bigmap)
 
 func open_map() -> void:
 	open_panel("map")
+	markers_ui.editing = false
+	markers_ui.refresh()
 	bigmap.queue_redraw()
 
 func _draw_bigmap() -> void:
@@ -1628,6 +1656,7 @@ func _draw_bigmap() -> void:
 			bigmap.draw_string(font, q + Vector2(-10, 7), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 20, 19, ic[1])
 		bigmap.draw_string_outline(f_bold, q + Vector2(-100, 38), m["name"], HORIZONTAL_ALIGNMENT_CENTER, 200, 14, 5, Color(0, 0, 0, 0.85))
 		bigmap.draw_string(f_bold, q + Vector2(-100, 38), m["name"], HORIZONTAL_ALIGNMENT_CENTER, 200, 14, C_TEXT)
+	markers_ui.draw_on_bigmap(k)
 	_draw_arrow(bigmap, _w2map(game.player.position) * k, game.player.yaw, 11.0)
 	bigmap.draw_style_box(_sb(Color.TRANSPARENT, 10, Color(0.05, 0.055, 0.06, 1.0), 4, 0), Rect2(Vector2(-2, -2), sz + Vector2(4, 4)))
 

@@ -8,6 +8,8 @@ var state := "rising"
 var rise_t := 0.0
 var groan_t := 3.0
 var burn_mat: StandardMaterial3D
+var wall: Dictionary = {}     # постройка, которую ломает зомби
+var wall_chk := 0.0
 
 func setup_zombie(g, pos: Vector3, day: int) -> void:
 	setup(g, "zombie", pos, {"hp": 55.0 + day * 6.0})
@@ -56,6 +58,23 @@ func ai(dt: float) -> void:
 		var t = target
 		var tp: Vector3 = t.position
 		var d := dist_to(tp)
+		# дорогу преграждает постройка — ломаем её
+		wall_chk -= dt
+		if d > 1.3 and d < 40.0 and wall_chk <= 0.0:
+			wall_chk = 0.3
+			wall = g.build_in_way(self, tp)
+		if d > 1.3 and not wall.is_empty() and not wall.get("removed", false):
+			stop()
+			face_to(tp, dt)
+			if cool <= 0.0:
+				cool = 1.5
+				attack_anim = 1.0
+				var wb: Dictionary = wall
+				set_pending(0.3, func():
+					if alive and not wb.get("removed", false):
+						g.damage_build(wb, damage)
+				)
+			return
 		if d > 1.3:
 			move_to(tp, speed * 1.2 if burning else speed, dt, 1.2, true)
 		else:

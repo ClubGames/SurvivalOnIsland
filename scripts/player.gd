@@ -39,6 +39,10 @@ var place_rot := 0.0
 var ghost: Node3D
 var ghost_kind := ""
 var ghost_ok := false
+var build_piece := "foundation"   # что ставит план строительства
+var bghost: Node3D                # призрак детали дома
+var bghost_kind := ""
+var bplace: Dictionary = {}       # куда встанет деталь: {ok, pos, rot, why, piece}
 var cool := 0.0
 var reloading := 0.0
 var swing_t := 0.0
@@ -184,7 +188,7 @@ func set_weapon(id: String) -> void:
 
 static func _belt_first(id: String) -> bool:
 	var it: Dictionary = Items.ITEMS.get(id, {})
-	return it.get("weapon", false) or it.has("use") or it.has("deploy")
+	return it.get("weapon", false) or it.has("use") or it.has("deploy") or it.has("build")
 
 ## Выдаёт предметы: сначала в неполные стопки, потом на пояс (оружие, еда) или в инвентарь (ресурсы).
 ## Что не влезло — выпадает сумкой под ноги. Возвращает, сколько выпало.
@@ -458,6 +462,7 @@ func tick(dt: float, active: bool) -> void:
 	var h = held()
 	var hit_: Dictionary = Items.ITEMS.get(held_id, {}) if h != null else {}
 	_update_ghost(active and hit_.has("deploy"), String(hit_.get("deploy", "")))
+	Building.update_ghost(self, active and hit_.has("build"))
 	if reloading > 0.0:
 		reloading -= dt
 		if reloading <= 0.0 and h != null:
@@ -482,6 +487,14 @@ func tick(dt: float, active: bool) -> void:
 					s_take_held()
 			else:
 				g.hud.message("Здесь нельзя поставить — нужна ровная свободная земля", "warn")
+	elif trigger and weapon == "fists" and hit_.has("build"):
+		fire_latch = false
+		if cool <= 0.0:
+			cool = 0.3
+			if held_id == "lock":
+				Building.try_lock(self)
+			else:
+				Building.try_place(self)
 	elif trigger and cool <= 0.0:
 		fire_latch = false
 		if def["melee"]:

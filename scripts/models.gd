@@ -63,6 +63,14 @@ static func weapon(id: String) -> Node3D:
 		"rock":
 			var r := _mi(sphere(0.062, 9, 6), stone, Vector3(0, 0.035, -0.012), Vector3(0.3, 0.5, 0.2), g)
 			r.scale = Vector3(1.15, 0.85, 1.0)
+		"hammer":
+			# киянка: деревянная рукоять, металлическая голова с бойком (−Z) и гвоздодёром (+Z)
+			_mi(cyl(0.017, 0.021, 0.5, 8), wood, Vector3(0, 0.16, 0), Vector3.ZERO, g)
+			_mi(cyl(0.024, 0.024, 0.13, 8), wrap, Vector3(0, -0.02, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.042, 0.05, 0.075)), metal, Vector3(0, 0.4, -0.005), Vector3.ZERO, g)
+			_mi(cyl(0.026, 0.026, 0.06, 10), steel, Vector3(0, 0.4, -0.07), r90, g)
+			for sx in [-0.011, 0.011]:
+				_mi(box(Vector3(0.012, 0.022, 0.085)), metal, Vector3(sx, 0.392, 0.07), Vector3(-0.35, 0, 0), g)
 		"club":
 			_mi(cyl(0.046, 0.022, 0.68, 10), dark_wood, Vector3(0, 0.27, 0), Vector3.ZERO, g)
 			_mi(cyl(0.027, 0.027, 0.17, 10), wrap, Vector3(0, -0.005, 0), Vector3.ZERO, g)
@@ -306,6 +314,30 @@ static func held_item(id: String) -> Node3D:
 				_mi(box(Vector3(0.14, 0.035, 0.012)), am, Vector3(0, i * 0.038 - 0.02, 0), Vector3(-0.15, 0, 0), m)
 			for x in [-0.045, 0.045]:
 				_mi(box(Vector3(0.014, 0.12, 0.016)), Tex.color_mat(Color(0.3, 0.2, 0.12)), Vector3(x, 0.02, -0.004), Vector3(-0.15, 0, 0), m)
+		"building_plan":
+			var paper := Tex.color_mat(Color(0.2, 0.42, 0.72), {"roughness": 0.8})
+			var ink := Tex.color_mat(Color(0.88, 0.93, 1.0), {"roughness": 0.8})
+			_mi(box(Vector3(0.15, 0.004, 0.11)), paper, Vector3(0, 0, 0), Vector3(-0.35, 0, 0.05), m)
+			for i in 3:
+				_mi(box(Vector3(0.1 - i * 0.02, 0.0045, 0.004)), ink, Vector3(0, 0.0005 + (0.03 - i * 0.025) * sin(0.35), -0.03 + i * 0.025), Vector3(-0.35, 0, 0.05), m)
+			_mi(box(Vector3(0.004, 0.0045, 0.06)), ink, Vector3(-0.04, 0.0005, 0), Vector3(-0.35, 0, 0.05), m)
+			_mi(cyl(0.017, 0.017, 0.16, 12), paper, Vector3(0, 0.025, 0.06), rz, m)
+			_mi(cyl(0.018, 0.018, 0.012, 12), Tex.color_mat(Color(0.75, 0.6, 0.35)), Vector3(0, 0.025, 0.06), rz, m)
+		"door_wood":
+			var dw := Tex.mat("planks", Color(0.62, 0.45, 0.3), false, 6.0)
+			_mi(box(Vector3(0.1, 0.17, 0.012)), dw, Vector3.ZERO, Vector3(0, 0.3, 0), m)
+			for y in [-0.05, 0.05]:
+				_mi(box(Vector3(0.095, 0.012, 0.016)), Tex.color_mat(Color(0.38, 0.27, 0.18)), Vector3(0, y, 0), Vector3(0, 0.3, 0), m)
+		"lock":
+			var lk_brass := Tex.color_mat(Color(0.85, 0.66, 0.3), {"metallic": 0.85, "roughness": 0.3})
+			_mi(box(Vector3(0.06, 0.05, 0.026)), lk_brass, Vector3.ZERO, Vector3.ZERO, m)
+			var sh := TorusMesh.new()
+			sh.inner_radius = 0.016
+			sh.outer_radius = 0.022
+			sh.rings = 16
+			sh.ring_segments = 6
+			_mi(sh, metal, Vector3(0, 0.03, 0), Vector3(PI / 2.0, 0, 0), m)
+			_mi(cyl(0.006, 0.006, 0.004, 8), Tex.color_mat(Color(0.1, 0.1, 0.1)), Vector3(0, -0.005, -0.014), r90, m)
 		"burlap_hood", "burlap_shirt", "burlap_pants":
 			for i in 2:
 				_mi(box(Vector3(0.12, 0.022, 0.09)), canvas, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)

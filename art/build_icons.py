@@ -30,6 +30,8 @@ ORDER = [
     "pipe", "spring", "rock", "stone_hatchet", "stone_pickaxe", "hatchet", "pickaxe",
     "burlap_hood", "burlap_shirt", "burlap_pants", "helmet", "wood_armor", "box", "furnace", "workbench1", "workbench2",
     "mushroom",
+    # строительство
+    "building_plan", "hammer", "door_wood", "lock", "b_foundation", "b_wall", "b_doorway", "b_window", "b_floor", "b_stairs",
 ]
 
 

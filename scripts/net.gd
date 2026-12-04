@@ -783,6 +783,78 @@ func h_deploy(d: Dictionary) -> void:
 	if bool(d.get("lit", false)):
 		Deploy.set_lit(game, dp, true, true)
 
+# --- постройки (Building): хозяин рассылает изменения ---
+func on_build_add(b: Dictionary) -> void:
+	if mode == "host":
+		_to_ready("h_build_add", [Building.data_of(b)])
+
+func on_build_set(b: Dictionary) -> void:
+	if mode == "host":
+		_to_ready("h_build_set", [Building.data_of(b)])
+
+func on_build_del(nids: Array) -> void:
+	if mode == "host":
+		_to_ready("h_build_del", [nids])
+
+@rpc("authority", "call_remote", "reliable")
+func h_build_add(d: Dictionary) -> void:
+	if game.world == null or not Building.find(game, int(d["nid"])).is_empty():
+		return
+	Building.spawn(game, d)
+
+@rpc("authority", "call_remote", "reliable")
+func h_build_set(d: Dictionary) -> void:
+	if game.world == null:
+		return
+	var b := Building.find(game, int(d["nid"]))
+	if b.is_empty():
+		Building.spawn(game, d)
+	else:
+		Building.apply_data(game, b, d)
+
+@rpc("authority", "call_remote", "reliable")
+func h_build_del(nids: Array) -> void:
+	if game.world == null:
+		return
+	for n in nids:
+		var b := Building.find(game, int(n))
+		if not b.is_empty():
+			Building.remove(game, b)
+
+func send_build(piece: String, pos: Vector3, rot: float) -> void:
+	rpc_id(1, "c_build", piece, pos, rot)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_build(piece: String, pos: Vector3, rot: float) -> void:
+	if mode != "host" or not Building.PIECES.has(piece):
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var why := Building.check(game, piece, pos, rot, false)
+	if why != "":
+		rpc_id(s, "h_got", {"door_wood": 1} if piece == "door" else Building.cost(piece, "twig"), "")
+		rpc_id(s, "h_msg", why, "warn")
+		return
+	var b := Building.spawn(game, {"piece": piece, "pos": pos, "rot": rot, "owner": String(players.get(s, {}).get("name", ""))})
+	on_build_add(b)
+
+func send_build_op(nid: int, op: String, arg: Variant, paid: Dictionary) -> void:
+	rpc_id(1, "c_build_op", nid, op, arg, paid)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_build_op(nid: int, op: String, arg: Variant, paid: Dictionary) -> void:
+	if mode != "host":
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var b := Building.find(game, nid)
+	var err := "Постройки уже нет"
+	if not b.is_empty():
+		err = Building.apply_op(game, b, op, arg, String(players.get(s, {}).get("name", "")))
+	if err != "":
+		if not paid.is_empty():
+			rpc_id(s, "h_got", paid, "")
+		if op != "damage":
+			rpc_id(s, "h_msg", err, "warn")
+
 # --- запросы клиента к хозяину ---
 func send_take(it: Dictionary) -> void:
 	rpc_id(1, "c_take", key_of(it))
@@ -967,7 +1039,7 @@ func player_state() -> Dictionary:
 	var p: Player = game.player
 	return {"pos": p.position, "yaw": p.yaw, "hp": p.hp, "food": p.food, "water": p.water,
 		"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
-		"known": p.known.duplicate(), "alive": p.alive}
+		"known": p.known.duplicate(), "alive": p.alive, "markers": (game.markers as Array).duplicate(true)}
 
 func apply_player_state(st: Dictionary) -> void:
 	var p: Player = game.player
@@ -983,6 +1055,8 @@ func apply_player_state(st: Dictionary) -> void:
 	p.wear = Inv.copy(st["wear"])
 	p.sel = int(st["sel"])
 	p.known = (st["known"] as Array).duplicate()
+	if st.has("markers"):
+		game.markers = (st["markers"] as Array).duplicate(true)
 	p.weapon = ""
 	p.held_id = "-"
 	p.changed()
@@ -1015,6 +1089,8 @@ func c_test(what: String, arg: int) -> void:
 			res = (not it.is_empty()) and Inv.is_empty(it["items"])
 		"deploys":
 			res = (game.deploys as Array).size()
+		"builds":
+			res = (game.builds as Array).size()
 		"stash":
 			res = stash.has(String(players.get(s, {}).get("name", "")))
 		"harvest_left":

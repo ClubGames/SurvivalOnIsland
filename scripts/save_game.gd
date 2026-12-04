@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 3   # 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 4   # 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -183,6 +183,10 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
 			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1))})
 	d["deploys"] = deps
+	var blds: Array = []
+	for b in g.builds:
+		blds.append(Building.data_of(b))
+	d["builds"] = blds
 	d["objs"] = objs
 	d["present"] = present
 	d["bags"] = bags
@@ -214,6 +218,7 @@ static func collect(g) -> Dictionary:
 			"hp": p.hp, "food": p.food, "water": p.water, "stamina": p.stamina,
 			"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
 			"known": p.known.duplicate(), "queue": p.queue.duplicate(true), "flash": p.flash_on,
+			"markers": (g.markers as Array).duplicate(true),
 		},
 	}
 	d.merge(collect_world(g, false))
@@ -318,6 +323,12 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 			dp["t"] = float(dd.get("t", 0.0))
 		if dd.get("lit", false):
 			Deploy.set_lit(g, dp, true, true)
+	# дома
+	for bd in d.get("builds", []):
+		var bdata: Dictionary = (bd as Dictionary).duplicate()
+		if not use_nid:
+			bdata.erase("nid")
+		Building.spawn(g, bdata)
 
 
 
@@ -348,6 +359,7 @@ static func apply(g, d: Dictionary) -> void:
 	p.water = float(pd["water"])
 	p.stamina = float(pd["stamina"])
 	p.flash_on = bool(pd["flash"])
+	g.markers = (pd.get("markers", []) as Array).duplicate(true)
 	if pd.has("main"):
 		p.main = Inv.copy(pd["main"])
 		p.belt = Inv.copy(pd["belt"])

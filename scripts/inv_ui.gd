@@ -457,8 +457,18 @@ func _refresh_detail() -> void:
 		detail.add_child(hud._stat_row("Продать торговцу", "%d" % Items.sell_price_of(id, int(s["n"]))))
 		if Items.sell_lot(id) > 1:
 			detail.add_child(hud._stat_row("Принимают партиями", "по %d шт" % Items.sell_lot(id)))
-	if it.has("deploy"):
-		var hint: Label = hud._label("Положите на пояс, выберите клавишей 1–6 и нажмите ЛКМ, чтобы поставить. R — повернуть.", 14, Hud.C_GOOD)
+	if it.has("deploy") or it.has("build") or id == "hammer":
+		var htxt := "Положите на пояс, выберите клавишей 1–6 и нажмите ЛКМ, чтобы поставить. R — повернуть."
+		match id:
+			"building_plan":
+				htxt = "Возьмите в руки: ПКМ — выбор детали, ЛКМ — поставить, R — повернуть лестницу."
+			"hammer":
+				htxt = "Возьмите в руки: ЛКМ по постройке — ремонт, ПКМ — улучшить, повернуть или снести."
+			"door_wood":
+				htxt = "Возьмите в руки и наведите на дверной проём. ЛКМ — поставить, E — открыть или закрыть."
+			"lock":
+				htxt = "Возьмите в руки и нажмите ЛКМ по своей двери — открывать её сможете только вы."
+		var hint: Label = hud._label(htxt, 14, Hud.C_GOOD)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_child(hint)
 	var bh := HBoxContainer.new()
@@ -484,7 +494,7 @@ func _kind_name(id: String) -> String:
 		return "Расходник"
 	if it.get("ammo", false):
 		return "Боеприпасы"
-	if it.has("deploy"):
+	if it.has("deploy") or it.has("build"):
 		return "Постройка"
 	if id == "scrap":
 		return "Валюта"
