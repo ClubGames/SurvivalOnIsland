@@ -5,11 +5,11 @@ extends Node3D
 ## и поворот кисти, а плечо и локоть считаются сами, поэтому рука вращается от плеча, а не от запястья.
 ## Холодное оружие держится вертикально (рукоять вдоль оси хвата), огнестрел — двумя руками.
 
-const L1 := 0.3          # плечо → локоть
-const L2 := 0.28         # локоть → запястье
+const L1 := 0.31         # плечо → локоть
+const L2 := 0.29         # локоть → запястье
 const WRIST := Vector3(0, -0.006, 0.1)   # запястье относительно точки хвата (в осях кисти)
-const SH_R := Vector3(0.24, -0.36, 0.14)
-const SH_L := Vector3(-0.24, -0.36, 0.14)
+const SH_R := Vector3(0.24, -0.36, 0.1)
+const SH_L := Vector3(-0.24, -0.36, 0.1)
 
 var kind := "fists"      # fists | melee | rock | gun | item | deploy
 var weapon_id := "fists"
@@ -49,7 +49,7 @@ func _vm_mat(m: Material) -> Material:
 	d.set("use_z_clip_scale", true)
 	d.set("z_clip_scale", 0.25)
 	d.set("use_fov_override", true)
-	d.set("fov_override", 68.0)
+	d.set("fov_override", 80.0)
 	_mat_cache[m] = d
 	return d
 
@@ -113,7 +113,7 @@ func build(wid: String, hid: String) -> void:
 		elif Items.ITEMS.get(hid, {}).has("deploy"):
 			kind = "deploy"
 			item = Models.held_item(hid)
-			item.scale = Vector3.ONE * 1.6
+			item.scale = Vector3.ONE * 0.7
 			add_child(item)
 		else:
 			kind = "item"
@@ -121,6 +121,7 @@ func build(wid: String, hid: String) -> void:
 			(arm_r["hand"] as Node3D).add_child(item)
 	else:
 		item = Models.weapon(wid)
+		item.scale = Vector3.ONE * 0.82
 		(arm_r["hand"] as Node3D).add_child(item)
 		if wid == "rock":
 			kind = "rock"
@@ -191,32 +192,32 @@ static func _keys(t: float, keys: Array) -> Array:
 	return [last[1], last[2]]
 
 const Z := Vector3.ZERO
-const K_SWING := [[0.0, Z, Z], [0.3, Vector3(0.05, 0.11, 0.12), Vector3(0.95, 0.15, -0.3)],
-	[0.46, Vector3(-0.12, -0.12, -0.2), Vector3(-1.35, 0.3, 0.6)], [0.6, Vector3(-0.1, -0.1, -0.16), Vector3(-1.15, 0.25, 0.5)], [1.0, Z, Z]]
-const K_SMASH := [[0.0, Z, Z], [0.3, Vector3(0.02, 0.09, 0.1), Vector3(0.7, 0, -0.1)],
-	[0.46, Vector3(-0.06, -0.09, -0.24), Vector3(-0.8, 0.1, 0.25)], [0.62, Vector3(-0.05, -0.07, -0.18), Vector3(-0.6, 0.1, 0.2)], [1.0, Z, Z]]
-const K_PUNCH := [[0.0, Z, Z], [0.18, Vector3(0.01, -0.01, 0.06), Vector3(0.1, 0, 0)],
-	[0.42, Vector3(-0.1, 0.07, -0.3), Vector3(-0.15, 0.15, 0.35)], [0.6, Vector3(-0.08, 0.06, -0.24), Vector3(-0.1, 0.1, 0.3)], [1.0, Z, Z]]
-const K_USE := [[0.0, Z, Z], [0.35, Vector3(-0.13, 0.12, 0.2), Vector3(0.7, 0.5, 0.1)], [0.7, Vector3(-0.13, 0.13, 0.19), Vector3(0.75, 0.5, 0.15)], [1.0, Z, Z]]
-const K_RELOAD := [[0.0, Z, Z], [0.18, Vector3(-0.05, -0.04, 0.04), Vector3(0.35, 0.25, 0.75)], [0.82, Vector3(-0.05, -0.035, 0.04), Vector3(0.38, 0.25, 0.75)], [1.0, Z, Z]]
+const K_SWING := [[0.0, Z, Z], [0.3, Vector3(0.04, 0.08, 0.06), Vector3(0.55, 0.15, -0.3)],
+	[0.46, Vector3(-0.11, 0.0, -0.1), Vector3(-0.75, 0.3, 0.6)], [0.6, Vector3(-0.1, -0.01, -0.08), Vector3(-0.65, 0.25, 0.5)], [1.0, Z, Z]]
+const K_SMASH := [[0.0, Z, Z], [0.3, Vector3(0.02, 0.07, 0.06), Vector3(0.6, 0, -0.1)],
+	[0.46, Vector3(-0.05, -0.02, -0.16), Vector3(-0.6, 0.1, 0.25)], [0.62, Vector3(-0.04, -0.02, -0.12), Vector3(-0.45, 0.1, 0.2)], [1.0, Z, Z]]
+const K_PUNCH := [[0.0, Z, Z], [0.18, Vector3(0.01, -0.01, 0.04), Vector3(0.1, 0, 0)],
+	[0.42, Vector3(-0.1, 0.08, -0.12), Vector3(-0.15, 0.15, 0.35)], [0.6, Vector3(-0.08, 0.06, -0.09), Vector3(-0.1, 0.1, 0.3)], [1.0, Z, Z]]
+const K_USE := [[0.0, Z, Z], [0.35, Vector3(-0.12, 0.08, 0.12), Vector3(0.6, 0.5, 0.1)], [0.7, Vector3(-0.12, 0.09, 0.11), Vector3(0.65, 0.5, 0.15)], [1.0, Z, Z]]
+const K_RELOAD := [[0.0, Z, Z], [0.18, Vector3(-0.04, -0.04, 0.02), Vector3(0.3, 0.2, 0.5)], [0.82, Vector3(-0.04, -0.035, 0.02), Vector3(0.32, 0.2, 0.5)], [1.0, Z, Z]]
 const K_RELOAD_L := [[0.0, Z, Z], [0.25, Z, Z], [0.42, Vector3(0.0, -0.3, 0.12), Vector3(0.8, 0, 0)], [0.6, Vector3(0.0, -0.3, 0.12), Vector3(0.8, 0, 0)], [0.78, Z, Z], [1.0, Z, Z]]
 
 ## Поза покоя правой кисти: [позиция, поворот] в осях камеры
 func _rest() -> Array:
 	match kind:
 		"melee":
-			return [Vector3(0.2, -0.25, -0.42), Vector3(-0.32, -0.3, 0.32)]
+			return [Vector3(0.22, -0.28, -0.46), Vector3(-0.6, -0.3, 0.35)]
 		"rock":
-			return [Vector3(0.19, -0.23, -0.4), Vector3(0.2, -0.1, 0.3)]
+			return [Vector3(0.2, -0.27, -0.44), Vector3(0.2, -0.1, 0.3)]
 		"gun":
 			if weapon_id == "pistol":
-				return [Vector3(0.14, -0.19, -0.38), Vector3(0.0, 0.05, 0.0)]
-			return [Vector3(0.13, -0.2, -0.3), Vector3(0.0, 0.035, 0.0)]
+				return [Vector3(0.15, -0.2, -0.42), Vector3(0.0, 0.05, 0.0)]
+			return [Vector3(0.15, -0.23, -0.38), Vector3(0.0, 0.04, 0.0)]
 		"item":
-			return [Vector3(0.17, -0.25, -0.38), Vector3(0.35, 0.35, 0.15)]
+			return [Vector3(0.18, -0.27, -0.42), Vector3(0.35, 0.35, 0.15)]
 		"deploy":
-			return [Vector3(0.15, -0.31, -0.44), Vector3(0.0, 0.2, -1.2)]
-	return [Vector3(0.18, -0.24, -0.4), Vector3(0.05, 0.12, 0.3)]
+			return [Vector3(0.14, -0.3, -0.46), Vector3(0.0, 0.2, -1.2)]
+	return [Vector3(0.19, -0.27, -0.44), Vector3(0.05, 0.12, 0.3)]
 
 # ---------- кадр ----------
 ## moving, sprint, crouch — состояние игрока; bob — фаза шага; reload — доля перезарядки (0..1) или -1
@@ -316,7 +317,7 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 		var lt := Transform3D(lb * Basis.from_euler(l_off[1]), lg.origin + l_off[0])
 		_solve(arm_l, SH_L, lt, -1.0)
 	elif kind == "fists":
-		var lp: Vector3 = Vector3(-0.18, -0.24, -0.4) + l_off[0] + Vector3(-common_p.x, common_p.y, common_p.z) + Vector3(0, -0.32, 0.06) * e
+		var lp: Vector3 = Vector3(-0.19, -0.27, -0.44) + l_off[0] + Vector3(-common_p.x, common_p.y, common_p.z) + Vector3(0, -0.32, 0.06) * e
 		var lr: Vector3 = Vector3(0.05, -0.12, -0.3) + l_off[1] + Vector3(common_r.x, -common_r.y, -common_r.z) + Vector3(-0.9, -0.2, -0.3) * e
 		lp += Vector3(0.0, -0.03, 0.05) * sprint_k
 		_solve(arm_l, SH_L, Transform3D(Basis.from_euler(lr), lp), -1.0)
@@ -325,7 +326,7 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 		var dr := Vector3(rot.x, -rot.y, -rot.z)
 		_solve(arm_l, SH_L, Transform3D(Basis.from_euler(dr), dp), -1.0)
 		if item != null:
-			item.position = Vector3(0.0, pos.y + 0.0, pos.z - 0.02) + Vector3(0, -0.1, 0)
+			item.position = Vector3(0.0, pos.y - 0.07, pos.z - 0.01)
 			item.rotation = Vector3(rot.x * 0.5 + 0.25, 0.4, 0)
 
 ## Двухзвенный IK: плечо sh, кисть в grip (точка хвата и оси кисти)
