@@ -571,8 +571,10 @@ func remove_interactable(it: Dictionary) -> void:
 func on_player_death() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	hud.close_panel(true)
+	var me := player
 	await get_tree().create_timer(1.2).timeout
-	if player == null:
+	# за это время могли загрузить сохранение (F9) — тогда экран смерти не нужен
+	if player == null or player != me or player.alive:
 		return
 	hud.death_stats.text = "Вы продержались %d дн. и %d ч.\nЗомби убито: %d · Бандитов: %d · Спасено жителей: %d" % [day - 1, int(hour), stats["zombies"], stats["bandits"], stats["rescued"]]
 	hud.open_panel("death")
