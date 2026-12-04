@@ -406,6 +406,7 @@ static func apply(g, d: Dictionary) -> void:
 				g.gangs.append(gg)
 
 	# NPC
+	var mons: Array = g.world.monuments
 	var villages: Array = g.world.monuments_of("village")
 	for e in d["actors"]:
 		match String(e["t"]):
