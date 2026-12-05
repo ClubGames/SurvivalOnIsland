@@ -36,6 +36,8 @@ ORDER = [
     "sleeping_bag", "bed",
     # лук, стрелы, меч
     "bow", "arrow", "sword",
+    # животные, рыбалка, костёр
+    "raw_fish", "raw_meat", "cooked_meat", "hide", "fishing_rod", "campfire", "hide_vest", "quiver",
 ]
 
 

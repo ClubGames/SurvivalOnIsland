@@ -1430,6 +1430,8 @@ func _fishing_village() -> void:
 			cyl(0.05, 0.05, 0.5, px + sd * 1.45, deck_y, z0 + 2.0 + i * 4.0, wd, {"collide": false, "seg": 5})
 	# Т-образный конец причала
 	box(9.0, 0.2, 3.0, px, deck_y - 0.2, 57.5, pl)
+	mon["pierEnd"] = wpos(px, deck_y, 57.0)        # здесь удобно рыбачить: глубоко, клюёт чаще
+	mon["pierSea"] = wpos(px, deck_y, 70.0)
 	for sx: float in [-4.2, -1.4, 1.4, 4.2]:
 		for zz: float in [56.2, 58.8]:
 			var gb2 := minf(_gy(px + sx, zz), deck_y - 0.3)

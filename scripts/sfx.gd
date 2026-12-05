@@ -180,6 +180,12 @@ func _build_all() -> void:
 	# лук: щелчок тетивы и короткий «твань», колокол тревоги в деревне
 	streams["bow"] = w.call(_mix(_mix(_noise(0.05, "bp", 2400, 0.5, 0.001, 2.0), _tone("tri", 190, 150, 0.22, 0.35)), _noise(0.2, "bp", 700, 0.25, 0.01, 2.5), 0.02))
 	streams["bell"] = w.call(_mix(_mix(_tone("sine", 660, 655, 1.4, 0.35), _tone("sine", 1320, 1310, 0.9, 0.15)), _mix(_tone("sine", 660, 655, 1.4, 0.3), _tone("sine", 1720, 1700, 0.6, 0.08)), 0.7))
+	# рыбалка и животные
+	streams["splash"] = w.call(_mix(_noise(0.35, "bp", 1100, 0.55, 0.004, 1.2), _noise(0.25, "lp", 380, 0.4, 0.01, 1.0), 0.03))
+	streams["reel"] = w.call(_mix(_mix(_tone("square", 1500, 1400, 0.03, 0.06), _tone("square", 1500, 1400, 0.03, 0.06), 0.06), _mix(_tone("square", 1500, 1400, 0.03, 0.06), _tone("square", 1500, 1400, 0.03, 0.06), 0.06), 0.12))
+	streams["grunt"] = w.call(_mix(_tone("saw", 110, 80, 0.28, 0.22), _noise(0.25, "lp", 420, 0.5, 0.02, 1.2)))
+	streams["growl"] = w.call(_mix(_tone("saw", 95, 85, 0.6, 0.16), _noise(0.6, "bp", 300, 0.35, 0.08, 1.0)))
+	streams["howl"] = w.call(_mix(_tone("sine", 420, 640, 1.0, 0.22), _tone("sine", 640, 380, 1.6, 0.2), 0.8))
 	streams["hit"] = w.call(_mix(_noise(0.12, "lp", 600, 0.8), _tone("sine", 140, 60, 0.1, 0.4)))
 	streams["hurt"] = w.call(_mix(_tone("saw", 220, 110, 0.25, 0.15), _noise(0.15, "lp", 500, 0.5)))
 	streams["click"] = w.call(_tone("square", 1200, 800, 0.04, 0.1))

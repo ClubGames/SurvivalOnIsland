@@ -10,6 +10,8 @@ const WATER_Y := -1.25
 var game
 var camera: Camera3D
 var vm: ViewModel
+var fishing: Fishing
+var reload_total := 1.0
 var flashlight: SpotLight3D
 var flash_on := false
 
@@ -87,6 +89,7 @@ func setup(g) -> void:
 	add_child(camera)
 	vm = ViewModel.new()
 	camera.add_child(vm)
+	fishing = Fishing.new(self)
 	flashlight = SpotLight3D.new()
 	flashlight.position = Vector3(0.2, -0.1, 0)
 	flashlight.spot_range = 45.0
@@ -264,7 +267,12 @@ func _apply_use(it: Dictionary) -> void:
 	var u: Dictionary = it["use"]
 	if u.has("hp"):
 		hp = minf(100.0, hp + u["hp"])
-		game.sfx.play("pickup")
+		if float(u["hp"]) < 0.0:
+			hurt_t = 0.4
+			if hp <= 1.0:
+				hp = 1.0     # сырая еда не убивает, но и не лечит
+		else:
+			game.sfx.play("pickup")
 	if u.has("food"):
 		food = minf(100.0, food + u["food"])
 		game.sfx.play("eat")
@@ -305,7 +313,7 @@ func quick_heal() -> void:
 	game.hud.message("Нет бинтов и аптечек", "warn")
 
 func quick_eat() -> void:
-	for id in ["fish", "canned", "coconut", "mushroom", "berries"]:
+	for id in ["cooked_meat", "fish", "canned", "coconut", "mushroom", "berries"]:
 		if count(id) > 0:
 			use_item(id)
 			return
@@ -332,6 +340,7 @@ func damage(amount: float, dir: Vector3) -> void:
 func _die() -> void:
 	hp = 0.0
 	alive = false
+	fishing.cancel()
 	game.on_player_death()
 
 ## Расстояние до ближайшей суши: кольца проб рельефа вокруг игрока (до 64 м)
@@ -391,7 +400,10 @@ func reload() -> void:
 		game.hud.message("Нет патронов", "warn")
 		game.sfx.play("click")
 		return
-	reloading = def["reload"]
+	reloading = float(def["reload"])
+	if weapon == "bow" and count("quiver") > 0:
+		reloading *= 0.5      # колчан: стрела под рукой — накладываем вдвое быстрее
+	reload_total = reloading
 	game.sfx.play("swing" if weapon == "bow" else "reload", 0.5 if weapon == "bow" else 1.0)
 
 func press_fire() -> void:
@@ -531,6 +543,13 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 			h["mag"] = int(h.get("mag", 0)) + n
 			g.sfx.play("click")
 			g.hud.update_hotbar()
+	elif weapon == "fists" and hit_.has("rod") and active and fire_latch:
+		fire_latch = false
+		if cool <= 0.0:
+			cool = 0.3
+			fishing.click()
+	elif weapon == "fists" and hit_.has("rod"):
+		pass
 	elif trigger and weapon == "fists" and hit_.has("use"):
 		fire_latch = false
 		if use_cool <= 0.0:
@@ -586,8 +605,9 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	# анимация вьюмодели
 	var rl := -1.0
 	if reloading > 0.0 and not def["melee"]:
-		rl = 1.0 - reloading / float(def["reload"])
+		rl = 1.0 - reloading / maxf(0.05, reload_total)
 	vm.animate(dt, moving, sprint, crouching, bob, rl)
+	fishing.tick(dt)
 	flashlight.visible = flash_on
 	flashlight.light_energy = 4.0 if flash_on else 0.0
 

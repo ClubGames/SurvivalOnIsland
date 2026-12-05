@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 3
+const PROTO := 4
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -547,6 +547,10 @@ func _make_actor(d: Dictionary) -> void:
 			gd.set_wid(gw)
 			gd.title = String(d.get("ti", ""))
 			a = gd
+		"deer", "boar", "wolf":
+			var an := Animal.new()
+			an.setup_animal(game, String(d["c"]), pos, yw)
+			a = an
 		"villager":
 			var v := Villager.new()
 			v.setup(game, "villager", pos, {"yaw": yw, "hp": 50.0})
@@ -737,7 +741,7 @@ func h_objs(states: Array) -> void:
 		var st: Dictionary = v[1]
 		var tp := String(it["type"])
 		# ящик, который мы сами сейчас перекладываем, не перезаписываем своим же эхом (печь — да: она горит у хозяина)
-		if int(busy.get(int(v[0]), 0)) == my_id() and String(it.get("kind", "")) != "furnace":
+		if int(busy.get(int(v[0]), 0)) == my_id() and not Deploy.is_fire(String(it.get("kind", ""))):
 			continue
 		match tp:
 			"container":
@@ -976,7 +980,7 @@ func c_lit(key: int, on: bool) -> void:
 	if mode != "host":
 		return
 	var d := find_it(key)
-	if not d.is_empty() and String(d.get("kind", "")) == "furnace":
+	if not d.is_empty() and Deploy.is_fire(String(d.get("kind", ""))):
 		Deploy.set_lit(game, d, on, true)
 		game.world.mark(d)
 		game.hud.container_changed(d)

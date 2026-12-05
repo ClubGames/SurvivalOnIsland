@@ -320,7 +320,7 @@ func _build_cont_grid() -> void:
 	var items: Array = cont["items"]
 	for i in items.size():
 		var w := _make_slot("cont", i)
-		if cont.get("kind", "") == "furnace" and i == 0:
+		if Deploy.is_fire(String(cont.get("kind", ""))) and i == 0:
 			var l: Label = hud._label("ТОПЛИВО", 9, Hud.C_DIM, hud.f_bold)
 			l.position = Vector2(6, S - 15)
 			w.add_child(l)
@@ -361,7 +361,7 @@ func refresh() -> void:
 	for k in vit_rows:
 		(vit_rows[k] as Label).text = "%d" % int(ceil(float(vals[k])))
 	var st: Dictionary = game.stats
-	stats_lbl.text = "Зомби: %d  ·  Бандиты: %d  ·  Спасено: %d\nСвободно ячеек: %d из 30" % [st["zombies"], st["bandits"], st["rescued"], p.free_slots()]
+	stats_lbl.text = "Зомби: %d  ·  Бандиты: %d  ·  Спасено: %d\nДобыто зверей: %d  ·  Поймано рыбы: %d\nСвободно ячеек: %d из 30" % [st["zombies"], st["bandits"], st["rescued"], int(st.get("animals", 0)), int(st.get("fish", 0)), p.free_slots()]
 	_refresh_cont()
 	_refresh_detail()
 
@@ -372,7 +372,7 @@ func _refresh_cont() -> void:
 	cont_card.visible = true
 	cont_title.text = String(cont.get("name", "Ящик"))
 	var is_dep: bool = cont.get("type", "") == "deploy"
-	var furnace: bool = cont.get("kind", "") == "furnace"
+	var furnace: bool = Deploy.is_fire(String(cont.get("kind", "")))
 	btn_fire.visible = furnace
 	btn_pick.visible = is_dep
 	btn_pick.disabled = not Inv.is_empty(cont["items"])
@@ -687,7 +687,7 @@ func _sort() -> void:
 	_after_change(false)
 
 func _toggle_fire() -> void:
-	if cont.get("kind", "") == "furnace":
+	if Deploy.is_fire(String(cont.get("kind", ""))):
 		game.set_furnace_lit(cont, not cont.get("lit", false))
 		refresh()
 

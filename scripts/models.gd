@@ -254,6 +254,40 @@ static func held_item(id: String) -> Node3D:
 			_mi(box(Vector3(0.008, 0.07, 0.05)), fm, Vector3(0, 0.005, 0.1), Vector3(0.6, 0, 0), m)
 			for i in 3:
 				_mi(box(Vector3(0.056, 0.004, 0.006)), Tex.color_mat(Color(0.25, 0.14, 0.07)), Vector3(0, 0.03, -0.03 + i * 0.03), Vector3(0, 0, 0), m)
+		"raw_fish":
+			var rf := Tex.color_mat(Color(0.62, 0.68, 0.74), {"roughness": 0.25, "metallic": 0.2})
+			var rb := _mi(sphere(0.05, 12, 8), rf, Vector3(0, 0.005, 0), Vector3.ZERO, m)
+			rb.scale = Vector3(0.5, 0.75, 1.8)
+			_mi(box(Vector3(0.008, 0.07, 0.05)), rf, Vector3(0, 0.005, 0.1), Vector3(0.6, 0, 0), m)
+			var back := _mi(sphere(0.045, 10, 6), Tex.color_mat(Color(0.25, 0.35, 0.45), {"roughness": 0.3}), Vector3(0, 0.022, 0), Vector3.ZERO, m)
+			back.scale = Vector3(0.35, 0.4, 1.7)
+			for s in [-1.0, 1.0]:
+				_mi(sphere(0.007, 6, 4), Tex.color_mat(Color(0.05, 0.05, 0.05)), Vector3(s * 0.022, 0.015, -0.065), Vector3.ZERO, m)
+		"raw_meat", "cooked_meat":
+			var cooked := id == "cooked_meat"
+			var mm := Tex.color_mat(Color(0.55, 0.3, 0.15) if cooked else Color(0.72, 0.16, 0.14), {"roughness": 0.7 if cooked else 0.35})
+			var mb := _mi(sphere(0.055, 12, 8), mm, Vector3(0, 0.01, 0.02), Vector3.ZERO, m)
+			mb.scale = Vector3(1.0, 0.8, 1.3)
+			_mi(cyl(0.012, 0.012, 0.09, 8), Tex.color_mat(Color(0.93, 0.9, 0.82)), Vector3(0, 0.0, -0.08), r90, m)
+			_mi(sphere(0.017, 8, 5), Tex.color_mat(Color(0.93, 0.9, 0.82)), Vector3(0, 0.0, -0.125), Vector3.ZERO, m)
+			if not cooked:
+				_mi(box(Vector3(0.07, 0.004, 0.06)), Tex.color_mat(Color(0.95, 0.88, 0.8)), Vector3(0, 0.05, 0.02), Vector3(0.2, 0, 0), m)
+		"hide":
+			var hm := Tex.mat("cloth", Color(0.48, 0.33, 0.2), false, 4.0, {"roughness": 1.0})
+			for i in 3:
+				_mi(box(Vector3(0.13, 0.018, 0.1)), hm, Vector3(0, i * 0.018, 0), Vector3(0, i * 0.15, 0), m)
+			_mi(box(Vector3(0.006, 0.06, 0.104)), Tex.color_mat(Color(0.3, 0.2, 0.12)), Vector3(0, 0.025, 0), Vector3.ZERO, m)
+		"fishing_rod":
+			# удилище по оси хвата (+Y), как рукоять оружия; вперёд его наклоняет поза кисти. Кончик — маркер Tip
+			var rw := Tex.mat("planks", Color(0.72, 0.55, 0.36), false, 2.5)
+			_mi(cyl(0.006, 0.016, 1.3, 6), rw, Vector3(0, 0.62, 0), Vector3.ZERO, m)
+			_mi(cyl(0.02, 0.02, 0.2, 8), Tex.mat("cloth", Color(0.3, 0.25, 0.2), false, 4.0), Vector3(0, -0.02, 0), Vector3.ZERO, m)
+			# катушка снизу удилища (со стороны ладони, к камере)
+			_mi(cyl(0.032, 0.032, 0.025, 10), Tex.color_mat(Color(0.4, 0.3, 0.2)), Vector3(0, 0.14, 0.045), rz, m)
+			_mi(cyl(0.006, 0.006, 0.05, 5), metal, Vector3(0, 0.14, 0.022), r90, m)
+			for yy in [0.45, 0.8, 1.1]:
+				_mi(cyl(0.008, 0.008, 0.004, 6), metal, Vector3(0, yy, 0.012), r90, m)
+			_marker("Tip", Vector3(0, 1.27, 0), m)
 		"arrow":
 			var wd := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
 			for i in 3:
@@ -381,6 +415,22 @@ static func held_item(id: String) -> Node3D:
 			sh.ring_segments = 6
 			_mi(sh, metal, Vector3(0, 0.03, 0), Vector3(PI / 2.0, 0, 0), m)
 			_mi(cyl(0.006, 0.006, 0.004, 8), Tex.color_mat(Color(0.1, 0.1, 0.1)), Vector3(0, -0.005, -0.014), r90, m)
+		"quiver":
+			var qm := Tex.mat("cloth", Color(0.45, 0.3, 0.18), false, 4.0)
+			_mi(cyl(0.045, 0.035, 0.32, 10), qm, Vector3(0, 0.1, 0), Vector3.ZERO, m)
+			_mi(cyl(0.05, 0.05, 0.03, 10), Tex.color_mat(Color(0.3, 0.22, 0.15)), Vector3(0, 0.26, 0), Vector3.ZERO, m)
+			var fe := Tex.color_mat(Color(0.82, 0.82, 0.8))
+			var sh := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
+			for i in 4:
+				var a4 := i * TAU / 4.0
+				var ox := cos(a4) * 0.018
+				var oz := sin(a4) * 0.018
+				_mi(cyl(0.004, 0.004, 0.12, 4), sh, Vector3(ox, 0.31, oz), Vector3.ZERO, m)
+				_mi(box(Vector3(0.002, 0.05, 0.022)), fe, Vector3(ox, 0.35, oz), Vector3(0, a4, 0), m)
+		"hide_vest":
+			for i in 2:
+				_mi(box(Vector3(0.12, 0.022, 0.09)), Tex.mat("cloth", Color(0.45, 0.31, 0.19), false, 4.0), Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
+			_mi(box(Vector3(0.12, 0.02, 0.025)), Tex.color_mat(Color(0.75, 0.68, 0.58), {"roughness": 1.0}), Vector3(0, 0.045, -0.04), Vector3.ZERO, m)
 		"burlap_hood", "burlap_shirt", "burlap_pants":
 			for i in 2:
 				_mi(box(Vector3(0.12, 0.022, 0.09)), canvas, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)

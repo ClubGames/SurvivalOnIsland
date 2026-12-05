@@ -27,6 +27,10 @@ const RECIPES := {
 	"ammo_pistol": {"cat": "ammo", "out": 4, "time": 3.0, "wb": 1, "bp": 20, "cost": {"metal_frag": 5, "gunpowder": 5}},
 	"ammo_shell": {"cat": "ammo", "out": 2, "time": 3.0, "wb": 1, "bp": 30, "cost": {"metal_frag": 4, "gunpowder": 8}},
 	"ammo_rifle": {"cat": "ammo", "out": 3, "time": 4.0, "wb": 2, "bp": 100, "cost": {"metal_frag": 8, "gunpowder": 10}},
+	"fishing_rod": {"cat": "tools", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 60, "cloth": 15}},
+	"quiver": {"cat": "weapons", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"hide": 6, "rope": 1}},
+	"hide_vest": {"cat": "clothing", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"hide": 10, "cloth": 5}},
+	"campfire": {"cat": "deploy", "out": 1, "time": 4.0, "wb": 0, "bp": 0, "cost": {"wood": 80, "stones": 20}},
 	"bandage": {"cat": "medical", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"cloth": 4}},
 	"medkit": {"cat": "medical", "out": 1, "time": 10.0, "wb": 1, "bp": 40, "cost": {"bandage": 3, "cloth": 10}},
 	"burlap_hood": {"cat": "clothing", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"cloth": 10}},
@@ -111,7 +115,9 @@ static func tech_unlock(p, level: int, rid: String, wb: int) -> bool:
 	return true
 
 ## Что получается в печи из чего
-const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur"}
+const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur", "raw_fish": "fish", "raw_meat": "cooked_meat"}
+## Что можно жарить на костре (руду костёр не плавит)
+const COOK := {"raw_fish": "fish", "raw_meat": "cooked_meat"}
 
 static func list(cat: String) -> Array:
 	var out: Array = []

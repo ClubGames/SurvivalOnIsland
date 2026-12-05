@@ -3,15 +3,19 @@ extends RefCounted
 ## Размещаемые постройки: ящик, печь, верстаки, спальник и кровать. Модели, коллизия, работа печи.
 
 const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
-	"sleeping_bag": "Спальник", "bed": "Кровать"}
+	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр"}
 const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
-	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1)}
+	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1)}
 ## Спальные места: на них можно возродиться после смерти; число — перезарядка в секундах после возрождения
 const SPAWN_COOL := {"sleeping_bag": 120.0, "bed": 60.0}
 
 static func is_spawn(kind: String) -> bool:
 	return SPAWN_COOL.has(kind)
-const SLOTS := {"box": 18, "furnace": 6}
+const SLOTS := {"box": 18, "furnace": 6, "campfire": 4}
+
+## Печь и костёр: горят на дровах (слот 0), печь плавит руду и жарит еду, костёр только жарит
+static func is_fire(kind: String) -> bool:
+	return kind == "furnace" or kind == "campfire"
 const FURNACE_TICK := 1.2      # секунд на одну порцию
 const WOOD_PER_CHARCOAL := 1   # каждое сгоревшее полено даёт уголь
 
@@ -59,6 +63,31 @@ static func model(kind: String) -> Node3D:
 			var glow := _mi(Models.box(Vector3(0.3, 0.2, 0.05)), Tex.color_mat(Color(1.0, 0.45, 0.1), {"emission": Color(1.0, 0.4, 0.05), "emission_energy": 3.0}), Vector3(0, 0.33, 0.52), g)
 			glow.name = "Glow"
 			glow.visible = false
+		"campfire":
+			var stone2 := Tex.mat("rock", Color(0.62, 0.6, 0.58), false, 1.2)
+			var logs := Tex.mat("bark", Color(0.55, 0.4, 0.28), false, 1.5)
+			var ash := Tex.color_mat(Color(0.12, 0.11, 0.1), {"roughness": 1.0})
+			_mi(Models.cyl(0.42, 0.45, 0.03, 12), ash, Vector3(0, 0.015, 0), g)
+			for i in 9:
+				var a := i * TAU / 9.0
+				var st := _mi(Models.sphere(0.12, 7, 5), stone2, Vector3(cos(a) * 0.48, 0.07, sin(a) * 0.48), g)
+				st.scale = Vector3(1.0, 0.75, 0.85)
+			for i in 4:
+				var a2 := i * TAU / 4.0 + 0.4
+				_mi(Models.cyl(0.045, 0.055, 0.62, 7), logs, Vector3(cos(a2) * 0.12, 0.17, sin(a2) * 0.12), g, Vector3(0.75 * cos(a2 + PI / 2.0), 0, 0.75 * sin(a2 + PI / 2.0)))
+			# рогатины и вертел
+			for s2 in [-1.0, 1.0]:
+				_mi(Models.cyl(0.02, 0.025, 0.7, 6), logs, Vector3(s2 * 0.45, 0.35, 0), g)
+			_mi(Models.cyl(0.015, 0.015, 1.0, 6), logs, Vector3(0, 0.66, 0), g, Vector3(0, 0, PI / 2.0))
+			var fl := Node3D.new()
+			fl.name = "Glow"
+			fl.visible = false
+			g.add_child(fl)
+			var fm := Tex.color_mat(Color(1.0, 0.55, 0.12), {"emission": Color(1.0, 0.45, 0.08), "emission_energy": 3.5})
+			var fm2 := Tex.color_mat(Color(1.0, 0.85, 0.3), {"emission": Color(1.0, 0.8, 0.2), "emission_energy": 4.0})
+			_mi(Models.cyl(0.0, 0.16, 0.42, 6), fm, Vector3(0, 0.33, 0), fl)
+			_mi(Models.cyl(0.0, 0.09, 0.3, 5), fm2, Vector3(0.03, 0.3, 0.02), fl)
+			_mi(Models.cyl(0.0, 0.08, 0.26, 5), fm, Vector3(-0.08, 0.26, -0.05), fl)
 		"workbench1", "workbench2":
 			var top_m: Material = planks if kind == "workbench1" else metal
 			var leg_m: Material = dark_wood if kind == "workbench1" else rust
@@ -130,7 +159,7 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 	}
 	if SLOTS.has(kind):
 		d["items"] = Inv.make(SLOTS[kind])
-	if kind == "furnace":
+	if is_fire(kind):
 		d["lit"] = false
 		d["t"] = 0.0
 		d["burn"] = 0
@@ -139,17 +168,17 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 static func wb_level(kind: String) -> int:
 	return 2 if kind == "workbench2" else (1 if kind == "workbench1" else 0)
 
-## Печь: слот 0 — топливо (дерево), 1–5 — руда и результат
+## Печь и костёр: слот 0 — топливо (дерево), остальные — руда/еда и результат
 ## quiet — состояние пришло по сети: без проверки дров, сообщений и звука
 static func set_lit(game, d: Dictionary, on: bool, quiet: bool = false) -> void:
 	if on and not quiet and Inv.count(d["items"], "wood") <= 0:
-		game.hud.message("В печи нет дров", "warn")
+		game.hud.message("Нет дров в слоте топлива" if d.get("kind", "") == "campfire" else "В печи нет дров", "warn")
 		on = false
 	d["lit"] = on
 	var glow: Node3D = (d["model"] as Node3D).get_node_or_null("Glow")
 	if glow != null:
 		glow.visible = on
-	var fp: Vector3 = (d["base"] as Vector3) + Vector3(0, 0.6, 0)
+	var fp: Vector3 = (d["base"] as Vector3) + Vector3(0, 0.15 if d.get("kind", "") == "campfire" else 0.6, 0)
 	game.world.fires.erase(fp)
 	if on:
 		game.world.fires.append(fp)
@@ -172,6 +201,8 @@ static func tick_furnace(game, d: Dictionary, dt: float) -> bool:
 		for i in range(items.size()):
 			var s = items[i]
 			if s == null or not Crafting.SMELT.has(s["id"]):
+				continue
+			if d.get("kind", "") == "campfire" and not Crafting.COOK.has(s["id"]):
 				continue
 			var out: String = Crafting.SMELT[s["id"]]
 			if not _put(items, out, 1):

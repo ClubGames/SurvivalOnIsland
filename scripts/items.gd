@@ -15,6 +15,7 @@ const ITEMS := {
 	"sulfur": {"name": "Сера", "icon": "✦", "desc": "Вместе с углём идёт на порох.", "price": 0.5, "stack": 1000},
 	"charcoal": {"name": "Древесный уголь", "icon": "■", "desc": "Остаётся в печи, когда горят дрова. Нужен для пороха.", "price": 0.2, "stack": 1000},
 	"gunpowder": {"name": "Порох", "icon": "⁂", "desc": "Начинка для патронов.", "price": 1.0, "stack": 1000},
+	"hide": {"name": "Шкура", "icon": "▰", "desc": "Снимается с убитых животных. Идёт на куртку из шкур, спальник и верёвки.", "price": 1.5, "stack": 100},
 	"cloth": {"name": "Ткань", "icon": "▒", "desc": "Собирается с кустов дикого хлопка. Бинты, одежда, верёвки.", "price": 0.5, "stack": 1000},
 	# --- компоненты ---
 	"rope": {"name": "Верёвка", "icon": "∞", "desc": "Компонент для брони и построек. Ценится у жителей.", "price": 6.0, "stack": 50},
@@ -30,6 +31,9 @@ const ITEMS := {
 	"berries": {"name": "Ягоды", "icon": "❀", "desc": "Сытость +8, жажда +4.", "use": {"food": 8, "water": 4}, "price": 2.0, "stack": 20},
 	"mushroom": {"name": "Грибы", "icon": "♣", "desc": "Растут в лесу у деревьев. Сытость +10, жажда +3.", "use": {"food": 10, "water": 3}, "price": 2.0, "stack": 20},
 	"fish": {"name": "Жареная рыба", "icon": "◆", "desc": "Сытость +35.", "use": {"food": 35}, "price": 7.0, "stack": 10},
+	"raw_fish": {"name": "Сырая рыба", "icon": "◇", "desc": "Улов с удочки. Сытость +6, но сырая — здоровье −3. Пожарьте на костре или в печи.", "use": {"food": 6, "hp": -3}, "price": 2.0, "stack": 20},
+	"raw_meat": {"name": "Сырое мясо", "icon": "◖", "desc": "Добыча охотника. Сытость +5, но сырое — здоровье −5. Пожарьте на костре или в печи.", "use": {"food": 5, "hp": -5}, "price": 2.0, "stack": 20},
+	"cooked_meat": {"name": "Жареное мясо", "icon": "◗", "desc": "Сытость +45, здоровье +5.", "use": {"food": 45, "hp": 5}, "price": 8.0, "stack": 20},
 	"water": {"name": "Бутылка воды", "icon": "▼", "desc": "Жажда +45.", "use": {"water": 45}, "price": 5.0, "stack": 10},
 	# --- патроны ---
 	"ammo_pistol": {"name": "Патроны (пистолет)", "icon": "•", "desc": "Для самодельного пистолета.", "price": 1.2, "ammo": true, "stack": 128},
@@ -42,6 +46,8 @@ const ITEMS := {
 	"burlap_shirt": {"name": "Рубаха из мешковины", "icon": "◫", "desc": "Лёгкая защита тела.", "wear": "chest", "protect": 0.1, "price": 6.0},
 	"wood_armor": {"name": "Деревянный нагрудник", "icon": "▥", "desc": "Доски, стянутые верёвкой.", "wear": "chest", "protect": 0.22, "price": 25.0},
 	"armor": {"name": "Самодельная броня", "icon": "⛨", "desc": "Металлические пластины на ремнях.", "wear": "chest", "protect": 0.35, "price": 120.0},
+	"quiver": {"name": "Колчан", "icon": "⫴", "desc": "Носится с собой: пока колчан в инвентаре, стрела накладывается на лук вдвое быстрее.", "price": 10.0},
+	"hide_vest": {"name": "Куртка из шкур", "icon": "◩", "desc": "Тёплая и прочная одежда охотника.", "wear": "chest", "protect": 0.17, "price": 14.0},
 	"burlap_pants": {"name": "Штаны из мешковины", "icon": "◧", "desc": "Лёгкая защита ног.", "wear": "legs", "protect": 0.08, "price": 6.0},
 	# --- инструменты и оружие ---
 	"rock": {"name": "Булыжник", "icon": "◍", "desc": "Первый инструмент выжившего: рубит дерево и колет камень. Медленно.", "weapon": true, "tool": true, "price": 1.0},
@@ -57,6 +63,7 @@ const ITEMS := {
 	"shotgun": {"name": "Двустволка", "icon": "═", "desc": "Разносит всё вблизи.", "weapon": true, "price": 170.0},
 	"rifle": {"name": "Винтовка", "icon": "━", "desc": "Точная и дальнобойная.", "weapon": true, "price": 280.0},
 	# --- строительство ---
+	"fishing_rod": {"name": "Удочка", "icon": "⌇", "desc": "ЛКМ, глядя на воду, — забросить. Когда поплавок уйдёт под воду, жмите ЛКМ ещё раз, чтобы подсечь. В глубокой воде, на рассвете и на закате клюёт чаще.", "rod": true, "price": 12.0},
 	"building_plan": {"name": "План строительства", "icon": "▦", "desc": "Чертёж дома: фундаменты, стены, проёмы, перекрытия и лестницы. Детали ставятся из соломы за дерево.", "build": true, "price": 2.0},
 	"hammer": {"name": "Киянка", "icon": "⚒", "desc": "Улучшает постройки до дерева, камня и металла, чинит, поворачивает и сносит их.", "weapon": true, "price": 8.0},
 	"door_wood": {"name": "Деревянная дверь", "icon": "▯", "desc": "Ставится в дверной проём. Открывается клавишей E.", "build": true, "price": 30.0},
@@ -66,6 +73,7 @@ const ITEMS := {
 	"furnace": {"name": "Печь", "icon": "♨", "desc": "Плавит руду в фрагменты и серу. Топливо — дерево.", "deploy": "furnace", "price": 25.0},
 	"workbench1": {"name": "Верстак ур. 1", "icon": "⊓", "desc": "Открывает рецепты 1-го уровня. Крафт и изучение чертежей — рядом с верстаком.", "deploy": "workbench1", "price": 40.0},
 	"workbench2": {"name": "Верстак ур. 2", "icon": "⊔", "desc": "Открывает рецепты 2-го уровня.", "deploy": "workbench2", "price": 200.0},
+	"campfire": {"name": "Костёр", "icon": "♨", "desc": "Жарит рыбу и мясо. Топливо — дерево в первом слоте. Ночью светит, а волки боятся огня и не подходят к горящему костру.", "deploy": "campfire", "price": 6.0},
 	"sleeping_bag": {"name": "Спальник", "icon": "▭", "desc": "Место возрождения: после смерти можно очнуться на нём, а не на берегу. Перезарядка 2 мин. Поднять — клавишей E.", "deploy": "sleeping_bag", "price": 10.0},
 	"bed": {"name": "Кровать", "icon": "▬", "desc": "Место возрождения с короткой перезарядкой (1 мин). Поднять — клавишей E.", "deploy": "bed", "price": 45.0},
 }
@@ -98,6 +106,8 @@ const TABLES := {
 	"bandit": [["arrow", 12, 4, 12], ["bandage", 8, 1, 2], ["canned", 6, 1, 1], ["water", 6, 1, 1],
 		["rope", 6, 1, 2], ["watch", 2, 1, 1], ["machete", 1, 1, 1], ["bow", 2, 1, 1], ["sword", 1, 1, 1], ["cloth", 6, 5, 12],
 		["gunpowder", 3, 5, 15], ["metal_frag", 6, 10, 25], ["burlap_hood", 2, 1, 1]],
+	"fish": [["raw_fish", 70, 1, 1], ["raw_fish", 12, 2, 2], ["scrap", 8, 2, 6], ["rope", 4, 1, 1], ["cloth", 4, 3, 8], ["watch", 1, 1, 1], ["ammo_pistol", 1, 2, 5]],
+	"fish_deep": [["raw_fish", 60, 1, 1], ["raw_fish", 22, 2, 3], ["scrap", 8, 4, 10], ["rope", 3, 1, 1], ["watch", 3, 1, 1], ["gears", 2, 1, 1], ["spring", 2, 1, 1]],
 }
 
 const SHOPS := {
@@ -107,7 +117,7 @@ const SHOPS := {
 	"medic": {"title": "Знахарка", "greet": "Опять ранен? Садись, подлатаем.",
 		"stock": [["bandage", 1], ["medkit", 1], ["water", 1], ["cloth", 20]]},
 	"food": {"title": "Рыбак", "greet": "Свежий улов! Ну... почти свежий.",
-		"stock": [["fish", 1], ["canned", 1], ["coconut", 1], ["water", 1], ["rope", 1], ["wood", 100], ["stones", 100]]},
+		"stock": [["fish", 1], ["cooked_meat", 1], ["fishing_rod", 1], ["canned", 1], ["coconut", 1], ["water", 1], ["rope", 1], ["wood", 100], ["stones", 100]]},
 }
 
 static func _roll_table(table: Array) -> Array:
@@ -153,6 +163,10 @@ static func roll_loot(kind: String) -> Dictionary:
 		"zombie":
 			if randf() < 0.35:
 				add.call(["scrap", randi_range(1, 3)])
+		"fish":
+			add.call(_roll_table(TABLES["fish"]))
+		"fish_deep":
+			add.call(_roll_table(TABLES["fish_deep"]))
 		"wreck":
 			items = {"scrap": 5, "club": 1, "bandage": 2, "water": 1, "canned": 1, "cloth": 10, "wood": 40}
 	return items

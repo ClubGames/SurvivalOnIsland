@@ -64,7 +64,7 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	cs.shape = cap
 	cs.position.y = 0.9
 	add_child(cs)
-	model = Humanoid.new()
+	model = _make_model()
 	model.build("trader" if k == "trader" else k, opts.get("weapon", ""))
 	add_child(model)
 	game.actors_root.add_child(self)
@@ -74,6 +74,10 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	phase = randf() * 10.0
 	think = randf() * 0.5
 	last_pos = position
+
+## Модель NPC: человек; животные подменяют её на четвероногую (Beast)
+func _make_model() -> Humanoid:
+	return Humanoid.new()
 
 var yaw: float:
 	get: return rotation.y

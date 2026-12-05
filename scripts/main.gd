@@ -12,7 +12,7 @@ var player: Player
 var actors_root: Node3D
 var actors: Array = []
 var gangs: Array = []
-var stats := {"zombies": 0, "bandits": 0, "rescued": 0}
+var stats := {"zombies": 0, "bandits": 0, "rescued": 0, "animals": 0, "fish": 0}
 var hour := 8.0
 var day := 1
 var elapsed := 0.0
@@ -22,6 +22,7 @@ var gang_timer := 30.0
 var vill_timer := 0.0
 var guard_timer := 0.0
 var vguard_timer := 0.0
+var animal_timer := 5.0
 var boss_timer := 0.0
 # бандиты: добыча, которую принесли добытчики, и изученное на неё снаряжение
 var bandit_supplies := 0
@@ -513,7 +514,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	game3d.add_child(player)
 	player.setup(self)
 	print("Игрок: %d мс" % (Time.get_ticks_msec() - t0))
-	stats = {"zombies": 0, "bandits": 0, "rescued": 0}
+	stats = {"zombies": 0, "bandits": 0, "rescued": 0, "animals": 0, "fish": 0}
 	hour = 8.0
 	day = 1
 	elapsed = 0.0
@@ -523,6 +524,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	vill_timer = 0.0
 	guard_timer = 0.0
 	vguard_timer = 0.0
+	animal_timer = 5.0
 	boss_timer = 0.0
 	bandit_supplies = 0
 	bandit_tech = 0
@@ -578,6 +580,8 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 		spawn_gang("raid")
 		spawn_gang("scout")
 		spawn_gang("gather")
+	if not loading and not client:
+		_fill_animals(40.0)
 	if loading:
 		SaveGame.apply(self, save)
 	last_save_t = elapsed
@@ -698,7 +702,7 @@ func damage_actor(t: Object, amount: float, source: Object, dir: Vector3) -> voi
 		if source != null and is_instance_valid(source):
 			d = (source.position - player.position).normalized()
 			if source is Actor and not (source is NetPlayer):
-				player.last_attacker = {"zombie": "зомби", "bandit": "бандит", "trader": "торговец", "villager": "житель"}.get(String(source.kind), "")
+				player.last_attacker = {"zombie": "зомби", "bandit": "бандит", "trader": "торговец", "villager": "житель", "boar": "кабан", "wolf": "волк"}.get(String(source.kind), "")
 		player.damage(amount, d)
 	elif is_instance_valid(t) and t.has_method("take_damage"):
 		t.take_damage(amount, source, dir)
@@ -952,6 +956,13 @@ func on_kill(actor, src: Object) -> void:
 		for k in actor.carry:
 			loot[k] = int(loot.get(k, 0)) + int(actor.carry[k])
 		drop_bag(actor.position, loot, "Сумка главаря" if actor.boss else "Сумка бандита")
+	elif actor.faction == "animal":
+		if by_player:
+			stats["animals"] = int(stats.get("animals", 0)) + 1
+			hud.message("%s убит — заберите тушу" % String(NPC_NAMES.get(actor.kind, "Зверь")), "good")
+		elif src is NetPlayer:
+			net.msg_to(src.peer_id, "%s убит — заберите тушу" % String(NPC_NAMES.get(actor.kind, "Зверь")), "good")
+		drop_bag(actor.position, actor.carcass(), "Туша: %s" % String(NPC_NAMES.get(actor.kind, "зверь")).to_lower())
 	elif actor.faction == "guard":
 		if player != null and player.position.distance_to(actor.position) < 80.0:
 			hud.message("Погиб деревенский стражник", "warn")
@@ -1042,7 +1053,7 @@ func on_player_death() -> void:
 	# за это время могли загрузить сохранение (F9) — тогда экран смерти не нужен
 	if player == null or player != me or player.alive:
 		return
-	hud.death_stats.text = "Вы продержались %d дн. и %d ч.\nЗомби убито: %d · Бандитов: %d · Спасено жителей: %d" % [day - 1, int(hour), stats["zombies"], stats["bandits"], stats["rescued"]]
+	hud.death_stats.text = "Вы продержались %d дн. и %d ч.\nЗомби убито: %d · Бандитов: %d · Спасено жителей: %d · Зверей: %d · Рыбы: %d" % [day - 1, int(hour), stats["zombies"], stats["bandits"], stats["rescued"], int(stats.get("animals", 0)), int(stats.get("fish", 0))]
 	if player.death_cause != "":
 		hud.death_stats.text = player.death_cause + ". Вещи выбросило на берег.\n" + hud.death_stats.text
 	hud.open_panel("death")
@@ -1237,6 +1248,8 @@ func prompt_for(it) -> String:
 					return "[E] Открыть: %s" % it["name"]
 				"furnace":
 					return "[E] Печь%s" % (" — горит" if it.get("lit", false) else "")
+				"campfire":
+					return "[E] Костёр%s" % (" — горит" if it.get("lit", false) else "")
 				"sleeping_bag", "bed":
 					if not owns_spawn(it):
 						return "%s игрока %s" % [it["name"], it["owner"]]
@@ -1503,7 +1516,7 @@ func workbench_level() -> int:
 func _tick_crafting(dt: float) -> void:
 	if net.mode != "client":
 		for d in deploys:
-			if d["kind"] == "furnace" and Deploy.tick_furnace(self, d, dt):
+			if Deploy.is_fire(String(d["kind"])) and Deploy.tick_furnace(self, d, dt):
 				hud.container_changed(d)
 				world.mark(d)
 	if player.alive:
@@ -1539,6 +1552,85 @@ func find_boss():
 		if a is Bandit and a.boss and a.alive and not a.removed:
 			return a
 	return null
+
+# ---------------- животные ----------------
+## Сколько животных держать на острове (волки — стаями)
+const ANIMAL_TARGET := {"deer": 10, "boar": 7, "wolf": 2}
+
+func animals_of(sp: String) -> Array:
+	return actors.filter(func(a): return a is Animal and a.alive and not a.removed and a.species == sp)
+
+func wolf_packs() -> int:
+	var seen := {}
+	for a in animals_of("wolf"):
+		seen[a.pack] = true
+	return seen.size()
+
+## Место для зверя: суша, не у монументов, не ближе min_d к игрокам
+func _animal_spot(min_d: float) -> Vector3:
+	var R := Terrain.ISLAND_RADIUS
+	for t in 40:
+		var a := randf() * TAU
+		var r := randf_range(R * 0.12, R * 0.88)
+		var x := cos(a) * r
+		var z := sin(a) * r
+		var hh := world.h(x, z)
+		if hh < 1.5 or hh > 40.0:
+			continue
+		if not world.near_monument(x, z, 20.0).is_empty():
+			continue
+		if nearest_player_dist(Vector3(x, 0, z)) < min_d:
+			continue
+		return Vector3(x, hh + 0.2, z)
+	return Vector3.INF
+
+func spawn_animal(sp: String, pos: Vector3) -> Animal:
+	var an := Animal.new()
+	an.setup_animal(self, sp, pos)
+	actors.append(an)
+	return an
+
+func spawn_wolf_pack(pos: Vector3, n: int = -1) -> Array:
+	var pk: Array = []
+	for i in (n if n > 0 else randi_range(2, 3)):
+		var w := spawn_animal("wolf", pos + Vector3(randf_range(-2.5, 2.5), 0, randf_range(-2.5, 2.5)))
+		w.pack = pk
+		pk.append(w)
+	return pk
+
+## Довести число животных до нормы (min_d — не ближе к игрокам)
+func _fill_animals(min_d: float) -> void:
+	for sp in ["deer", "boar"]:
+		var need := int(ANIMAL_TARGET[sp]) - animals_of(sp).size()
+		for i in need:
+			var p := _animal_spot(min_d)
+			if p != Vector3.INF:
+				spawn_animal(sp, p)
+	for i in int(ANIMAL_TARGET["wolf"]) - wolf_packs():
+		var p2 := _animal_spot(min_d + 20.0)
+		if p2 != Vector3.INF:
+			spawn_wolf_pack(p2)
+
+func _animal_director(dt: float) -> void:
+	animal_timer -= dt
+	if animal_timer > 0.0:
+		return
+	animal_timer = 25.0
+	var total := actors.filter(func(a): return a is Animal and a.alive).size()
+	if total == 0:
+		_fill_animals(60.0)    # старое сохранение без животных — заселяем остров сразу
+		return
+	# по одному зверю за раз, подальше от игроков
+	for sp in ["deer", "boar"]:
+		if animals_of(sp).size() < int(ANIMAL_TARGET[sp]):
+			var p := _animal_spot(80.0)
+			if p != Vector3.INF:
+				spawn_animal(sp, p)
+			return
+	if wolf_packs() < int(ANIMAL_TARGET["wolf"]):
+		var p3 := _animal_spot(110.0)
+		if p3 != Vector3.INF:
+			spawn_wolf_pack(p3)
 
 func spawn_village_guard(v: Dictionary, i: int) -> void:
 	var posts: Array = v.get("guardPosts", [])
@@ -1733,6 +1825,7 @@ func director(dt: float) -> void:
 				var vl := Villager.new()
 				vl.setup_villager(self, v, v["homePoints"][0])
 				actors.append(vl)
+	_animal_director(dt)
 	# стража деревень пополняется, пока игрок далеко
 	vguard_timer -= dt
 	if vguard_timer <= 0.0:
@@ -1844,7 +1937,8 @@ func update(dt: float, input_active: bool) -> void:
 	hud.update_hud(dt)
 	sfx.set_sea(maxf(0.0, 1.0 - maxf(0.0, world.h(pp.x, pp.z)) / 10.0))
 
-const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец", "guard": "Стражник"}
+const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец", "guard": "Стражник",
+	"deer": "Олень", "boar": "Кабан", "wolf": "Волк"}
 
 ## Полоска здоровья над прицелом: постройка, спальное место, NPC, другой игрок, дерево или глыба
 func _update_look_target() -> void:
@@ -2011,7 +2105,8 @@ func _vm_shots() -> void:
 	_look_at(player.position + Vector3(0, 1.0, -40.0))
 	var specs := [["club", "", 0.0], ["club", "swing", 0.3], ["stone_hatchet", "swing", 0.47], ["pickaxe", "", 0.0], ["machete", "swing", 0.6],
 		["rock", "smash", 0.46], ["fists", "punch", 0.42], ["pistol", "", 0.0], ["shotgun", "", 0.0], ["rifle", "reload", 0.5], ["water", "", 0.0], ["medkit", "use", 0.5], ["furnace", "", 0.0],
-		["sword", "", 0.0], ["sword", "swing", 0.45], ["bow", "", 0.0], ["arrow", "", 0.0]]
+		["sword", "", 0.0], ["sword", "swing", 0.45], ["bow", "", 0.0], ["arrow", "", 0.0],
+		["fishing_rod", "", 0.0], ["raw_meat", "", 0.0], ["quiver", "", 0.0], ["campfire", "", 0.0]]
 	var n := 11
 	for sp in specs:
 		var id: String = sp[0]
@@ -2022,7 +2117,8 @@ func _vm_shots() -> void:
 		player.vm.draw_t = 0.0
 		var an: String = sp[1]
 		if an == "reload":
-			player.reloading = float(Items.WEAPONS[id]["reload"]) * (1.0 - float(sp[2]))
+			player.reload_total = float(Items.WEAPONS[id]["reload"])
+			player.reloading = player.reload_total * (1.0 - float(sp[2]))
 		elif an != "":
 			player.vm.play(an, 1.0)
 			player.vm.anim_t = float(sp[2])
@@ -2449,7 +2545,7 @@ static func _actor_census(d: Dictionary) -> String:
 		members += (gd["members"] as Array).size()
 		types.append(String(gd.get("type", "raid")))
 	types.sort()
-	return "zombie=%d villager=%d guard=%d vguard=%d gangs=%d(%s) members=%d states=%s" % [int(counts.get("zombie", 0)), int(counts.get("villager", 0)), int(counts.get("guard", 0)), int(counts.get("vguard", 0)), (d["gangs"] as Array).size(), ",".join(types), members, ",".join(vstates)]
+	return "animal=%d zombie=%d villager=%d guard=%d vguard=%d gangs=%d(%s) members=%d states=%s" % [int(counts.get("animal", 0)), int(counts.get("zombie", 0)), int(counts.get("villager", 0)), int(counts.get("guard", 0)), int(counts.get("vguard", 0)), (d["gangs"] as Array).size(), ",".join(types), members, ",".join(vstates)]
 
 func _test_save_load() -> bool:
 	_log("проверка сохранения... (игрок жив: %s, hp %.0f, running %s)" % [player.alive, player.hp, running])
@@ -2828,6 +2924,258 @@ func _test_swim() -> bool:
 	player.hp = 100.0
 	for e in errs:
 		_log("ОШИБКА МОРЕ: " + str(e))
+	return errs.is_empty()
+
+## Животные, охота, костёр и рыбалка с причала
+func _test_animals() -> bool:
+	var errs: Array = []
+	_revive(player.position)
+	player.alive = true
+	player.hp = 100.0
+	hour = 12.0
+	var wild := actors.filter(func(a): return a is Animal and a.alive)
+	_log("животные на острове: %d (олени %d, кабаны %d, волков %d в %d стаях)" % [wild.size(), animals_of("deer").size(), animals_of("boar").size(), animals_of("wolf").size(), wolf_packs()])
+	if animals_of("deer").is_empty() or animals_of("boar").is_empty() or wolf_packs() == 0:
+		errs.append("остров не заселён животными")
+	# ровное место вдали от монументов
+	var p0 := Vector3.INF
+	for k in 60:
+		var c := _animal_spot(0.0)
+		if c == Vector3.INF:
+			continue
+		var flat := true
+		for o in [Vector3(14, 0, 0), Vector3(-14, 0, 0), Vector3(0, 0, 14), Vector3(0, 0, -14)]:
+			if absf(world.h(c.x + o.x, c.z + o.z) - c.y) > 3.0 or world.h(c.x + o.x, c.z + o.z) < 1.0:
+				flat = false
+		if flat:
+			p0 = c
+			break
+	if p0 == Vector3.INF:
+		_log("ОШИБКА ЖИВОТНЫЕ: не нашли ровного места")
+		return false
+	# чужих зверей рядом убираем, чтобы не мешали проверкам
+	for a in actors:
+		if a is Animal and a.dist_to(p0) < 60.0:
+			a.remove()
+	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+	player.position = Vector3(p0.x, world.h(p0.x, p0.z) + 0.3, p0.z)
+	player.velocity = Vector3.ZERO
+	await _sim(0.3)
+	var pp := player.position
+	# олень убегает от игрока
+	var deer := spawn_animal("deer", pp + Vector3(9, 0, 0))
+	var d0 := deer.dist_to(pp)
+	await _sim(2.5)
+	var d1 := deer.dist_to(player.position)
+	_log("олень: было %.1f м, стало %.1f м" % [d0, d1])
+	if d1 < d0 + 5.0:
+		errs.append("олень не убегает (%.1f → %.1f м)" % [d0, d1])
+	deer.remove()
+	# кабан нападает вблизи и после удара
+	var boar := spawn_animal("boar", player.position + Vector3(3.5, 0, 0))
+	player.hp = 100000.0
+	var hp0 := player.hp
+	await _sim(3.0)
+	_log("кабан: цель %s, здоровье игрока %.0f → %.0f" % [str(boar.target == player), hp0, player.hp])
+	if boar.target != player or player.hp >= hp0:
+		errs.append("кабан не нападает вблизи")
+	player.hp = 100.0
+	# туша: мясо и шкура
+	var bags0 := world.interactables.size()
+	var an0 := int(stats.get("animals", 0))
+	damage_actor(boar, 1000.0, player, Vector3.ZERO)
+	var carcass: Dictionary = {}
+	for i in range(bags0, world.interactables.size()):
+		var it: Dictionary = world.interactables[i]
+		if String(it.get("name", "")).begins_with("Туша"):
+			carcass = it
+	if carcass.is_empty() or Inv.count(carcass["items"], "raw_meat") < 5 or Inv.count(carcass["items"], "hide") < 2:
+		errs.append("с кабана не выпала туша с мясом и шкурой")
+	else:
+		_log("туша кабана: мясо %d, шкуры %d" % [Inv.count(carcass["items"], "raw_meat"), Inv.count(carcass["items"], "hide")])
+	if int(stats.get("animals", 0)) != an0 + 1:
+		errs.append("убийство зверя не засчитано")
+	# крафт из шкур
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.sel = -1
+	player.queue.clear()
+	player.changed()
+	player.give("hide", 20, true)
+	player.give("cloth", 20, true)
+	player.give("rope", 2, true)
+	player.give("wood", 300, true)
+	player.give("stones", 50, true)
+	for rid in ["hide_vest", "quiver", "fishing_rod", "campfire"]:
+		if not Crafting.enqueue(player, rid, 1, 0):
+			errs.append("не крафтится " + rid)
+	for i in 80:
+		_tick_crafting(0.5)
+	for rid in ["hide_vest", "quiver", "fishing_rod", "campfire"]:
+		if player.count(rid) < 1:
+			errs.append("не скрафтилось " + rid)
+	# колчан ускоряет натяжение лука
+	player.give("bow", 1, true)
+	player.give("arrow", 5, true)
+	player.set_weapon("bow")
+	player.reload()
+	_log("лук с колчаном: накладывание стрелы %.2f с" % player.reloading)
+	if player.reloading > float(Items.WEAPONS["bow"]["reload"]) * 0.6:
+		errs.append("колчан не ускоряет лук")
+	player.reloading = 0.0
+	# костёр: жарит мясо и рыбу, руду не плавит
+	var cp := player.position + Vector3(0, 0, -2.5)
+	cp.y = world.h(cp.x, cp.z)
+	if not place_deploy("campfire", cp, 0.0):
+		cp = player.position + Vector3(2.5, 0, 0)
+		cp.y = world.h(cp.x, cp.z)
+		place_deploy("campfire", cp, 0.0)
+	var fire: Dictionary = {}
+	for d in deploys:
+		if d["kind"] == "campfire":
+			fire = d
+	if fire.is_empty():
+		errs.append("костёр не ставится")
+	else:
+		player.take("campfire", 1)
+		Inv.add(fire["items"], "wood", 40)
+		Inv.add(fire["items"], "raw_meat", 2)
+		Inv.add(fire["items"], "metal_ore", 2)
+		Deploy.set_lit(self, fire, true)
+		for i in 10:
+			_tick_crafting(0.5)
+		_log("костёр: жареного мяса %d, руды %d, дров %d" % [Inv.count(fire["items"], "cooked_meat"), Inv.count(fire["items"], "metal_ore"), Inv.count(fire["items"], "wood")])
+		if Inv.count(fire["items"], "cooked_meat") != 2 or Inv.count(fire["items"], "metal_ore") != 2:
+			errs.append("костёр жарит неправильно")
+		Inv.remove(fire["items"], "metal_ore", 2)
+		Inv.add(fire["items"], "raw_fish", 1)
+	# еда: сырое мясо вредит, жареное лечит
+	player.hp = 50.0
+	player.give("raw_meat", 1, true)
+	player.give("cooked_meat", 1, true)
+	var f0 := player.food
+	player._apply_use(Items.ITEMS["raw_meat"])
+	var hp_raw := player.hp
+	player._apply_use(Items.ITEMS["cooked_meat"])
+	_log("еда: сырое мясо → здоровье %.0f, жареное → %.0f, сытость %.0f → %.0f" % [hp_raw, player.hp, f0, player.food])
+	if hp_raw >= 50.0 or player.hp <= hp_raw:
+		errs.append("сырое/жареное мясо действует неверно")
+	player.hp = 100.0
+	# волки: стая нападает, но боится горящего костра
+	if not fire.is_empty():
+		player.position = (fire["base"] as Vector3) + Vector3(1.6, 0.3, 0)
+		player.velocity = Vector3.ZERO
+		player.hp = 100000.0
+		var pack := spawn_wolf_pack(player.position + Vector3(16, 0, 4), 3)
+		await _sim(4.0)
+		var closest := INF
+		for w in pack:
+			closest = minf(closest, w.dist_to(player.position))
+		_log("волки у костра: ближайший %.1f м, цель %s" % [closest, str(pack[0].target == player)])
+		if closest < 4.0:
+			errs.append("волки подходят к горящему костру (%.1f м)" % closest)
+		if pack[0].target != player:
+			errs.append("волки не заметили игрока")
+		# скриншоты: стая у костра в сумерках
+		hour = 19.6
+		player.vm.visible = false
+		await _sim(0.1)
+		_look_at((pack[0] as Animal).position + Vector3(0, 0.6, 0))
+		for w in pack:
+			(w as Animal).update_model(0.1)
+		await _frames(10)
+		await _shot("29_wolves_fire")
+		player.vm.visible = true
+		hour = 12.0
+		Deploy.set_lit(self, fire, false)
+		player.hp = 100000.0
+		var hp1 := player.hp
+		await _sim(4.0)
+		_log("костёр потух: здоровье %.0f → %.0f" % [hp1, player.hp])
+		if player.hp >= hp1:
+			errs.append("без огня волки не нападают")
+		for w in pack:
+			if is_instance_valid(w):
+				w.remove()
+		player.hp = 100.0
+		if not player.alive:
+			_revive(player.position)
+	# звери крупным планом
+	var row: Array = []
+	var fwd := Vector3(0, 0, -1)
+	var base := player.position
+	for i in 3:
+		var sp: String = ["deer", "boar", "wolf"][i]
+		var ap := base + fwd * 5.5 + Vector3((i - 1) * 2.3, 0, 0)
+		var an := spawn_animal(sp, ap)
+		an.rotation.y = PI / 2.0 + 0.4
+		an.update_model(0.1)
+		row.append(an)
+	player.vm.visible = false
+	_look_at(base + fwd * 5.5 + Vector3(0, 0.7, 0))
+	await _frames(10)
+	await _shot("28_animals")
+	player.vm.visible = true
+	for an in row:
+		an.remove()
+	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+	# рыбалка с причала деревни рыбаков
+	var fv: Dictionary = {}
+	for v in world.monuments_of("village"):
+		if v.has("pierEnd"):
+			fv = v
+	if fv.is_empty():
+		errs.append("у деревни рыбаков нет причала")
+	else:
+		var pe: Vector3 = fv["pierEnd"]
+		var sea: Vector3 = fv["pierSea"]
+		player.position = pe + Vector3(0, 0.4, 0)
+		player.velocity = Vector3.ZERO
+		await _sim(0.5)
+		player.set_weapon("fishing_rod")
+		await _frames(2)
+		var dirv := Vector3(sea.x - pe.x, 0, sea.z - pe.z).normalized()
+		_look_at(Vector3(pe.x, Player.WATER_Y, pe.z) + dirv * 9.0)
+		var ok_cast := player.fishing.try_cast()
+		_log("причал %s, заброс %s, глубоко %s" % [str(pe), str(ok_cast), str(player.fishing.deep)])
+		if not ok_cast:
+			errs.append("с причала не забрасывается удочка")
+		else:
+			var waited := 0.0
+			while player.fishing.state != "bite" and waited < 30.0:
+				await _sim(0.5)
+				waited += 0.5
+			if player.fishing.state != "bite":
+				errs.append("рыба не клюёт (%s)" % player.fishing.state)
+			else:
+				var tot0 := Inv.used(player.main) + Inv.used(player.belt)
+				var fish0 := int(stats.get("fish", 0))
+				var raw0 := player.count("raw_fish")
+				player.fishing.click()
+				_log("клюнуло через %.1f с, улов: сырая рыба %d → %d, рыбы поймано %d" % [waited, raw0, player.count("raw_fish"), int(stats.get("fish", 0))])
+				if player.fishing.state != "idle" or (int(stats.get("fish", 0)) == fish0 and Inv.used(player.main) + Inv.used(player.belt) == tot0 and player.count("raw_fish") == raw0):
+					errs.append("подсечка ничего не дала")
+			# скриншот: поплавок на воде
+			player.fishing.try_cast()
+			await _sim(1.0)
+			_look_at(player.fishing.pos + Vector3(0, 0.6, 0))
+			player.pitch -= 0.12
+			player.camera.rotation.x = player.pitch
+			await _frames(8)
+			await _shot("30_fishing")
+			# с суши — нельзя забросить в траву
+			player.fishing.cancel()
+		# ловля с земли: смотрим в землю — заброс не проходит
+		player.position = Vector3(p0.x, world.h(p0.x, p0.z) + 0.3, p0.z)
+		await _sim(0.3)
+		_look_at(player.position + Vector3(0, -1.0, -5.0))
+		if player.fishing.try_cast():
+			errs.append("удочка забрасывается в землю")
+		player.fishing.cancel()
+	player.set_weapon("fists")
+	player.hp = 100.0
+	for e in errs:
+		_log("ОШИБКА ЖИВОТНЫЕ: " + str(e))
 	return errs.is_empty()
 
 ## Проверка добычи до конца и восстановления: деревья, глыбы, мелочь на земле, лут в сундуках
@@ -3505,6 +3853,12 @@ func _run_autotest() -> void:
 		_log("NPC/SEA FAIL")
 		await _frames(2)
 		get_tree().quit(8)
+		return
+	var hunt_ok: bool = await _test_animals()
+	if not hunt_ok:
+		_log("ANIMALS/FISHING FAIL")
+		await _frames(2)
+		get_tree().quit(9)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

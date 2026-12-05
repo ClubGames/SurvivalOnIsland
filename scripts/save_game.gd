@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 5   # 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 6   # 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -207,7 +207,7 @@ static func collect(g) -> Dictionary:
 		"day": int(g.day),
 		"elapsed": float(g.elapsed),
 		"was_night": bool(g.was_night),
-		"timers": [float(g.zombie_timer), float(g.gang_timer), float(g.vill_timer), float(g.guard_timer), float(g.vguard_timer), float(g.boss_timer)],
+		"timers": [float(g.zombie_timer), float(g.gang_timer), float(g.vill_timer), float(g.guard_timer), float(g.vguard_timer), float(g.boss_timer), float(g.animal_timer)],
 		"bandit": {"supplies": int(g.bandit_supplies), "tech": int(g.bandit_tech)},
 		"stats": (g.stats as Dictionary).duplicate(),
 		"cage_used": (g.cage_used as Array).duplicate(),
@@ -243,6 +243,7 @@ static func collect(g) -> Dictionary:
 	# NPC (торговцы создаются заново, бандиты из банд — выше)
 	var mons: Array = g.world.monuments
 	var list: Array = []
+	var packs: Array = []
 	for a in g.actors:
 		if not is_instance_valid(a) or a.removed or not a.alive:
 			continue
@@ -260,6 +261,14 @@ static func collect(g) -> Dictionary:
 				"path": (a.path as Array).duplicate(), "gang": gi})
 		elif a is Bandit and a.gang == null:
 			list.append({"t": "guard", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid, "guard": a.guard_pos, "boss": a.boss})
+		elif a is Animal:
+			var pk := -1
+			if a.species == "wolf":
+				pk = packs.find(a.pack)
+				if pk < 0:
+					packs.append(a.pack)
+					pk = packs.size() - 1
+			list.append({"t": "animal", "sp": a.species, "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "home": a.home, "pack": pk})
 		elif a is Guard:
 			var posts: Array = a.village.get("guardPosts", [])
 			list.append({"t": "vguard", "v": _mon_index(mons, a.village), "post": posts.find(a.post), "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid})
@@ -356,6 +365,7 @@ static func apply(g, d: Dictionary) -> void:
 	if tm.size() >= 6:
 		g.vguard_timer = float(tm[4])
 		g.boss_timer = float(tm[5])
+	g.animal_timer = float(tm[6]) if tm.size() >= 7 else 3.0
 	var bd: Dictionary = d.get("bandit", {})
 	g.bandit_supplies = int(bd.get("supplies", 0))
 	g.bandit_tech = int(bd.get("tech", 0))
@@ -446,8 +456,21 @@ static func apply(g, d: Dictionary) -> void:
 	# NPC
 	var mons: Array = g.world.monuments
 	var villages: Array = g.world.monuments_of("village")
+	var packs := {}
 	for e in d["actors"]:
 		match String(e["t"]):
+			"animal":
+				var an := Animal.new()
+				an.setup_animal(g, String(e["sp"]), e["pos"], float(e["yaw"]))
+				an.hp = minf(float(e["hp"]), an.max_hp)
+				an.home = e.get("home", an.position)
+				var pki := int(e.get("pack", -1))
+				if pki >= 0:
+					if not packs.has(pki):
+						packs[pki] = []
+					an.pack = packs[pki]
+					(packs[pki] as Array).append(an)
+				g.actors.append(an)
 			"zombie":
 				var z := Zombie.new()
 				z.setup_zombie(g, e["pos"], g.day)
