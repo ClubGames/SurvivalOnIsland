@@ -3175,12 +3175,14 @@ func _test_animals() -> bool:
 				if player.fishing.state != "idle" or (int(stats.get("fish", 0)) == fish0 and Inv.used(player.main) + Inv.used(player.belt) == tot0 and player.count("raw_fish") == raw0):
 					errs.append("подсечка ничего не дала")
 			# скриншот: поплавок на воде
-			player.fishing.try_cast()
+			var c2 := player.fishing.try_cast()
 			await _sim(1.0)
 			_look_at(player.fishing.pos + Vector3(0, 0.6, 0))
 			player.pitch -= 0.12
 			player.camera.rotation.x = player.pitch
 			await _frames(8)
+			var fb2 := player.fishing.bobber
+			_log("поплавок: заброс %s, состояние %s, виден %s, в дереве %s, позиция %s, цель %s, игрок %s" % [str(c2), player.fishing.state, str(fb2 != null and fb2.visible), str(fb2 != null and fb2.is_inside_tree()), str(fb2.global_position if fb2 != null else Vector3.ZERO), str(player.fishing.pos), str(player.position)])
 			await _shot("42_fishing")
 			# с суши — нельзя забросить в траву
 			player.fishing.cancel()
