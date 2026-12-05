@@ -3091,7 +3091,10 @@ func _test_animals() -> bool:
 		Deploy.set_lit(self, fire, false)
 		player.hp = 100000.0
 		var hp1 := player.hp
-		for k in 4:
+		# (в _sim физика двигает NPC втрое медленнее: шаг ИИ 0,05 с, а шаг физики 1/60 с)
+		for k in 10:
+			if player.hp < hp1:
+				break
 			await _sim(1.0)
 			var info: Array = []
 			for w in pack:
