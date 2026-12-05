@@ -40,6 +40,7 @@ var save_slot := ""           # слот текущей партии (user://sav
 var save_name := ""           # имя партии в списке сохранений
 var shots_dir := ""
 var mon_only := false        # --mon-only: только обзорные снимки монументов (CI)
+var mon_types := PackedStringArray()   # --mon-types=a,b: каких монументов
 var deploys: Array = []       # постройки игрока (ящики, печи, верстаки)
 var builds: Array = []        # детали домов (Building): фундаменты, стены, двери…
 var markers: Array = []       # метки игрока на карте (MarkerUI)
@@ -85,6 +86,8 @@ func _ready() -> void:
 			shots_dir = a.substr(8)
 		elif a == "--mon-only":
 			mon_only = true
+		elif a.begins_with("--mon-types="):
+			mon_types = a.substr(12).split(",", false)
 		elif a.begins_with("--seed="):
 			hud.menu_seed.text = a.substr(7)
 			has_seed = true
@@ -2177,7 +2180,7 @@ func _shot(name: String, width: int = 640) -> void:
 	img.save_jpg(shots_dir.path_join(name + "_full.jpg"), 0.85)
 	img.resize(width, width * 9 / 16, Image.INTERPOLATE_LANCZOS)
 	# в check run влезает ~48 КБ jpeg: крупные снимки жмём сильнее
-	img.save_jpg(shots_dir.path_join(name + ".jpg"), 0.7 if width <= 640 else 0.55)
+	img.save_jpg(shots_dir.path_join(name + ".jpg"), 0.7 if width <= 640 else 0.45)
 	_log("скриншот " + name)
 
 ## Скриншот правой нижней части экрана крупнее — для проверки рук и предметов
@@ -2788,7 +2791,7 @@ func _mon_review() -> void:
 		if tp == "loose":
 			continue
 		var key := tp + ("_fish" if m.get("fishing", false) else "")
-		if done.has(key):
+		if done.has(key) or (not mon_types.is_empty() and not mon_types.has(key)):
 			continue
 		done[key] = true
 		# NPC монумента не загораживают вид
