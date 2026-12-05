@@ -2737,6 +2737,9 @@ func _test_npc_v7() -> bool:
 				player.vm.visible = true
 				break
 	# 6. лук игрока: стрела летит, патрон-стрела тратится
+	# освобождаем инвентарь: после прошлых проверок он может быть полон
+	for i in player.main.size():
+		player.main[i] = null
 	player.give("bow", 1, true)
 	player.give("arrow", 10, true)
 	var arrows0 := player.count("arrow")
