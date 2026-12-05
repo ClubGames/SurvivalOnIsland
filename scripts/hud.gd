@@ -75,6 +75,9 @@ var menu_new_note: Label
 var inv_ui: InvUI
 var build_ui: BuildUI
 var markers_ui: MarkerUI
+var village_ui: VillageUI
+var quest_lbl: Label
+var _quest_lbl_t := 0.0
 var build_hint: Label
 var pickup_box: VBoxContainer
 var hud_queue: HBoxContainer
@@ -158,6 +161,8 @@ func _ready() -> void:
 	build_ui = BuildUI.new(self)
 	build_ui.build()
 	_build_trade()
+	village_ui = VillageUI.new(self)
+	village_ui.build()
 	_build_map()
 	_build_death()
 	_build_saves()
@@ -560,6 +565,13 @@ void fragment(){
 	net_lbl.custom_minimum_size = Vector2(210, 0)
 	net_lbl.visible = false
 	topr.add_child(net_lbl)
+	# задания и стражник (0.16)
+	quest_lbl = _label("", 14, C_TEXT, f_bold, true)
+	quest_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	quest_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quest_lbl.custom_minimum_size = Vector2(210, 0)
+	quest_lbl.visible = false
+	topr.add_child(quest_lbl)
 
 	# левый низ: сообщения над показателями
 	msg_box = VBoxContainer.new()
@@ -1113,6 +1125,17 @@ func update_hud(dt: float) -> void:
 			for id in net.players:
 				names.append(String(net.players[id]["name"]))
 			net_lbl.text = "%s · %d/%d\n%s" % ["Сервер" if net.mode == "host" else "Сеть", names.size(), Net.MAX_PLAYERS, ", ".join(names)]
+	_quest_lbl_t -= dt
+	if _quest_lbl_t <= 0.0:
+		_quest_lbl_t = 0.5
+		var qt := ""
+		if game.quests != null:
+			qt = game.quests.tracker_text()
+		var mc = game.my_companion()
+		if mc != null:
+			qt += ("\n" if qt != "" else "") + "%s · %d/%d · %s" % [mc.title, ceili(mc.hp), int(mc.max_hp), "стоит" if mc.mode == "stay" else "рядом"]
+		quest_lbl.text = qt
+		quest_lbl.visible = qt != ""
 	var night: bool = game.is_night()
 	var pid := "ui_night" if night else "ui_day"
 	if phase_icon == null or phase_icon.get_meta("id", "") != pid:
@@ -1727,11 +1750,32 @@ func _build_trade() -> void:
 	tsr.add_child(trade_scrap)
 	tsr.add_child(_label("ржавых компонентов", 15, C_DIM))
 
+## Деревня торговца — от неё зависят скидка и надбавка (репутация, 0.16)
+func trade_village() -> String:
+	if trade_npc == null or not is_instance_valid(trade_npc):
+		return ""
+	var v: Dictionary = game.village_at(trade_npc.home, 90.0)
+	return "" if v.is_empty() else game.village_name(v)
+
+func trade_buy_price(id: String, n: int) -> int:
+	var vn := trade_village()
+	var k: float = game.quests.buy_k(vn) if game.quests != null and vn != "" else 1.0
+	return maxi(1, roundi(Items.price_of(id, n) * k))
+
+func trade_sell_price(id: String, lot: int) -> int:
+	var vn := trade_village()
+	var k: float = game.quests.sell_k(vn) if game.quests != null and vn != "" else 1.0
+	return maxi(1, roundi(Items.sell_price_of(id, lot) * k))
+
 func open_trade(npc) -> void:
 	trade_npc = npc
 	var shop: Dictionary = Items.SHOPS[npc.shop]
 	trade_title.text = shop["title"]
 	trade_greet.text = "«%s»" % shop["greet"]
+	var vn := trade_village()
+	if vn != "" and game.quests != null and game.quests.level(vn) > 0:
+		var lv: int = game.quests.level(vn)
+		trade_greet.text += "  Для «%s» деревни: скидка %d%%, продажа +%d%%" % [Quests.level_name(lv), roundi(Quests.BUY_DISCOUNT[lv] * 100.0), roundi(Quests.SELL_BONUS[lv] * 100.0)]
 	refresh_trade()
 	open_panel("trade")
 
@@ -1776,7 +1820,7 @@ func refresh_trade() -> void:
 		var id: String = entry[0]
 		var n: int = entry[1]
 		var it: Dictionary = Items.ITEMS[id]
-		var price := Items.price_of(id, n)
+		var price := trade_buy_price(id, n)
 		var b: Button = _price_button(str(price), buy.bind(id, n, price), true)
 		b.disabled = p.count("scrap") < price
 		var title: String = it["name"] + ((" ×%d" % n) if n > 1 else "")
@@ -1793,7 +1837,7 @@ func refresh_trade() -> void:
 		var it: Dictionary = Items.ITEMS[id]
 		var lot := Items.sell_lot(id)
 		var have_n: int = p.count(id)
-		var b := _price_button("+%d" % Items.sell_price_of(id, lot), sell.bind(id), false)
+		var b := _price_button("+%d" % trade_sell_price(id, lot), sell.bind(id), false)
 		b.disabled = have_n < lot
 		var sub := ("За %d шт · " % lot if lot > 1 else "") + "в наличии: %d" % have_n
 		var row := _trade_row(id, it["name"], sub, b)
@@ -1818,10 +1862,13 @@ func sell(id: String) -> void:
 	var lot := Items.sell_lot(id)
 	if p.count(id) < lot or not p.take(id, lot):
 		return
-	var pr := Items.sell_price_of(id, lot)
+	var pr := trade_sell_price(id, lot)
 	p.give("scrap", pr)
 	game.sfx.play("coin")
 	refresh_trade()
+
+func open_village(v: Dictionary, who: String) -> void:
+	village_ui.open(v, who)
 
 # ---------------- карта ----------------
 func _build_map() -> void:

@@ -17,6 +17,7 @@ var cage_slot := -1
 var house_i := -1      # дом, в котором прячется
 var scare_t := 0.0
 var calm_t := 0.0
+var talk_t := 0.0      # говорит с игроком (0.16): стоит и смотрит на него
 
 func setup_villager(g, v: Dictionary, pos: Vector3) -> void:
 	setup(g, "villager", pos, {"hp": 50.0})
@@ -26,7 +27,16 @@ func setup_villager(g, v: Dictionary, pos: Vector3) -> void:
 	display_name = NAMES[randi() % NAMES.size()]
 
 func is_interactable() -> bool:
+	return alive and (state == "caged" or state == "abandoned" or state == "wander")
+
+## Пленник ждёт освобождения (иначе — житель, с которым можно поговорить о заданиях)
+func is_captive() -> bool:
 	return alive and (state == "caged" or state == "abandoned")
+
+## Игрок заговорил: житель останавливается и поворачивается к нему
+func talk() -> void:
+	talk_t = 8.0
+	goal = null
 
 func ai(dt: float) -> void:
 	var g = game
@@ -61,6 +71,14 @@ func ai(dt: float) -> void:
 			if state != "hidden":
 				g.village_alarm(village, threat)
 	scare_t -= dt
+	if talk_t > 0.0 and state == "wander" and not Actor.ok(threat):
+		talk_t -= dt
+		stop()
+		var tp = g.nearest_player(position, 6.0)
+		if tp != null:
+			face_to(tp.position, dt, 5.0)
+		if not wants_hide():
+			return
 	if state == "wander" or state == "hiding" or state == "hidden" or state == "leaving":
 		if _house_ai(dt):
 			return

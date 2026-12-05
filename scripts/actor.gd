@@ -401,7 +401,7 @@ func net_flags() -> int:
 		f |= 2
 	if burning:
 		f |= 4
-	if is_interactable() and kind == "villager":
+	if kind == "villager" and alive and (self.get("state") == "caged" or self.get("state") == "abandoned"):
 		f |= 8
 	return f
 

@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 7   # 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 8   # 8 — задания жителей, репутация, стражник-компаньон; 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -232,6 +232,7 @@ static func collect(g) -> Dictionary:
 			"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
 			"known": p.known.duplicate(), "queue": p.queue.duplicate(true), "flash": p.flash_on,
 			"markers": (g.markers as Array).duplicate(true),
+			"quests": g.quests.to_dict() if g.quests != null else {},
 		},
 	}
 	d.merge(collect_world(g, false))
@@ -281,6 +282,9 @@ static func collect(g) -> Dictionary:
 					packs.append(a.pack)
 					pk = packs.size() - 1
 			list.append({"t": "animal", "sp": a.species, "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "home": a.home, "pack": pk})
+		elif a is Companion:
+			list.append({"t": "comp", "owner": String(a.owner_name), "name": String(a.display_name), "pos": a.position, "yaw": a.rotation.y,
+				"hp": a.hp, "wid": a.wid, "mode": String(a.mode), "stay": a.stay_pos, "v": String(a.vname)})
 		elif a is Guard:
 			var posts: Array = a.village.get("guardPosts", [])
 			list.append({"t": "vguard", "v": _mon_index(mons, a.village), "post": posts.find(a.post), "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid})
@@ -420,6 +424,8 @@ static func apply(g, d: Dictionary) -> void:
 	p.stamina = float(pd["stamina"])
 	p.flash_on = bool(pd["flash"])
 	g.markers = (pd.get("markers", []) as Array).duplicate(true)
+	if g.quests != null:
+		g.quests.from_dict(pd.get("quests", {}))
 	if pd.has("main"):
 		p.main = Inv.copy(pd["main"])
 		p.belt = Inv.copy(pd["belt"])
@@ -525,6 +531,15 @@ static func apply(g, d: Dictionary) -> void:
 				b.hp = minf(float(e["hp"]), b.max_hp)
 				b.rotation.y = float(e["yaw"])
 				g.actors.append(b)
+			"comp":
+				var cp := Companion.new()
+				# в одиночной игре стражник всегда ваш, даже если имя игрока сменилось
+				cp.setup_companion(g, e["pos"], String(e["wid"]), String(e["owner"]), String(e["name"]), String(e.get("v", "")))
+				cp.hp = minf(float(e["hp"]), cp.max_hp)
+				cp.rotation.y = float(e["yaw"])
+				cp.mode = String(e.get("mode", "follow"))
+				cp.stay_pos = e.get("stay", cp.position)
+				g.actors.append(cp)
 			"vguard":
 				var vgi: int = e["v"]
 				if vgi < 0 or vgi >= mons.size() or String(mons[vgi]["type"]) != "village":

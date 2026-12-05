@@ -54,6 +54,7 @@ var events: WorldEvents       # сброс груза, кровавая луна
 var downed_ok := true         # можно упасть раненым вместо гибели (автотесты старых версий выключают)
 var revive_t := 0.0           # сколько уже держим E над раненым товарищем
 var revive_pid := -1
+var quests: Quests            # задания жителей и репутация в деревнях (0.16)
 var test_hold := false        # автотест: «держим E»
 const REVIVE_TIME := 4.0      # секунд удерживать E, чтобы поднять товарища
 const SELF_REVIVE_TIME := 4.0 # лёжа: подняться аптечкой
@@ -241,7 +242,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			pass
 		elif p == "loot" and event.is_action("interact"):
 			hud.loot_all()
-		elif p == "trade" and event.is_action("interact"):
+		elif (p == "trade" or p == "village") and event.is_action("interact"):
 			hud.close_panel()
 		elif p == "saves" and event.is_action("pause"):
 			hud.saves_close()
@@ -556,6 +557,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	after_list.clear()
 	cage_used = [false, false, false, false]
 	events = WorldEvents.new(self)
+	quests = Quests.new(self)
 	revive_t = 0.0
 	revive_pid = -1
 	var client := net.mode == "client"
@@ -1031,6 +1033,16 @@ func village_alarm(v: Dictionary, src: Object) -> void:
 		sound_at("bell", Vector3(v["x"], world.h(v["x"], v["z"]) + 3.0, v["z"]), 0.02, 0.8)
 
 func on_kill(actor, src: Object) -> void:
+	# задания: убийство засчитывается игроку, а убитое его стражником — хозяину стражника
+	var credit = src
+	if src is Companion:
+		credit = src.leader()
+	var keys := kill_keys(actor)
+	if not keys.is_empty() and credit != null:
+		if credit == player:
+			quests.on_kill(keys, actor.position)
+		elif credit is NetPlayer:
+			net.send_quest_kill(credit.peer_id, keys, actor.position)
 	var by_player := src == player
 	# второе дыхание: раненый убил врага (не жителя и не стражника) — встаёт
 	var foe: bool = actor.faction == "zombie" or actor.faction == "bandit" or (actor.faction == "animal" and str(actor.get("species")) != "deer")
@@ -1076,6 +1088,13 @@ func on_kill(actor, src: Object) -> void:
 		elif src is NetPlayer:
 			net.msg_to(src.peer_id, "%s убит — заберите тушу" % String(NPC_NAMES.get(actor.kind, "Зверь")), "good")
 		drop_bag(actor.position, actor.carcass(), "Туша: %s" % String(NPC_NAMES.get(actor.kind, "зверь")).to_lower())
+	elif actor is Companion:
+		var L = actor.leader()
+		var txt := "%s погиб. Нового стражника можно нанять в деревне" % actor.title
+		if L == player:
+			hud.message(txt, "warn")
+		elif L is NetPlayer:
+			net.msg_to(L.peer_id, txt, "warn")
 	elif actor.faction == "guard":
 		if player != null and player.position.distance_to(actor.position) < 80.0:
 			hud.message("Погиб деревенский стражник", "warn")
@@ -1170,12 +1189,16 @@ func on_player_downed() -> void:
 	if net.mode != "":
 		var who := player.last_attacker
 		net.announce("%s тяжело ранен%s — подойдите и удерживайте [E], чтобы поднять!" % [net.my_name, (" (%s)" % who) if who != "" else ""], "warn")
-	hud.message("Вы тяжело ранены! Убейте врага — второе дыхание поднимет вас на ноги%s." % (", или ждите помощи товарища" if has_rescuer() else ""), "warn")
+	hud.message("Вы тяжело ранены! Убейте врага — второе дыхание поднимет вас на ноги%s." % (", или ждите помощи товарища или стражника" if has_rescuer() else ""), "warn")
 	if player.count("medkit") > 0:
 		hud.message("Удерживайте [E], чтобы подняться с аптечкой.", "info")
 
 ## Есть ли кому поднять раненого: живой и не раненый товарищ в сетевой игре
 func has_rescuer() -> bool:
+	# стражник-компаньон рядом тоже поднимет (0.16)
+	var mc := my_companion()
+	if mc != null and player != null and mc.dist_to(player.position) < 60.0:
+		return true
 	if net.mode == "":
 		return false
 	for pp in net.puppet_list():
@@ -1487,7 +1510,11 @@ func prompt_for(it) -> String:
 	if it is Trader:
 		return "[E] Торговать: %s" % it.display_name
 	if it is Villager:
-		return "[E] Освободить пленника (%s)" % it.display_name
+		if it.is_captive():
+			return "[E] Освободить пленника (%s)" % it.display_name
+		return "[E] Поговорить: %s (задания, репутация)" % it.display_name
+	if it is Companion:
+		return "[E] %s: %s" % [it.title, "за мной" if it.mode == "stay" else "стой здесь"]
 	match String(it["type"]):
 		"container":
 			if it.has("hack") and int(it["hack_state"]) < 2 and not it["empty"]:
@@ -1539,6 +1566,22 @@ func interact() -> void:
 	if it is Trader:
 		hud.open_trade(it)
 		return
+	if it is Companion:
+		if net.mode == "client":
+			net.send_order(it)
+			it.mode = "follow" if it.mode == "stay" else "stay"
+			hud.message("%s: «%s»" % [it.display_name, "Стою здесь." if it.mode == "stay" else "Иду за тобой."], "info")
+			return
+		hud.message(it.order(), "info")
+		return
+	if it is Villager and not it.is_captive():
+		var vt := village_at(it.position, 90.0)
+		if vt.is_empty():
+			return
+		if net.mode != "client":
+			it.talk()
+		hud.open_village(vt, it.display_name)
+		return
 	if it is Villager:
 		if net.mode == "client":
 			net.send_free(it)
@@ -1546,6 +1589,7 @@ func interact() -> void:
 		var res := free_villager(it)
 		give_got(res["got"], "coin")
 		hud.message(res["msg"], "good")
+		quests.on_rescue(String(res["v"]))
 		return
 	match String(it["type"]):
 		"mondoor", "switch":
@@ -1819,7 +1863,88 @@ func free_villager(vl) -> Dictionary:
 	var bonus: String = ["bandage", "canned", "water", "ammo_pistol"][randi() % 4]
 	var got := {"scrap": reward}
 	got[bonus] = 6 if bonus == "ammo_pistol" else 1
-	return {"got": got, "msg": "%s: «Спасибо, что освободил! Возьми это.» (+%d ⚙, %s)" % [vl.display_name, reward, Items.item_name(bonus)]}
+	var vn := String((vl.village as Dictionary).get("villageName", "")) if vl.village is Dictionary else ""
+	return {"got": got, "v": vn, "msg": "%s: «Спасибо, что освободил! Возьми это.» (+%d ⚙, %s)" % [vl.display_name, reward, Items.item_name(bonus)]}
+
+# ---------------- задания, репутация, стражник-компаньон (0.16) ----------------
+## Деревня, в радиусе r от которой точка p (или {})
+func village_at(p: Vector3, r: float) -> Dictionary:
+	if world == null:
+		return {}
+	var best: Dictionary = {}
+	var bd := r
+	for v in world.monuments_of("village"):
+		var d := Vector2(float(v["x"]) - p.x, float(v["z"]) - p.z).length()
+		if d < bd:
+			bd = d
+			best = v
+	return best
+
+func village_name(v: Dictionary) -> String:
+	return String(v.get("villageName", "Деревня"))
+
+## Игрок по имени: в одиночной игре — всегда свой; у хозяина — свой или гость; иначе null
+func player_by_name(nm: String):
+	if player != null and (net.mode == "" or nm == net.my_name):
+		return player
+	if net.mode == "host":
+		for pp in net.puppet_list():
+			if is_instance_valid(pp) and pp is NetPlayer and String(net.players.get(pp.peer_id, {}).get("name", "")) == nm:
+				return pp
+	return null
+
+## Стражник игрока по имени (у хозяина и в одиночной игре)
+func companion_of(nm: String) -> Companion:
+	for a in actors:
+		if is_instance_valid(a) and a is Companion and a.alive and not a.removed and (a.owner_name == nm or net.mode == "") and not a.net_puppet:
+			return a
+	return null
+
+## Есть ли у меня стражник (у гостя — марионетка с пометкой «мой»)
+func my_companion() -> Companion:
+	for a in actors:
+		if is_instance_valid(a) and a is Companion and a.alive and not a.removed:
+			if a.net_puppet and a.own_puppet:
+				return a
+			if not a.net_puppet and (net.mode == "" or a.owner_name == net.my_name):
+				return a
+	return null
+
+## Нанять стражника (хозяин или одиночная игра). Возвращает "" или причину отказа
+func spawn_companion(owner: String, vname: String, wid: String, near: Vector3) -> String:
+	if companion_of(owner) != null:
+		return "У вас уже есть стражник"
+	var v := {}
+	for vv in world.monuments_of("village"):
+		if village_name(vv) == vname:
+			v = vv
+	var c := Companion.new()
+	var a := randf() * TAU
+	var p := near + Vector3(cos(a), 0, sin(a)) * 2.0
+	if not v.is_empty() and Vector2(near.x - float(v["x"]), near.z - float(v["z"])).length() > 120.0:
+		p = Vector3(float(v["x"]), 0, float(v["z"]))
+	c.setup_companion(self, p, wid, owner, String(Villager.NAMES[randi() % Villager.NAMES.size()]), vname)
+	actors.append(c)
+	return ""
+
+## Стражник поднял раненого хозяина
+func companion_revive(c: Companion, L) -> void:
+	if L == player:
+		player.get_up(Player.DOWN_HP, "")
+		hud.message("%s поднял вас на ноги!" % c.title, "good")
+	elif L is NetPlayer:
+		net.send_revive(L.peer_id, c.title)
+
+## Ключи цели для заданий: зомби/громила, бандит/главарь, вид зверя
+func kill_keys(actor) -> Array:
+	match String(actor.faction):
+		"zombie":
+			return ["zombie", "brute"] if bool(actor.get("brute")) else ["zombie"]
+		"bandit":
+			return ["bandit", "boss"] if bool(actor.get("boss")) else ["bandit"]
+		"animal":
+			return [String(actor.get("species"))]
+	return []
 
 # ---------------- постройки ----------------
 ## Можно ли поставить предмет: его прямоугольник (с поворотом) не задевает другие предметы, стены, людей и игрока
@@ -4119,7 +4244,7 @@ func _test_v152() -> bool:
 	var keep_day := day
 	var keep_hour := hour
 	player.hp = 100000.0
-	# 1. день 10 минут, ночь 3 минуты
+	# 1. день 15 минут, ночь 5 минут (0.16)
 	hour = 12.0
 	var h0 := hour
 	update(0.5, false)
@@ -4129,7 +4254,7 @@ func _test_v152() -> bool:
 	update(0.5, false)
 	var night_rate := (hour - h0) / 0.5
 	_log("  сутки: день %.0f с, ночь %.0f с" % [14.7 / day_rate, 9.3 / night_rate])
-	if absf(14.7 / day_rate - DayNight.DAY_SEC) > 5.0 or absf(9.3 / night_rate - DayNight.NIGHT_SEC) > 5.0 or DayNight.DAY_SEC < 550.0 or DayNight.NIGHT_SEC > 200.0:
+	if absf(14.7 / day_rate - DayNight.DAY_SEC) > 5.0 or absf(9.3 / night_rate - DayNight.NIGHT_SEC) > 5.0 or DayNight.DAY_SEC < 850.0 or DayNight.NIGHT_SEC < 280.0 or DayNight.NIGHT_SEC > 320.0:
 		errs.append("длина суток: день %.0f с, ночь %.0f с" % [14.7 / day_rate, 9.3 / night_rate])
 	# место под базу: ровная суша без монументов
 	var bc := Vector3.ZERO
@@ -4382,6 +4507,260 @@ func _test_v152() -> bool:
 	for e in errs:
 		_log("V152 ERR: " + str(e))
 	_log("v0.15.2: ошибок %d" % errs.size())
+	return errs.is_empty()
+
+## v0.16: задания жителей, репутация, стражник-компаньон
+func _test_v16() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.downed = false
+	var keep_pos := player.position
+	var keep_q := quests
+	var keep_hour := hour
+	var keep_day := day
+	hour = 12.0
+	player.hp = 100000.0
+	quests = Quests.new(self)
+	# деревня торговца — для проверки скидки
+	var tr: Trader = null
+	var vill: Dictionary = {}
+	for a in actors:
+		if a is Trader and not village_at(a.home, 90.0).is_empty():
+			tr = a
+			vill = village_at(a.home, 90.0)
+			break
+	if vill.is_empty():
+		vill = world.monuments_of("village")[0]
+	var vn := village_name(vill)
+	var vc := Vector3(float(vill["x"]), 0, float(vill["z"]))
+	# 1. предложения на день
+	var of1 := quests.offers_of(vn)
+	if of1.size() != Quests.OFFERS:
+		errs.append("заданий у деревни %d, нужно %d" % [of1.size(), Quests.OFFERS])
+	if quests.offers_of(vn) != of1:
+		errs.append("предложения сменились в тот же день")
+	day += 1
+	var of2 := quests.offers_of(vn)
+	day -= 1
+	if of2.is_empty() or (of2[0] as Dictionary)["uid"] == (of1[0] as Dictionary)["uid"]:
+		errs.append("наутро нет новых заданий")
+	if quests.level(vn) != 0 or quests.buy_k(vn) != 1.0:
+		errs.append("начальная репутация не «Чужак»")
+	# 2. задание на зомби: одного убивает игрок, второго — стражник
+	var far := vc
+	for t in 80:
+		var an := randf() * TAU
+		var c := vc + Vector3(cos(an), 0, sin(an)) * randf_range(70.0, 110.0)
+		if world.h(c.x, c.z) > 1.5 and world.near_monument(c.x, c.z, 15.0).is_empty():
+			far = c
+			break
+	far.y = world.h(far.x, far.z)
+	player.position = far + Vector3(0, 0.3, 0)
+	player.velocity = Vector3.ZERO
+	var q := quests.make_quest(vn, "zombie")
+	q["need"] = 2
+	quests.active.append(q)
+	var err := spawn_companion(net.my_name, vn, "sword", far + Vector3(2, 0, 0))
+	var comp := companion_of(net.my_name)
+	if err != "" or comp == null:
+		errs.append("стражник не нанят: %s" % err)
+	var rep_before := quests.rep_of(vn)
+	for i in 2:
+		var z := Zombie.new()
+		z.setup_zombie(self, far + Vector3(-6, 0, 3 + i), 1)
+		actors.append(z)
+		var killer: Object = player
+		if i == 1 and comp != null:
+			killer = comp
+		damage_actor(z, 99999.0, killer, Vector3.ZERO)
+	if int(q["have"]) != 2 or not quests.is_ready(q):
+		errs.append("убийства не засчитаны в задание: %d/2" % int(q["have"]))
+	if quests.rep_of(vn) != rep_before:
+		errs.append("репутация за убийство вдали от деревни")
+	var scrap0 := player.count("scrap")
+	var reward := int(q["reward"])
+	var vs := world.monuments_of("village")
+	if vs.size() > 1:
+		var other := village_name(vs[1] if is_same(vs[0], vill) else vs[0])
+		if quests.turn_in(0, other) == "":
+			errs.append("задание сдано в чужой деревне")
+	if quests.turn_in(0, vn) != "":
+		errs.append("готовое задание не сдаётся")
+	if player.count("scrap") - scrap0 != reward or not quests.active.is_empty():
+		errs.append("награда за задание: +%d вместо +%d" % [player.count("scrap") - scrap0, reward])
+	if quests.rep_of(vn) != rep_before + int(q["rep"]):
+		errs.append("репутация за задание: %d" % quests.rep_of(vn))
+	# 3. принести вещи
+	var qd := quests.make_quest(vn, "deliver")
+	quests.active.append(qd)
+	var item := String(qd["key"])
+	var have0 := player.count(item)
+	if have0 >= int(qd["need"]):
+		player.take(item, have0)
+		have0 = 0
+	if quests.is_ready(qd):
+		errs.append("задание на доставку готово без вещей")
+	player.give(item, int(qd["need"]) - have0, true)
+	if quests.turn_in(quests.active.size() - 1, vn) != "" or player.count(item) != 0:
+		errs.append("доставка не сдана (осталось %s ×%d)" % [item, player.count(item)])
+	# 4. защита деревни, пленник, отказ
+	var r0 := quests.rep_of(vn)
+	quests.on_kill(["zombie"], vc + Vector3(5, 0, 5))
+	quests.on_kill(["bandit"], vc + Vector3(-5, 0, 5))
+	if quests.rep_of(vn) != r0 + 3:
+		errs.append("репутация за защиту деревни: +%d вместо +3" % (quests.rep_of(vn) - r0))
+	var qr := quests.make_quest(vn, "rescue")
+	quests.active.append(qr)
+	r0 = quests.rep_of(vn)
+	quests.on_rescue(vn)
+	if not quests.is_ready(qr) or quests.rep_of(vn) != r0 + Quests.RESCUE_REP:
+		errs.append("спасение пленника не засчитано")
+	r0 = quests.rep_of(vn)
+	quests.abandon(quests.active.size() - 1)
+	if quests.rep_of(vn) != maxi(0, r0 - Quests.ABANDON_REP):
+		errs.append("отказ от задания без штрафа")
+	if quests.accept(vn, 0) != "" or quests.active.size() != 1:
+		errs.append("задание не берётся")
+	quests.active.append(quests.make_quest(vn, "boar"))
+	quests.active.append(quests.make_quest(vn, "wolf"))
+	if quests.accept(vn, 0) == "":
+		errs.append("взято больше %d заданий" % Quests.MAX_ACTIVE)
+	# 5. уровни и цены
+	quests.rep[vn] = 45
+	if quests.level(vn) != 2 or quests.hire_cost(vn) != 120 or absf(quests.buy_k(vn) - 0.9) > 0.001:
+		errs.append("уровень «Друг»: %d, найм %d, цена ×%.2f" % [quests.level(vn), quests.hire_cost(vn), quests.buy_k(vn)])
+	if tr != null:
+		hud.trade_npc = tr
+		var full := Items.price_of("rifle", 1)
+		var disc := hud.trade_buy_price("rifle", 1)
+		_log("  винтовка у торговца «%s»: %d → %d" % [vn, full, disc])
+		if disc >= full or hud.trade_sell_price("rifle", 1) <= Items.sell_price_of("rifle", 1):
+			errs.append("репутация не влияет на цены: %d/%d" % [disc, full])
+		hud.trade_npc = null
+	# 6. сохранение
+	var sd := SaveGame.collect(self)
+	var pq: Dictionary = (sd["player"] as Dictionary).get("quests", {})
+	if int((pq.get("rep", {}) as Dictionary).get(vn, -1)) != 45 or (pq.get("active", []) as Array).size() != quests.active.size():
+		errs.append("задания и репутация не сохраняются")
+	var has_comp := false
+	for e in sd["actors"]:
+		if String(e["t"]) == "comp" and String(e["owner"]) == net.my_name:
+			has_comp = true
+	if comp != null and not has_comp:
+		errs.append("стражник не сохраняется")
+	var q2 := Quests.new(self)
+	q2.from_dict(quests.to_dict())
+	if q2.rep_of(vn) != 45 or q2.active.size() != quests.active.size():
+		errs.append("задания не восстанавливаются из словаря")
+	if comp != null and not net._spawn_info(comp).has("comp"):
+		errs.append("стражник не помечен для гостей")
+	# 7. житель: разговор и окно деревни
+	var vl: Villager = null
+	for a in actors:
+		if a is Villager and a.alive and a.state == "wander":
+			vl = a
+			break
+	if vl != null:
+		if not vl.is_interactable() or vl.is_captive() or (vl.net_flags() & 8) != 0:
+			errs.append("с жителем нельзя поговорить")
+		if not prompt_for(vl).contains("Поговорить"):
+			errs.append("подсказка жителя: %s" % prompt_for(vl))
+	hud.open_village(vill, "Ману")
+	if hud.panel != "village" or hud.village_ui.offers_box.get_child_count() < 1 or hud.village_ui.comp_box.get_child_count() < 1:
+		errs.append("окно деревни не открылось")
+	await _frames(6)
+	await _shot("41_village", 960)
+	hud.close_panel(true)
+	# 8. стражник: идёт следом, догоняет, дерётся, поднимает раненого, стоит по приказу
+	if comp != null:
+		if comp.faction != "guard" or comp.max_hp != Companion.HP:
+			errs.append("стражник: фракция %s, здоровье %.0f" % [comp.faction, comp.max_hp])
+		var hp0 := comp.hp
+		damage_actor(comp, 50.0, player, Vector3.ZERO)
+		if comp.hp != hp0:
+			errs.append("игрок ранит своего стражника")
+		comp.position = far + Vector3(18, 0.3, 0)
+		comp.position.y = world.h(comp.position.x, comp.position.z) + 0.1
+		var d0 := comp.dist_to(player.position)
+		await _sim(6.0)
+		var d1 := comp.dist_to(player.position)
+		_log("  стражник: до хозяина %.1f → %.1f м" % [d0, d1])
+		if d1 > d0 - 3.0:
+			errs.append("стражник не идёт за хозяином: %.1f → %.1f м" % [d0, d1])
+		# отстал — появляется рядом
+		comp.position = far + Vector3(150, 0, 0)
+		comp.think = 0.0
+		comp.tick(0.05)
+		if comp.dist_to(player.position) > 6.0:
+			errs.append("стражник не догоняет издалека: %.1f м" % comp.dist_to(player.position))
+		# бой: мертвец рядом
+		var zt := Zombie.new()
+		zt.setup_zombie(self, comp.position + Vector3(4, 0, 2), 1)
+		zt.state = "hunt"
+		zt.y_offset = 0.0
+		zt.collision_layer = 2
+		actors.append(zt)
+		var zhp := zt.hp
+		for i in 160:
+			if not zt.alive:
+				break
+			comp.tick(0.05)
+			zt.tick(0.05)
+			await get_tree().physics_frame
+		_log("  бой стражника: зомби %s, здоровье %.0f/%.0f" % ["убит" if not zt.alive else "жив", maxf(0.0, zt.hp), zhp])
+		if zt.alive and zt.hp >= zhp:
+			errs.append("стражник не бьёт мертвеца")
+		if zt.alive:
+			damage_actor(zt, 99999.0, null, Vector3.ZERO)
+		# раненый хозяин
+		player.hp = 100.0
+		player.go_down()
+		if not has_rescuer():
+			errs.append("стражник не считается спасателем")
+		comp.position = player.position + Vector3(3, 0, 0)
+		comp.target = null
+		for i in 200:
+			if not player.downed:
+				break
+			comp.tick(0.05)
+			await get_tree().physics_frame
+		if player.downed:
+			errs.append("стражник не поднял раненого хозяина")
+			player.get_up(Player.DOWN_HP, "")
+		player.hp = 100000.0
+		player.downs = 0
+		# «стой здесь»
+		comp.order()
+		var sp := comp.stay_pos
+		player.position = far + Vector3(-20, 0, 0)
+		player.position.y = world.h(player.position.x, player.position.z) + 0.3
+		for i in 60:
+			comp.tick(0.05)
+			await get_tree().physics_frame
+		if comp.mode != "stay" or comp.dist_to(sp) > 2.0 or (comp.net_flags() & 16) == 0:
+			errs.append("стражник не стоит по приказу (%.1f м от места)" % comp.dist_to(sp))
+		if not prompt_for(comp).contains("за мной"):
+			errs.append("подсказка стражника: %s" % prompt_for(comp))
+		comp.order()
+		# гибель
+		damage_actor(comp, 99999.0, null, Vector3.ZERO)
+		if companion_of(net.my_name) != null:
+			errs.append("погибший стражник остался в строю")
+	# уборка
+	for a in actors:
+		if is_instance_valid(a) and a is Companion:
+			a.remove()
+	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+	quests = keep_q
+	hour = keep_hour
+	day = keep_day
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	player.hp = 100000.0
+	for e in errs:
+		_log("V16 ERR: " + str(e))
+	_log("v0.16: ошибок %d" % errs.size())
 	return errs.is_empty()
 
 ## v0.11: сцены монументов для редактора — перенос в сцену, сохранение, правка и сборка по ней
@@ -6458,6 +6837,12 @@ func _run_autotest() -> void:
 		_log("V152 FAIL")
 		await _frames(2)
 		get_tree().quit(17)
+		return
+	var v16_ok: bool = await _test_v16()
+	if not v16_ok:
+		_log("V16 FAIL")
+		await _frames(2)
+		get_tree().quit(18)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

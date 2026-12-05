@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 10   # 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 11   # 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -462,6 +462,9 @@ func _spawn_info(a) -> Dictionary:
 			d["boss"] = true
 	if a is Zombie and a.brute:
 		d["brute"] = true
+	if a is Companion:
+		d["comp"] = String(a.owner_name)
+		d["name"] = String(a.display_name)
 	if a is Villager:
 		d["name"] = String(a.display_name)
 	elif a is Trader:
@@ -545,12 +548,19 @@ func _make_actor(d: Dictionary) -> void:
 			a = b
 		"guard":
 			var gw := Fighter.fix_wid(String(d.get("w", "bow")))
-			var gd := Guard.new()
-			gd.setup(game, "guard", pos, {"yaw": yw, "hp": 110.0, "weapon": gw})
-			gd.faction = "guard"
-			gd.set_wid(gw)
-			gd.title = String(d.get("ti", ""))
-			a = gd
+			if d.has("comp"):
+				var cp := Companion.new()
+				cp.setup_companion(game, pos, gw, String(d["comp"]), String(d.get("name", "")), "")
+				cp.rotation.y = yw
+				cp.own_puppet = String(d["comp"]) == my_name
+				a = cp
+			else:
+				var gd := Guard.new()
+				gd.setup(game, "guard", pos, {"yaw": yw, "hp": 110.0, "weapon": gw})
+				gd.faction = "guard"
+				gd.set_wid(gw)
+				gd.title = String(d.get("ti", ""))
+				a = gd
 		"deer", "boar", "wolf":
 			var an := Animal.new()
 			an.setup_animal(game, String(d["c"]), pos, yw)
@@ -1091,6 +1101,7 @@ func c_free(id: int) -> void:
 			var res: Dictionary = game.free_villager(a)
 			rpc_id(s, "h_got", res["got"], "coin")
 			rpc_id(s, "h_msg", res["msg"], "good")
+			rpc_id(s, "h_rescue", String(res["v"]))
 			return
 
 @rpc("authority", "call_remote", "reliable")
@@ -1160,7 +1171,8 @@ func player_state() -> Dictionary:
 	var p: Player = game.player
 	return {"pos": p.position, "yaw": p.yaw, "hp": p.hp, "food": p.food, "water": p.water,
 		"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
-		"known": p.known.duplicate(), "alive": p.alive, "markers": (game.markers as Array).duplicate(true)}
+		"known": p.known.duplicate(), "alive": p.alive, "markers": (game.markers as Array).duplicate(true),
+		"quests": game.quests.to_dict() if game.quests != null else {}}
 
 func apply_player_state(st: Dictionary) -> void:
 	var p: Player = game.player
@@ -1178,9 +1190,71 @@ func apply_player_state(st: Dictionary) -> void:
 	p.known = (st["known"] as Array).duplicate()
 	if st.has("markers"):
 		game.markers = (st["markers"] as Array).duplicate(true)
+	if st.has("quests") and game.quests != null:
+		game.quests.from_dict(st["quests"])
 	p.weapon = ""
 	p.held_id = "-"
 	p.changed()
+
+# --- задания и стражник-компаньон (0.16) ---
+@rpc("authority", "call_remote", "reliable")
+func h_rescue(vname: String) -> void:
+	if game.quests != null:
+		game.quests.on_rescue(vname)
+
+## Хозяин: гость (или его стражник) убил цель — засчитать в задания гостя
+func send_quest_kill(pid: int, keys: Array, pos: Vector3) -> void:
+	if mode == "host" and pid != my_id():
+		rpc_id(pid, "h_quest_kill", keys, pos)
+
+@rpc("authority", "call_remote", "reliable")
+func h_quest_kill(keys: Array, pos: Vector3) -> void:
+	if game.quests != null and game.player != null:
+		game.quests.on_kill(keys, pos)
+
+## Гость нанял стражника (компоненты уже списаны у него; при отказе хозяин их вернёт)
+func send_hire(vname: String, wid: String, cost: int) -> void:
+	rpc_id(1, "c_hire", vname, wid, cost)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_hire(vname: String, wid: String, cost: int) -> void:
+	if mode != "host":
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var pp = puppets.get(s)
+	var nm := String(players.get(s, {}).get("name", ""))
+	if pp == null or not is_instance_valid(pp) or nm == "":
+		return
+	var err: String = game.spawn_companion(nm, vname, Fighter.fix_wid(wid), pp.position)
+	if err != "":
+		rpc_id(s, "h_got", {"scrap": maxi(0, cost)}, "")
+		rpc_id(s, "h_msg", err, "warn")
+
+## Гость отдаёт приказ своему стражнику
+func send_order(a: Actor) -> void:
+	rpc_id(1, "c_order", int(a.id))
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_order(id: int) -> void:
+	if mode != "host":
+		return
+	var nm := String(players.get(multiplayer.get_remote_sender_id(), {}).get("name", ""))
+	for a in game.actors:
+		if is_instance_valid(a) and int(a.id) == id and a is Companion and a.alive and a.owner_name == nm:
+			a.order()
+			return
+
+## Гость распускает своего стражника
+func send_dismiss() -> void:
+	rpc_id(1, "c_dismiss")
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_dismiss() -> void:
+	if mode != "host":
+		return
+	var c = game.companion_of(String(players.get(multiplayer.get_remote_sender_id(), {}).get("name", "")))
+	if c != null:
+		c.remove()
 
 func send_stash() -> void:
 	if mode == "client" and ready_local and game.player != null:
