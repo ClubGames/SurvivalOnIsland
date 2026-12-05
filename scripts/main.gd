@@ -82,6 +82,7 @@ func _ready() -> void:
 	for a in args:
 		if a == "--autotest":
 			autotest = true
+			Monuments.probe_on = true
 		elif a.begins_with("--shots="):
 			shots_dir = a.substr(8)
 		elif a == "--mon-only":
@@ -3248,6 +3249,39 @@ func _npc_go(a: Actor, goal: Vector3, limit: float) -> bool:
 			return true
 	return false
 
+## Диагностика: заметные детали монументов, в которых нет никакой коллизии (сквозь них можно пройти)
+func _probe_nocol() -> void:
+	var space := game3d.get_world_3d().direct_space_state
+	var found: Array = []
+	for e in Monuments.probe:
+		var t: Transform3D = e[0]
+		var sz: Vector3 = e[1]
+		var hx := maxf(sz.x, sz.z)
+		if sz.y < 0.7 or hx < 0.5 or minf(sz.x, sz.z) < 0.04:
+			continue
+		var hit := false
+		for k in [Vector3.ZERO, Vector3(0.35, 0, 0), Vector3(-0.35, 0, 0), Vector3(0, 0, 0.35), Vector3(0, 0, -0.35), Vector3(0, 0.3, 0), Vector3(0, -0.3, 0)]:
+			var q := PhysicsPointQueryParameters3D.new()
+			q.position = t * (sz * k)
+			q.collision_mask = 1
+			if not space.intersect_point(q, 1).is_empty():
+				hit = true
+				break
+		if not hit:
+			found.append(e)
+	found.sort_custom(func(a, b): return (a[1] as Vector3).x * (a[1] as Vector3).y * (a[1] as Vector3).z > (b[1] as Vector3).x * (b[1] as Vector3).y * (b[1] as Vector3).z)
+	_log("[diag] детали без коллизии: %d из %d" % [found.size(), Monuments.probe.size()])
+	var seen := {}
+	for e in found:
+		var key := "%s %s" % [e[2], str((e[1] as Vector3).snapped(Vector3.ONE * 0.01))]
+		if seen.has(key):
+			seen[key] += 1
+			continue
+		seen[key] = 1
+		if seen.size() <= 70:
+			var lo: Vector3 = e[3]
+			_log("  NOCOL %s размер %s в (%.1f, %.1f, %.1f)" % [e[2], str((e[1] as Vector3).snapped(Vector3.ONE * 0.01)), lo.x, lo.y, lo.z])
+
 ## v0.11: сцены монументов для редактора — перенос в сцену, сохранение, правка и сборка по ней
 func _test_v11() -> bool:
 	var errs: Array = []
@@ -5161,6 +5195,7 @@ func _run_autotest() -> void:
 	_log("монументы: " + ", ".join(types))
 	_log("NPC: %d, банд: %d, интерактивных объектов: %d" % [actors.size(), gangs.size(), world.interactables.size()])
 	await _frames(10)
+	_probe_nocol()
 	# стартовый вид у корабля
 	var wreck: Dictionary = world.monuments_of("wreck")[0]
 	_look_at(Vector3(wreck["x"], world.h(wreck["x"], wreck["z"]) + 2.0, wreck["z"]))

@@ -28,6 +28,9 @@ for i, l in enumerate(lines):
 chunk = 60
 for k in range(0, min(len(errors), chunk * 6), chunk):
     print(f"::error title={title} ошибки ({k + 1}-{min(len(errors), k + chunk)} из {len(errors)})::" + esc("\n".join(errors[k:k + chunk]))[:60000])
+diag = [l for l in lines if "NOCOL" in l or "[diag]" in l]
+if diag:
+    print(f"::warning title={title} диагностика::" + esc("\n".join(diag[:150]))[:60000])
 if info:
     print(f"::warning title={title} лог::" + esc("\n".join(info[-80:]))[:60000])
 tail = "\n".join(lines[-25:])

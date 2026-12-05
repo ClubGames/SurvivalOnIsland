@@ -24,6 +24,9 @@ var lamp_nodes: Array = []
 var extra_nodes: Array = []   # узлы, добавленные из сцены монумента
 
 static var _box_cache := {}
+## Автотест: детали без коллизии (для поиска «проходимых» дверей и стен) — [мир. трансформ, размер, тип, локально]
+static var probe_on := false
+static var probe: Array = []
 static var _cyl_cache := {}
 
 static func M(name: String) -> Material:
@@ -131,6 +134,8 @@ func box(w: float, hh: float, d: float, lx: float, ly: float, lz: float, m: Mate
 	var collide: bool = o.get("collide", (rot.x == 0.0 and rot.z == 0.0) or o.get("force_collide", false))
 	# 4-й элемент — твёрдая ли деталь (при переносе в сцену коллизия строится по ней самой)
 	parts.append([box_mesh(Vector3(w, hh, d)), t, m, collide])
+	if probe_on and not collide and not preview:
+		probe.append([root.transform * t, Vector3(w, hh, d), String(mon["type"]), t.origin])
 	if collide:
 		var sh := BoxShape3D.new()
 		sh.size = Vector3(w, hh, d)
