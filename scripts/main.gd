@@ -2926,6 +2926,15 @@ func _test_swim() -> bool:
 		_log("ОШИБКА МОРЕ: " + str(e))
 	return errs.is_empty()
 
+## Сколько всего предметов у игрока (сумма стопок)
+func _items_total() -> int:
+	var t := 0
+	for arr in [player.main, player.belt]:
+		for st in arr:
+			if st != null:
+				t += int(st["n"])
+	return t
+
 ## Животные, охота, костёр и рыбалка с причала
 func _test_animals() -> bool:
 	var errs: Array = []
@@ -3167,12 +3176,12 @@ func _test_animals() -> bool:
 			if player.fishing.state != "bite":
 				errs.append("рыба не клюёт (%s)" % player.fishing.state)
 			else:
-				var tot0 := Inv.used(player.main) + Inv.used(player.belt)
+				var tot0 := _items_total()
 				var fish0 := int(stats.get("fish", 0))
 				var raw0 := player.count("raw_fish")
 				player.fishing.click()
 				_log("клюнуло через %.1f с, улов: сырая рыба %d → %d, рыбы поймано %d" % [waited, raw0, player.count("raw_fish"), int(stats.get("fish", 0))])
-				if player.fishing.state != "idle" or (int(stats.get("fish", 0)) == fish0 and Inv.used(player.main) + Inv.used(player.belt) == tot0 and player.count("raw_fish") == raw0):
+				if player.fishing.state != "idle" or (int(stats.get("fish", 0)) == fish0 and _items_total() == tot0 and player.count("raw_fish") == raw0):
 					errs.append("подсечка ничего не дала")
 			# скриншот: поплавок на воде
 			player.fishing.try_cast()
