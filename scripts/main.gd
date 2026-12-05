@@ -3012,7 +3012,7 @@ func _test_animals() -> bool:
 	for i in 80:
 		_tick_crafting(0.5)
 	for rid in ["hide_vest", "quiver", "fishing_rod", "campfire"]:
-		if player.count(rid) < 1:
+		if player.count(rid) < 1 and Inv.count(player.wear, rid) < 1:
 			errs.append("не скрафтилось " + rid)
 	# колчан ускоряет натяжение лука
 	player.give("bow", 1, true)
@@ -3066,12 +3066,13 @@ func _test_animals() -> bool:
 		player.position = (fire["base"] as Vector3) + Vector3(1.6, 0.3, 0)
 		player.velocity = Vector3.ZERO
 		player.hp = 100000.0
-		var pack := spawn_wolf_pack(player.position + Vector3(16, 0, 4), 3)
+		var pack := spawn_wolf_pack(player.position + Vector3(13, 0, 3), 3)
 		await _sim(4.0)
 		var closest := INF
 		for w in pack:
 			closest = minf(closest, w.dist_to(player.position))
-		_log("волки у костра: ближайший %.1f м, цель %s" % [closest, str(pack[0].target == player)])
+		var wl: Animal = pack[0]
+		_log("волки у костра: ближайший %.1f м, цель %s, тревога %.1f, бегство %.1f, видно %s" % [closest, str(wl.target == player), wl.alert_t, wl.flee_t, str(line_of_sight(wl.head_pos() + Vector3(0, 0.8, 0), player.eye_pos()))])
 		if closest < 4.0:
 			errs.append("волки подходят к горящему костру (%.1f м)" % closest)
 		if pack[0].target != player:

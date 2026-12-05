@@ -171,7 +171,8 @@ func ai(dt: float) -> void:
 			"wolf":
 				if not Actor.ok(target) or alert_t <= 0.0:
 					var p3 = _see_player(26.0)
-					if p3 != null and g.line_of_sight(head_pos(), p3.eye_pos()):
+					# из-за кустов волк всё равно чует добычу вблизи; дальше нужна прямая видимость
+					if p3 != null and (dist_to(p3.position) < 12.0 or g.line_of_sight(head_pos() + Vector3(0, 0.8, 0), p3.eye_pos())):
 						for m in pack:
 							if is_instance_valid(m) and m.alive:
 								m.target = p3
