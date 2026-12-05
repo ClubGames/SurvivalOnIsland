@@ -319,7 +319,7 @@ func _bake(geo: bool, crates: bool, lamps: bool) -> void:
 			var mc := MonumentCrate.new()
 			mc.kind = String(c[0])
 			var o: Dictionary = c[2]
-			mc.loot = String(o.get("loot", ""))
+			mc.loot = String(o.get("loot", "same"))
 			mc.no_respawn = bool(o.get("no_respawn", false))
 			var tc: Transform3D = c[1]
 			mc.transform = tc.orthonormalized()

@@ -9,8 +9,8 @@ extends Node3D
 	set(v):
 		kind = v
 		_rebuild()
-## Особая таблица лута (пусто — по виду контейнера; wreck — лут с корабля)
-@export_enum("", "barrel", "wood", "chest", "military", "wreck") var loot: String = ""
+## Таблица лута: same — по виду контейнера; wreck — лут с корабля; можно взять и таблицу другого вида
+@export_enum("same", "barrel", "wood", "chest", "military", "wreck") var loot: String = "same"
 ## Не пополняется после того, как его обыскали
 @export var no_respawn := false
 
@@ -32,7 +32,7 @@ func _rebuild() -> void:
 
 func opts() -> Dictionary:
 	var o := {}
-	if loot != "":
+	if loot != "same" and loot != "":
 		o["loot"] = loot
 	if no_respawn:
 		o["no_respawn"] = true
