@@ -461,5 +461,6 @@ func is_interactable() -> bool:
 	return false
 
 ## Цель жива и существует
-static func ok(t: Object) -> bool:
-	return t != null and is_instance_valid(t) and t.get("alive") == true
+## Без типа у аргумента: уже удалённый объект нельзя передать в параметр типа Object (ошибка скрипта)
+static func ok(t) -> bool:
+	return is_instance_valid(t) and (t as Object).get("alive") == true
