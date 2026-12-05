@@ -2710,8 +2710,10 @@ func _test_npc_v7() -> bool:
 				player.position = Vector3(o3.x, world.h(o3.x, o3.z) + 0.2, o3.z)
 				_look_at(a.position + Vector3(0, 1.2, 0))
 				player.vm.visible = false
+				hour = 13.0   # только для кадра: ночью внутри дома ничего не видно
 				await _frames(12)
 				await _shot("16_hidden")
+				hour = 22.0
 				player.vm.visible = true
 				break
 		hour = 8.0
