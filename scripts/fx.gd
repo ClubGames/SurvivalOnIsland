@@ -134,6 +134,11 @@ func campfire(p: Vector3) -> void:
 	if randf() < 0.08:
 		lit.add(p + Vector3(0, 1.0, 0), Vector3(randf_range(-0.2, 0.2), 1.0, randf_range(-0.2, 0.2)), 2.0, 0.25, -0.2, Color(0.25, 0.25, 0.25))
 
+## Сигнальный дым (сброшенный груз): клубы поднимаются столбом метров на 10–15
+func smoke(p: Vector3, c: Color = Color(0.88, 0.32, 0.22)) -> void:
+	var col := c.lerp(Color(0.62, 0.6, 0.58), randf() * 0.45)
+	lit.add(p + rv(0.2), Vector3(randf_range(-0.4, 0.4), randf_range(1.5, 2.5), randf_range(-0.4, 0.4)), randf_range(3.5, 5.0), randf_range(0.45, 0.8), -4.5, col)
+
 func flash(p: Vector3) -> void:
 	for i in 6:
 		glow.add(p, rv(2.0), 0.06, randf_range(0.08, 0.16), 0.0, Color(1.0, 0.8, 0.3, 1))

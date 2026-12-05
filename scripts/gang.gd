@@ -131,14 +131,23 @@ func spotted(p: Object) -> void:
 	timer = 260.0
 	game.on_scout_spotted(self, p)
 
-## Банда идёт туда, где разведка видела игрока
-func send_to(p: Vector3) -> void:
+## Банда идёт туда, где разведка видела игрока (или к сброшенному грузу)
+func send_to(p: Vector3, t: float = 160.0) -> void:
 	state = "attack"
 	searching = false
 	spot_pos = p
 	wp = _on_land(p)
 	wp_is_gate = false
-	timer = 160.0
+	timer = t
+
+## Налёт: банда идёт ломать базу игроков (см. WorldEvents.start_raid)
+func send_siege(p: Vector3) -> void:
+	state = "siege"
+	searching = false
+	spot_pos = p
+	wp = _on_land(p)
+	wp_is_gate = false
+	timer = 360.0
 
 # ---------------- добытчики ----------------
 func go_gather() -> void:
@@ -235,6 +244,17 @@ func update(dt: float) -> void:
 				var a := randf() * TAU
 				var c: Vector3 = spot_pos if spot_pos is Vector3 else wp
 				wp = _on_land(c + Vector3(cos(a) * 14.0, 0, sin(a) * 14.0))
+		"siege":
+			if timer <= 0.0:
+				state = "patrol"
+				searching = false
+				pick_waypoint()
+			elif not searching and L.dist_to(wp) < 18.0:
+				# дошли: каждый ломает ближайшую к себе деталь базы (Bandit._siege)
+				searching = true
+				timer = 150.0
+				if g.events != null:
+					g.events.on_raid_arrived(self)
 		"hunt":
 			var v = hunt_target
 			if not Actor.ok(v) or v.state == "captive" or v.state == "caged" or v.state == "hidden" or timer <= 0.0:

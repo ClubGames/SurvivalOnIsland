@@ -338,7 +338,20 @@ func on_escape() -> bool:
 	return false
 
 # ---------------- рисование ----------------
+## Метки событий (сброшенный груз, раненый товарищ, налёт) — рисуются вместе с метками игрока, но не редактируются
+func _event_marks() -> Array:
+	if game.events == null:
+		return []
+	return game.events.marks()
+
 func draw_on_bigmap(k: float) -> void:
+	for m in _event_marks():
+		var q: Vector2 = hud._w2map(Vector3(float(m["x"]), 0, float(m["z"]))) * k
+		var a := 0.65 + 0.35 * absf(sin(Time.get_ticks_msec() / 300.0))
+		draw_shape(bigmap, String(m["shape"]), q, 28.0, Color(color_of(m), a))
+		var nm := _title(m)
+		bigmap.draw_string_outline(hud.f_bold, q + Vector2(-90, 32), nm, HORIZONTAL_ALIGNMENT_CENTER, 180, 14, 5, Color(0, 0, 0, 0.85))
+		bigmap.draw_string(hud.f_bold, q + Vector2(-90, 32), nm, HORIZONTAL_ALIGNMENT_CENTER, 180, 14, color_of(m).lightened(0.35))
 	for i in (game.markers as Array).size():
 		var m: Dictionary = game.markers[i]
 		var q: Vector2 = hud._w2map(Vector3(float(m["x"]), 0, float(m["z"]))) * k
@@ -354,7 +367,7 @@ func draw_on_bigmap(k: float) -> void:
 		draw_shape(bigmap, edit_shape, q2, 28.0, Color(cc, a))
 
 func draw_on_minimap(c: Control, inner: Rect2, src: Rect2, k: float) -> void:
-	for m in game.markers:
+	for m in game.markers + _event_marks():
 		var q: Vector2 = inner.position + (hud._w2map(Vector3(float(m["x"]), 0, float(m["z"]))) - src.position) * k
 		q.x = clampf(q.x, inner.position.x + 8.0, inner.end.x - 8.0)
 		q.y = clampf(q.y, inner.position.y + 8.0, inner.end.y - 8.0)
@@ -364,7 +377,7 @@ func draw_on_minimap(c: Control, inner: Rect2, src: Rect2, k: float) -> void:
 func draw_on_compass(c: Control, heading: float, fov: float, cy: float) -> void:
 	var w := c.size.x
 	var pp: Vector3 = game.player.position
-	for m in game.markers:
+	for m in game.markers + _event_marks():
 		var dx: float = float(m["x"]) - pp.x
 		var dz: float = float(m["z"]) - pp.z
 		var dist := sqrt(dx * dx + dz * dz)
@@ -384,13 +397,14 @@ func draw_on_compass(c: Control, heading: float, fov: float, cy: float) -> void:
 
 ## Значки меток в мире: проекция на экран с именем и расстоянием
 func _draw_world() -> void:
-	if game.player == null or game.world == null or (game.markers as Array).is_empty():
+	var all: Array = game.markers + _event_marks() if game.player != null else []
+	if game.player == null or game.world == null or all.is_empty():
 		return
 	var cam: Camera3D = game.player.camera
 	if cam == null:
 		return
 	var pp: Vector3 = game.player.position
-	for m in game.markers:
+	for m in all:
 		var x := float(m["x"])
 		var z := float(m["z"])
 		var dist := Vector2(x - pp.x, z - pp.z).length()

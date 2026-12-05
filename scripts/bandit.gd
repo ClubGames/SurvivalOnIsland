@@ -13,6 +13,10 @@ var title := ""       # подпись над прицелом: «Разведч
 var carry := {}       # добытчик: что несёт на базу
 var work_t := 0.0
 var mon_post := false  # мародёр на монументе (не охрана базы): поднимает тревогу только рядом
+var siege_b: Dictionary = {}   # налёт: деталь базы, которую ломает
+var siege_tt := 0.0
+var siege_chk := 0.0
+var siege_touch := false       # деталь прямо перед носом (луч упёрся)
 
 func setup_bandit(g, pos: Vector3, gng, guard = null, force_wid: String = "", is_boss: bool = false) -> void:
 	boss = is_boss
@@ -94,6 +98,9 @@ func ai(dt: float) -> void:
 		if gang.state == "work":
 			_work(dt)
 			return
+		if gang.state == "siege" and gang.searching:
+			_siege(dt)
+			return
 		var slot = gang.slot_for(self)
 		var fast: bool = gang.state == "hunt" or gang.state == "report"
 		if slot != null:
@@ -105,6 +112,43 @@ func ai(dt: float) -> void:
 		if move_to(guard_pos, 2.0, dt, 1.0):
 			stop()
 			yaw += sin(g.elapsed * 0.3 + id) * dt * 0.4
+
+## Налёт на базу: подходит к ближайшей детали и рубит её; по пути ломает то, что преграждает дорогу
+func _siege(dt: float) -> void:
+	var g = game
+	siege_tt -= dt
+	if siege_b.is_empty() or siege_b.get("removed", false) or siege_tt <= 0.0:
+		siege_b = g.nearest_build(position, 40.0)
+		siege_tt = 14.0
+		if siege_b.is_empty():
+			stop()
+			return
+	var bp: Vector3 = siege_b.get("pos", siege_b["base"])
+	siege_chk -= dt
+	if siege_chk <= 0.0:
+		siege_chk = 0.35
+		var nw: Dictionary = g.build_in_way(self, bp)
+		siege_touch = not nw.is_empty()
+		if siege_touch and not is_same(nw, siege_b):
+			# дорогу преграждает другая деталь — ломаем её
+			siege_b = nw
+			siege_tt = 14.0
+			bp = nw.get("pos", nw["base"])
+	var hd := Vector2(bp.x - position.x, bp.z - position.z).length()
+	if hd > 2.4 and not siege_touch:
+		move_to(bp, run_speed * 0.8, dt, 1.6, true)
+		return
+	stop()
+	face_to(bp, dt)
+	if cool <= 0.0:
+		cool = 1.6
+		attack_anim = 1.0
+		var wb: Dictionary = siege_b
+		var dmg := float(w["damage"]) * dmg_k * WorldEvents.SIEGE_DMG_K
+		set_pending(0.3, func():
+			if alive and not wb.get("removed", false):
+				g.damage_build(wb, dmg, false, "Бандиты ломают")
+		)
 
 ## Добытчик у ресурса: подходит к своему месту и рубит/колет
 func _work(dt: float) -> void:

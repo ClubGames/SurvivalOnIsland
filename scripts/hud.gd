@@ -31,6 +31,9 @@ var clock_lbl: Label
 var phase_icon: Control
 var phase_box: HBoxContainer
 var nightwarn_lbl: Label
+var down_lbl: Label          # «ВЫ РАНЕНЫ» и сколько осталось
+var down_sub: Label
+var hold_bar: ProgressBar    # удержание E: поднять товарища / аптечка / сдаться
 var save_box: HBoxContainer
 var bars := {}             # id -> {row, bar, val}
 var ammo_box: VBoxContainer
@@ -472,6 +475,30 @@ void fragment(){
 	prompt_box.add_child(prompt_key)
 	prompt_lbl = _label("", 19, C_TEXT, f_bold, true)
 	prompt_box.add_child(prompt_lbl)
+	hold_bar = ProgressBar.new()
+	hold_bar.show_percentage = false
+	hold_bar.set_anchors_preset(Control.PRESET_CENTER)
+	hold_bar.position = Vector2(-110, 96)
+	hold_bar.size = Vector2(220, 8)
+	hold_bar.add_theme_stylebox_override("background", _sb(Color(0, 0, 0, 0.45), 3, Color.TRANSPARENT, 0, 0))
+	hold_bar.add_theme_stylebox_override("fill", _sb(C_GOOD, 3, Color.TRANSPARENT, 0, 0))
+	hold_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hold_bar.visible = false
+	hud_root.add_child(hold_bar)
+	down_lbl = _label("", 40, Color(0.95, 0.32, 0.27), f_title, true)
+	down_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	down_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down_lbl.position = Vector2(-400, -190)
+	down_lbl.size = Vector2(800, 50)
+	down_lbl.visible = false
+	hud_root.add_child(down_lbl)
+	down_sub = _label("", 17, C_TEXT, f_bold, true)
+	down_sub.set_anchors_preset(Control.PRESET_CENTER)
+	down_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down_sub.position = Vector2(-400, -138)
+	down_sub.size = Vector2(800, 50)
+	down_sub.visible = false
+	hud_root.add_child(down_sub)
 
 	# компас
 	compass = Control.new()
@@ -1144,6 +1171,28 @@ func update_hud(dt: float) -> void:
 	hit_t = maxf(0.0, hit_t - dt)
 	hurt_v = maxf(0.0, hurt_v - dt * 0.8)
 	var low_hp := clampf((35.0 - float(p.hp)) / 35.0, 0.0, 1.0) * (0.45 + 0.15 * sin(pulse * 4.0))
+	var dn: bool = p.alive and p.downed
+	down_lbl.visible = dn
+	down_sub.visible = dn
+	if dn:
+		var left: float = maxf(0.0, float(p.bleed_t))
+		low_hp = 0.75 + 0.2 * sin(pulse * (3.0 + 6.0 * (1.0 - left / maxf(1.0, float(p.bleed_max)))))
+		down_lbl.text = "ВЫ ТЯЖЕЛО РАНЕНЫ · %d с" % ceili(left)
+		var tips := PackedStringArray()
+		if game.has_rescuer():
+			tips.append("ждите, пока товарищ поднимет вас")
+		tips.append("убейте врага — второе дыхание")
+		if p.count("medkit") > 0:
+			tips.append("[E] удерживать — аптечка")
+		else:
+			tips.append("[E] удерживать — сдаться")
+		var tt := " · ".join(tips)
+		down_sub.text = tt.substr(0, 1).to_upper() + tt.substr(1)
+		down_lbl.modulate.a = 0.75 + 0.25 * absf(sin(pulse * 2.5))
+	var hpg: float = game.hold_progress() if game.running else -1.0
+	hold_bar.visible = hpg >= 0.0 and panel == ""
+	if hold_bar.visible:
+		hold_bar.value = clampf(hpg, 0.0, 1.0) * 100.0
 	var vmat := vignette.material as ShaderMaterial
 	vmat.set_shader_parameter("amount", maxf(hurt_v, low_hp))
 	vmat.set_shader_parameter("base", 0.35)

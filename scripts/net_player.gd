@@ -10,12 +10,15 @@ var net_yaw_t := 0.0
 var has_state := false
 var weapon_id := ""
 var label: Label3D
+var downed := false     # ранен: лежит и ждёт помощи
+var net_name := ""
 
 func setup_net(g, pid: int, nm: String, pos: Vector3) -> void:
 	setup(g, "player", pos, {"hp": 100.0})
 	peer_id = pid
 	faction = "player"
 	display_name = nm
+	net_name = nm
 	net_target = position
 	net_yaw_t = rotation.y
 	label = Label3D.new()
@@ -31,15 +34,19 @@ func setup_net(g, pid: int, nm: String, pos: Vector3) -> void:
 	add_child(label)
 
 func eye_pos() -> Vector3:
+	if downed:
+		return position + Vector3(0, 0.45, 0)
 	return position + Vector3(0, 1.05 if crouching else 1.65, 0)
 
 func head_pos() -> Vector3:
 	return eye_pos() + Vector3(0, 0.1, 0)
 
 func chest_pos() -> Vector3:
+	if downed:
+		return position + Vector3(0, 0.3, 0)
 	return position + Vector3(0, 0.85 if crouching else 1.25, 0)
 
-## Состояние от владельца: позиция, поворот, скорость, флаги (1 — жив, 2 — присел, 4 — целится), оружие
+## Состояние от владельца: позиция, поворот, скорость, флаги (1 — жив, 2 — присел, 4 — целится, 8 — ранен), оружие
 func apply_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> void:
 	var now_alive := (flags & 1) != 0
 	if not has_state or p.distance_to(position) > 6.0 or (now_alive and not alive):
@@ -49,8 +56,14 @@ func apply_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> 
 	net_target = p
 	net_yaw_t = yw
 	speed_now = spd
-	crouching = (flags & 2) != 0
 	aiming = (flags & 4) != 0
+	var dn := (flags & 8) != 0 and now_alive
+	crouching = (flags & 2) != 0 and not dn
+	if dn != downed:
+		downed = dn
+		pose = "downed" if dn else "normal"
+		label.text = ("%s — ранен" % net_name) if dn else net_name
+		label.modulate = Color(1.0, 0.45, 0.4) if dn else Color(1.0, 0.95, 0.8)
 	var w := "" if wid == "fists" else wid
 	if w != weapon_id:
 		weapon_id = w

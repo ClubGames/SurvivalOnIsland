@@ -77,6 +77,19 @@ var shore_t := 0.0
 var sea_warn_t := 0.0
 var last_shore := Vector3.ZERO   # последняя точка на суше — сюда выбросит вещи утонувшего
 var death_cause := ""
+# ранение: вместо гибели игрок падает и истекает кровью — его может поднять товарищ,
+# он может подняться сам аптечкой или «вторым дыханием» (убить врага, лёжа на земле)
+const EYE_DOWN := 0.5
+const BLEED_COOP := 45.0      # секунд до гибели, если есть кому поднять
+const BLEED_SOLO := 25.0      # одиночная игра: только аптечка или второе дыхание
+const DOWN_OVERKILL := 150.0  # такой удар убивает сразу
+const DOWN_HP := 30.0         # здоровье после подъёма
+var downed := false
+var bleed_t := 0.0
+var bleed_max := 1.0
+var downs := 0                # сколько раз падал за последние 3 минуты: каждое падение короче
+var downs_t := 0.0
+var hold_t := 0.0             # удержание E лёжа: аптечка / сдаться
 # лестницы (World.climbs): игрок держится за перекладины — без гравитации, W/S — вверх/вниз
 var climbing := false
 var climb_link: Dictionary = {}
@@ -351,12 +364,62 @@ func damage(amount: float, dir: Vector3) -> void:
 	var raw := amount
 	amount *= 1.0 - protection()
 	_wear_clothes(raw)
-	hp -= amount
 	hurt_t = 0.4
 	game.sfx.play("hurt")
 	game.hud.hurt(amount, dir)
+	if downed:
+		# добивают лежачего: кровь уходит быстрее
+		bleed_t -= amount * 0.35
+		if bleed_t <= 0.0 or amount >= DOWN_OVERKILL:
+			_die()
+		return
+	hp -= amount
 	if hp <= 0.0:
+		if can_go_down(amount):
+			go_down()
+		else:
+			_die()
+
+## Можно ли упасть раненым вместо гибели: не в воде, не от огромного удара, не в третий раз подряд
+func can_go_down(amount: float) -> bool:
+	return bool(game.downed_ok) and amount < DOWN_OVERKILL and not swimming and downs < 3 and death_cause == ""
+
+func go_down() -> void:
+	downed = true
+	hp = 0.0
+	downs += 1
+	downs_t = 180.0
+	var coop: bool = game.has_rescuer()
+	bleed_max = (BLEED_COOP if coop else BLEED_SOLO) / float(downs)
+	bleed_t = bleed_max
+	hold_t = 0.0
+	ads = false
+	reloading = 0.0
+	melee_t = -1.0
+	climbing = false
+	fishing.cancel()
+	game.sfx.play("death", 0.6, 0.03)
+	game.on_player_downed()
+
+## Подняться: товарищ помог, аптечка или второе дыхание
+func get_up(hp_v: float, msg: String) -> void:
+	if not downed or not alive:
+		return
+	downed = false
+	hp = hp_v
+	hold_t = 0.0
+	bleed_t = 0.0
+	game.sfx.play("grunt", 0.7)
+	if msg != "":
+		game.hud.message(msg, "good")
+
+## Лёжа: истекаем кровью. true — умер
+func _bleed(dt: float) -> bool:
+	bleed_t -= dt
+	if bleed_t <= 0.0:
 		_die()
+		return true
+	return false
 
 ## Звук шага по поверхности: вода, доски/камень построек, бетон монументов, песок, трава
 func _step_sound(ground: float) -> String:
@@ -539,6 +602,8 @@ func _climb(dt: float, fz: float, wish: Vector3, walk: bool) -> bool:
 func _die() -> void:
 	hp = 0.0
 	alive = false
+	downed = false
+	hold_t = 0.0
 	game.sfx.play("death", 1.0, 0.03)
 	fishing.cancel()
 	flashlight.visible = false
@@ -621,7 +686,14 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	var g = game
 	food = maxf(0.0, food - dt * 100.0 / 1300.0)
 	water = maxf(0.0, water - dt * 100.0 / 950.0)
-	if food <= 0.0 or water <= 0.0:
+	if downs_t > 0.0:
+		downs_t -= dt
+		if downs_t <= 0.0:
+			downs = 0
+	if downed:
+		if _bleed(dt):
+			return
+	elif food <= 0.0 or water <= 0.0:
 		hp -= dt * 0.8
 		if hp <= 0.0:
 			_die()
@@ -636,7 +708,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if walk:
 		fz = Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 		fx = Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
-	crouching = walk and Input.is_action_pressed("crouch") and not swimming
+	crouching = (walk and Input.is_action_pressed("crouch") and not swimming) or downed
 	var moving := absf(fx) > 0.01 or absf(fz) > 0.01
 	# прицеливание: ПКМ с огнестрелом (не во время перезарядки, плавания и на лестнице)
 	ads = (force_ads or (active and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))) and not bool(Items.WEAPONS[weapon]["melee"]) \
@@ -644,6 +716,8 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	ads_k = move_toward(ads_k, 1.0 if ads else 0.0, dt / 0.18)
 	var sprint := walk and Input.is_action_pressed("sprint") and moving and fz > 0.0 and stamina > 1.0 and not crouching and not ads
 	var speed := 2.6 if swimming else (2.2 if crouching else (7.2 if sprint else 4.4))
+	if downed:
+		speed = 1.6 if swimming else 0.9     # ползком
 	if ads:
 		speed *= 0.6
 	if sprint:
@@ -670,7 +744,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
 	if _sea_check(dt, ground):
 		return
-	var on_ladder := not swimming and _climb(dt, fz, wish, walk)
+	var on_ladder := not swimming and not downed and _climb(dt, fz, wish, walk)
 	var vy := velocity.y
 	if on_ladder:
 		pass
@@ -684,7 +758,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	else:
 		if is_on_floor():
 			vy = minf(vy, 0.0)
-			if walk and Input.is_action_just_pressed("jump") and stamina > 5.0:
+			if walk and Input.is_action_just_pressed("jump") and stamina > 5.0 and not downed:
 				vy = 6.2
 				stamina -= 5.0
 		else:
@@ -730,9 +804,9 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 			g.sfx.play(_step_sound(ground), 0.6)
 
 	# камера
-	eye_h = lerpf(eye_h, EYE_CROUCH if crouching else EYE, minf(1.0, dt * 10.0))
+	eye_h = lerpf(eye_h, EYE_DOWN if downed else (EYE_CROUCH if crouching else EYE), minf(1.0, dt * (4.0 if downed else 10.0)))
 	camera.position.y = eye_h + (sin(bob * 2.0) * 0.04 if is_on_floor() and moving else 0.0)
-	camera.rotation = Vector3(pitch + recoil * 0.05, 0, 0)
+	camera.rotation = Vector3(pitch + recoil * 0.05, 0, (0.18 + sin(bob * 0.7) * 0.04) if downed else 0.0)
 
 	# --- оружие ---
 	cool -= dt
@@ -750,6 +824,9 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		if auto_reload_t < 0.0:
 			reload()
 	var trigger: bool = active and (fire_latch or (Input.is_action_pressed("fire") and (def["melee"] or weapon == "pistol")))
+	if downed and def["melee"]:
+		trigger = false     # лёжа можно только стрелять
+		fire_latch = false
 	use_cool = maxf(0.0, use_cool - dt)
 	var h = held()
 	var hit_: Dictionary = Items.ITEMS.get(held_id, {}) if h != null else {}

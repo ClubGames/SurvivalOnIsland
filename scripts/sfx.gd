@@ -234,6 +234,25 @@ func _mix(a: PackedFloat32Array, b: PackedFloat32Array, offset: float = 0.0) -> 
 		out[i + off] += b[i]
 	return out
 
+## Гул винтового самолёта: нарастает, проходит над головой (высота чуть падает) и стихает
+func _plane() -> PackedFloat32Array:
+	var dur := 11.0
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var f := Biquad.new("lp", 420.0, 0.8, RATE)
+	var ph1 := 0.0
+	var ph2 := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var env := pow(sin(PI * t / dur), 1.6)
+		var dop := 1.0 + 0.06 * (1.0 - 2.0 / (1.0 + exp(-(t - dur * 0.5) * 1.2)))
+		ph1 += 58.0 * dop / RATE
+		ph2 += 87.0 * dop / RATE
+		var x := (fmod(ph1, 1.0) * 2.0 - 1.0) * 0.5 + sin(ph2 * TAU) * 0.3 + (randf() * 2.0 - 1.0) * 0.6
+		out[i] = f.step(x) * env * 0.55 * (0.85 + 0.15 * sin(t * 37.0))
+	return out
+
 func _groan() -> PackedFloat32Array:
 	var dur := 0.8 + randf() * 0.8
 	var n := int(dur * RATE)
@@ -321,4 +340,7 @@ func _build_all() -> void:
 	streams["timber"] = w.call(_mix(_tone("saw", 150, 70, 0.9, 0.1), _noise(0.9, "bp", 450, 0.35, 0.08, 1.0)))
 	streams["thud"] = w.call(_mix(_noise(0.5, "lp", 260, 1.0, 0.003, 1.0), _tone("sine", 75, 38, 0.45, 0.7)))
 	streams["craft"] = w.call(_mix(_tone("tri", 520, 780, 0.12, 0.2), _tone("tri", 780, 1040, 0.14, 0.18), 0.1))
+	# события: гул самолёта, стук сердца раненого
+	streams["plane"] = w.call(_plane())
+	streams["heart"] = w.call(_mix(_tone("sine", 70, 42, 0.16, 0.8), _tone("sine", 62, 38, 0.16, 0.55), 0.24))
 	streams["place"] = w.call(_mix(_noise(0.22, "lp", 500, 0.8, 0.005, 2.0), _tone("sine", 110, 70, 0.18, 0.4)))

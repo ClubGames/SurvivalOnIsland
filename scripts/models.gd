@@ -742,6 +742,23 @@ static func crate(kind: String, variant: int = 0) -> Node3D:
 			bx.call(Vector3(0.18, 0.14, 0.03), Vector3(0, 0.42, 0.34), stl, Vector3.ZERO)
 			bx.call(Vector3(0.12, 0.06, 0.012), Vector3(0, 0.44, 0.357), Tex.color_mat(Color(0.05, 0.05, 0.06)), Vector3.ZERO)
 			bx.call(Vector3(0.025, 0.025, 0.012), Vector3(0.05, 0.38, 0.357), Tex.color_mat(Color(1.0, 0.15, 0.1), {"emission": Color(1.0, 0.1, 0.05), "emission_energy": 2.0}), Vector3.ZERO)
+		"airdrop":
+			# сброшенный груз: синий армейский ящик с белыми полосами, рёбра жёсткости, маячок и дымовая шашка
+			var blue := Tex.mat("metal", Color(0.22, 0.34, 0.55), true, 1.0, {"metallic": 0.35, "roughness": 0.55})
+			var wht := Tex.color_mat(Color(0.92, 0.92, 0.88), {"roughness": 0.6})
+			var rib := Tex.color_mat(Color(0.15, 0.2, 0.3), {"metallic": 0.5, "roughness": 0.45})
+			bx.call(Vector3(1.3, 0.82, 0.9), Vector3(0, 0.45, 0), blue, Vector3.ZERO)
+			bx.call(Vector3(1.34, 0.06, 0.94), Vector3(0, 0.88, 0), rib, Vector3.ZERO)
+			bx.call(Vector3(1.34, 0.06, 0.94), Vector3(0, 0.06, 0), rib, Vector3.ZERO)
+			for x in [-0.42, 0.42]:
+				bx.call(Vector3(0.12, 0.83, 0.91), Vector3(x, 0.45, 0), wht, Vector3.ZERO)
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					bx.call(Vector3(0.07, 0.9, 0.07), Vector3(sx * 0.64, 0.45, sz * 0.44), rib, Vector3.ZERO)
+			bx.call(Vector3(0.3, 0.2, 0.02), Vector3(0, 0.55, 0.46), wht, Vector3.ZERO)
+			cy.call(0.07, 0.07, 0.12, Vector3(0.45, 0.97, 0.25), rib, Vector3.ZERO, 8)
+			cy.call(0.05, 0.06, 0.1, Vector3(0.45, 1.08, 0.25), Tex.color_mat(Color(1.0, 0.45, 0.1), {"emission": Color(1.0, 0.4, 0.05), "emission_energy": 3.0}), Vector3.ZERO, 8)
+			cy.call(0.06, 0.06, 0.22, Vector3(-0.4, 1.02, -0.2), Tex.color_mat(Color(0.75, 0.15, 0.1)), Vector3.ZERO, 8)
 		"bag":
 			var b := _mi(sphere(0.3, 8, 6), Tex.mat("canvas", Color(0.7, 0.6, 0.4), false, 1.0), Vector3(0, 0.2, 0), Vector3.ZERO, g)
 			b.scale = Vector3(1, 0.7, 1)

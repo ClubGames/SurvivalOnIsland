@@ -374,7 +374,7 @@ func _build_cont_grid() -> void:
 		if ck.begins_with("case_") or ck.begins_with("card_"):
 			ck = "case"
 		var cid := String({"barrel": "cont_barrel", "wood": "cont_crate", "wreck": "cont_crate", "chest": "cont_chest", "military": "cont_military",
-			"elite": "cont_elite", "case": "cont_case"}.get(ck, ""))
+			"elite": "cont_elite", "case": "cont_case", "airdrop": "cont_military"}.get(ck, ""))
 		if cid != "" and Icons.has(cid):
 			icon_id = cid
 	cont_icon.add_child(Icons.rect(icon_id, 34))

@@ -271,6 +271,19 @@ static func roll_loot(kind: String) -> Dictionary:
 				add.call([ATTACH.keys()[randi() % ATTACH.size()], 1])
 			for i in 2:
 				add.call(_roll_table(TABLES["rare"]))
+		# сброшенный с самолёта груз: оружие или броня, патроны, медицина, модуль и компоненты
+		"airdrop":
+			add.call(["scrap", randi_range(50, 90)])
+			add.call([["rifle", "shotgun", "armor", "helmet", "pistol", "rifle"][randi() % 6], 1])
+			add.call([["ammo_rifle", "ammo_shell", "ammo_pistol"][randi() % 3], randi_range(15, 30)])
+			add.call(["medkit", randi_range(2, 3)])
+			add.call([ATTACH.keys()[randi() % ATTACH.size()], 1])
+			add.call(["canned", randi_range(2, 4)])
+			add.call(["water", randi_range(2, 3)])
+			for i in 2:
+				add.call(_roll_table(TABLES["rare"]))
+			if randf() < 0.25:
+				add.call([["keycard_green", "keycard_blue"][randi() % 2], 1])
 		"boss":
 			add.call(["scrap", randi_range(40, 70)])
 			add.call(["sword", 1])

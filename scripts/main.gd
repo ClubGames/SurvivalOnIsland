@@ -50,6 +50,14 @@ var npc_doors: Array = []     # двери, открытые NPC: [запись,
 var next_nid := 1000000       # номера сумок и построек (совпадают у всех игроков сетевой игры)
 var client_world := false     # мир получен от хозяина (NPC — марионетки), даже если связь уже закрыта
 var net_test := ""            # автотест сети: "host" или "client"
+var events: WorldEvents       # сброс груза, кровавая луна, налёт на базу
+var downed_ok := true         # можно упасть раненым вместо гибели (автотесты старых версий выключают)
+var revive_t := 0.0           # сколько уже держим E над раненым товарищем
+var revive_pid := -1
+var test_hold := false        # автотест: «держим E»
+const REVIVE_TIME := 4.0      # секунд удерживать E, чтобы поднять товарища
+const SELF_REVIVE_TIME := 4.0 # лёжа: подняться аптечкой
+const GIVEUP_TIME := 2.5      # лёжа без аптечки: сдаться
 const LIVE_PANELS := ["", "death", "inventory", "craft"]   # окна, при которых мир не останавливается; в сетевой игре мир идёт всегда
 const WALK_PANELS := ["", "inventory", "craft"]   # окна, в которых персонаж может ходить
 const CRAFT_PANELS := ["inventory", "craft"]   # на паузе в этих окнах продолжается только крафт и печи
@@ -253,7 +261,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action("pause"):
 		hud.open_panel("pause")
 	elif event.is_action("interact"):
-		interact()
+		# рядом раненый товарищ — E держат, чтобы поднять его, а не открыть что-то за ним
+		if not player.downed and revive_target() == null:
+			interact()
+	elif player.downed and (event.is_action("inventory") or event.is_action("craft") or event.is_action("heal") or event.is_action("eat") or event.is_action("drink")):
+		hud.message("Вы ранены: можно только ползти и стрелять. Удерживайте [E], чтобы %s" % ("подняться с аптечкой" if player.count("medkit") > 0 else "сдаться"), "warn")
 	elif event.is_action("reload"):
 		if player.ghost != null or player.bghost != null:
 			player.place_rot += PI / 2.0
@@ -297,7 +309,9 @@ func save_game(show_msg: bool) -> bool:
 		if show_msg:
 			hud.message("В сетевой игре партию сохраняет хозяин (%s). Ваши вещи хранятся у него." % net.host_name, "info")
 		return false
-	if not running or player == null or not player.alive:
+	if not running or player == null or not player.alive or player.downed:
+		if show_msg and player != null and player.downed:
+			hud.message("Раненым сохраниться нельзя", "warn")
 		return false
 	if save_slot == "":
 		save_slot = SaveGame.new_slot_id()
@@ -314,7 +328,7 @@ func save_game(show_msg: bool) -> bool:
 
 ## Автосохранение только когда рядом нет врагов — чтобы не загрузиться посреди драки
 func _safe_to_save() -> bool:
-	if not player.alive or player.hp < 25.0:
+	if not player.alive or player.downed or player.hp < 25.0:
 		return false
 	for a in actors:
 		if not is_instance_valid(a) or not a.alive or a.removed:
@@ -541,6 +555,9 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	bandit_tech = 0
 	after_list.clear()
 	cage_used = [false, false, false, false]
+	events = WorldEvents.new(self)
+	revive_t = 0.0
+	revive_pid = -1
 	var client := net.mode == "client"
 	world.net_track = net.mode == "host"
 
@@ -642,6 +659,8 @@ func find_target(me: Object, factions: Array, rng: float) -> Object:
 			if not p.alive:
 				continue
 			var d := Vector2(p.position.x - mp.x, p.position.z - mp.z).length()
+			if p.downed:
+				d *= 1.8     # лежачий — не первая цель, но его добивают, если рядом никого
 			if d < bd:
 				bd = d
 				best = p
@@ -1013,6 +1032,13 @@ func village_alarm(v: Dictionary, src: Object) -> void:
 
 func on_kill(actor, src: Object) -> void:
 	var by_player := src == player
+	# второе дыхание: раненый убил врага (не жителя и не стражника) — встаёт
+	var foe: bool = actor.faction == "zombie" or actor.faction == "bandit" or (actor.faction == "animal" and str(actor.get("species")) != "deer")
+	if foe:
+		if by_player and player.downed:
+			player.get_up(Player.DOWN_HP, "Второе дыхание! Вы убили врага и поднялись на ноги")
+		elif src is NetPlayer and src.downed:
+			net.send_revive(src.peer_id, "")
 	if src is NetPlayer and actor.faction == "bandit":
 		net.msg_to(src.peer_id, "Бандит убит", "good")
 	if actor.faction == "zombie":
@@ -1050,29 +1076,32 @@ func new_nid() -> int:
 	return next_nid
 
 ## Сумка с вещами на земле. Клиент сетевой игры просит хозяина, хозяин рассылает её всем.
-func drop_bag(pos: Vector3, items_in: Variant, nm: String) -> Dictionary:
+func drop_bag(pos: Vector3, items_in: Variant, nm: String, kind: String = "bag") -> Dictionary:
 	if net.mode == "client":
 		var items: Array = Inv.from_dict(items_in, 6) if items_in is Dictionary else items_in
 		if not Inv.is_empty(items):
 			net.send_drop_bag(pos, items, nm)
 		return {}
-	var it := drop_bag_local(pos, items_in, nm)
+	var it := drop_bag_local(pos, items_in, nm, -1, kind)
 	if not it.is_empty():
 		net.on_new_bag(it)
 	return it
 
-func drop_bag_local(pos: Vector3, items_in: Variant, nm: String, nid: int = -1) -> Dictionary:
+func drop_bag_local(pos: Vector3, items_in: Variant, nm: String, nid: int = -1, kind: String = "bag") -> Dictionary:
 	var items: Array = Inv.from_dict(items_in, 6) if items_in is Dictionary else items_in
 	if Inv.is_empty(items):
 		return {}
-	var node := Models.crate("bag")
+	var node := Models.crate(kind)
 	var y := world.h(pos.x, pos.z)
 	var hit := _ray(pos + Vector3(0, 1.5, 0), pos + Vector3(0, -3, 0), 1)
 	if not hit.is_empty():
 		y = hit["position"].y
 	node.position = Vector3(pos.x, y, pos.z)
 	game3d.add_child(node)
-	var it := {"type": "container", "kind": "bag", "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3, 0), "items": items, "respawn": 0.0, "remove_on_empty": true, "life": 300.0, "empty": false, "timer": 0.0,
+	if kind != "bag":
+		node.rotation.y = randf() * TAU
+	var it := {"type": "container", "kind": kind, "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3 if kind == "bag" else 0.6, 0), "items": items, "respawn": 0.0, "remove_on_empty": true,
+		"life": WorldEvents.DROP_LIFE if kind == "airdrop" else 300.0, "empty": false, "timer": 0.0,
 		"nid": nid if nid >= 0 else new_nid()}
 	if nid >= next_nid:
 		next_nid = nid
@@ -1119,6 +1148,112 @@ func remove_local(it: Dictionary) -> void:
 			Deploy.set_lit(self, it, false, true)
 		deploys.erase(it)
 	remove_interactable(it)
+
+## Игрок упал раненым
+func on_player_downed() -> void:
+	if hud.panel == "inventory" or hud.panel == "craft":
+		hud.close_panel()
+	revive_t = 0.0
+	if net.mode != "":
+		var who := player.last_attacker
+		net.announce("%s тяжело ранен%s — подойдите и удерживайте [E], чтобы поднять!" % [net.my_name, (" (%s)" % who) if who != "" else ""], "warn")
+	hud.message("Вы тяжело ранены! Убейте врага — второе дыхание поднимет вас на ноги%s." % (", или ждите помощи товарища" if has_rescuer() else ""), "warn")
+	if player.count("medkit") > 0:
+		hud.message("Удерживайте [E], чтобы подняться с аптечкой.", "info")
+
+## Есть ли кому поднять раненого: живой и не раненый товарищ в сетевой игре
+func has_rescuer() -> bool:
+	if net.mode == "":
+		return false
+	for pp in net.puppet_list():
+		if pp.has_state and pp.alive and not pp.downed:
+			return true
+	return false
+
+## Раненый товарищ прямо перед нами (в паре метров)
+func revive_target():
+	if net.mode == "" or player == null or not player.alive or player.downed:
+		return null
+	var eye := player.eye_pos()
+	var fwd := player.forward()
+	var best = null
+	var bs := -INF
+	for pp in net.puppet_list():
+		if not (pp.has_state and pp.alive and pp.downed):
+			continue
+		var c: Vector3 = pp.chest_pos()
+		var d := eye.distance_to(c)
+		if d > 2.8:
+			continue
+		var dot := (c - eye).normalized().dot(fwd)
+		if dot < 0.55 and d > 1.4:
+			continue
+		var sc := dot * 2.0 - d * 0.4
+		if sc > bs:
+			bs = sc
+			best = pp
+	return best
+
+## Удержание E: поднять товарища; лёжа — подняться с аптечкой или сдаться
+func _tick_holds(dt: float, input_active: bool) -> void:
+	var holding := input_active and Input.is_action_pressed("interact")
+	if autotest:
+		holding = test_hold
+	if player.alive and player.downed:
+		revive_t = 0.0
+		if holding:
+			player.hold_t += dt
+			var med := player.count("medkit") > 0
+			if med and player.hold_t >= SELF_REVIVE_TIME:
+				player.take("medkit", 1)
+				player.get_up(Player.DOWN_HP + 15.0, "Вы перевязали раны аптечкой и поднялись")
+				if net.mode != "":
+					net.send_stash()
+			elif not med and player.hold_t >= GIVEUP_TIME:
+				player.hold_t = 0.0
+				player._die()
+		else:
+			player.hold_t = 0.0
+		return
+	var rt = revive_target()
+	if rt == null or not holding:
+		revive_t = 0.0
+		revive_pid = -1
+		return
+	if revive_pid != rt.peer_id:
+		revive_pid = rt.peer_id
+		revive_t = 0.0
+	revive_t += dt
+	if revive_t >= REVIVE_TIME:
+		revive_t = 0.0
+		revive_pid = -1
+		net.send_revive(rt.peer_id, net.my_name)
+		hud.message("Вы подняли игрока %s" % rt.net_name, "good")
+
+## Подсказка и полоска удержания для раненого/спасателя (пусто — обычная подсказка)
+func hold_prompt() -> String:
+	if player == null or not player.alive:
+		return ""
+	if player.downed:
+		if player.count("medkit") > 0:
+			return "[E] Удерживайте — подняться с аптечкой"
+		return "[E] Удерживайте — сдаться"
+	var rt = revive_target()
+	if rt != null:
+		return "[E] Удерживайте — поднять: %s" % rt.net_name
+	return ""
+
+## Сколько из нужного уже удержано (0..1), -1 — ничего не держим
+func hold_progress() -> float:
+	if player == null or not player.alive:
+		return -1.0
+	if player.downed:
+		if player.hold_t <= 0.0:
+			return -1.0
+		return player.hold_t / (SELF_REVIVE_TIME if player.count("medkit") > 0 else GIVEUP_TIME)
+	if revive_t <= 0.0:
+		return -1.0
+	return revive_t / REVIVE_TIME
 
 func on_player_death() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -1231,6 +1366,8 @@ func _revive(pos: Vector3) -> void:
 	player.position = pos
 	player.velocity = Vector3.ZERO
 	player.alive = true
+	player.downed = false
+	player.downs = 0
 	player.hp = 60.0
 	player.food = maxf(player.food, 50.0)
 	player.water = maxf(player.water, 50.0)
@@ -1784,7 +1921,7 @@ func _tick_npc_doors() -> void:
 ## зомби почти всю ночь, камень ломает только громила. Звук удара по материалу, треск на последних
 ## трети прочности и предупреждение хозяину дома.
 var _siege_msg_t := 0.0
-func damage_build(b: Dictionary, amount: float, brute: bool = false) -> void:
+func damage_build(b: Dictionary, amount: float, brute: bool = false, who_txt: String = "") -> void:
 	if b.get("removed", false):
 		return
 	var k := Building.siege_k(b) * (Building.BRUTE_SIEGE if brute else 1.0)
@@ -1802,12 +1939,60 @@ func damage_build(b: Dictionary, amount: float, brute: bool = false) -> void:
 		sound_at("crack", pos, 0.05)
 	if elapsed > _siege_msg_t and nearest_player_dist(pos) < 90.0:
 		_siege_msg_t = elapsed + 25.0
-		var who := "Громила ломает" if brute else "Мертвецы ломают"
+		var who := who_txt if who_txt != "" else ("Громила ломает" if brute else "Мертвецы ломают")
 		var txt := "%s постройку: %s (%s), прочность %d%%" % [who, Building.piece_name(b), Building.tier_name(String(b["tier"])) if Building.has_tier(String(b["piece"])) else ("дверь" if String(b["piece"]) == "door" else "колья"), int(100.0 * after / mx)]
 		if net.mode == "host":
 			net.announce(txt, "warn")
 		else:
 			hud.message(txt, "warn")
+
+## Ближайшая деталь дома в радиусе r (по горизонтали)
+func nearest_build(p: Vector3, r: float) -> Dictionary:
+	var best: Dictionary = {}
+	var bd := r * r
+	for b in builds:
+		if b.get("removed", false):
+			continue
+		var q: Vector3 = b.get("pos", b["base"])
+		var d := (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z)
+		if d < bd:
+			bd = d
+			best = b
+	return best
+
+func builds_near(p: Vector3, r: float) -> int:
+	var n := 0
+	for b in builds:
+		if b.get("removed", false):
+			continue
+		var q: Vector3 = b.get("pos", b["base"])
+		if Vector2(q.x - p.x, q.z - p.z).length() < r:
+			n += 1
+	return n
+
+## Центр базы игроков: деталь с наибольшим числом соседей в 20 м и среднее их положение.
+## null — построек нет
+func base_center():
+	var list: Array = builds.filter(func(b): return not b.get("removed", false))
+	if list.is_empty():
+		return null
+	var step := maxi(1, floori(list.size() / 120.0))
+	var best_n := -1
+	var best_c := Vector3.ZERO
+	for i in range(0, list.size(), step):
+		var q: Vector3 = list[i].get("pos", list[i]["base"])
+		var n := 0
+		var sum := Vector3.ZERO
+		for b in list:
+			var q2: Vector3 = b.get("pos", b["base"])
+			if Vector2(q2.x - q.x, q2.z - q.z).length() < 20.0:
+				n += 1
+				sum += q2
+		if n > best_n:
+			best_n = n
+			best_c = sum / float(n)
+	best_c.y = world.h(best_c.x, best_c.z)
+	return best_c
 
 ## Постройка между NPC и его целью (зомби ломают стены)
 func build_in_way(a: Actor, target: Vector3) -> Dictionary:
@@ -2133,7 +2318,8 @@ func spawn_zombie() -> bool:
 		var zb := Zombie.new()
 		zb.setup_zombie(self, Vector3(x, hh, z), day)
 		# с 3-й ночи среди мертвецов попадается громила (один, с 8-й ночи — до двух)
-		if day >= 3 and randf() < 0.1 + minf(0.1, float(day) * 0.01) and brute_count() < (1 if day < 8 else 2):
+		var bm := events != null and events.is_blood_moon()
+		if day >= 3 and randf() < (0.1 + minf(0.1, float(day) * 0.01)) * (2.0 if bm else 1.0) and brute_count() < (1 if day < 8 else 2) + (2 if bm else 0):
 			zb.make_brute()
 			if elapsed > _brute_msg_t:
 				_brute_msg_t = elapsed + 200.0
@@ -2163,12 +2349,16 @@ func director(dt: float) -> void:
 			if nearest_player_dist(a.position) > 150.0:
 				a.remove()
 	if night:
-		# каждому игроку — своя порция мертвецов (до 45 на всех)
+		# каждому игроку — своя порция мертвецов (до 45 на всех); в кровавую луну — больше и чаще
+		var bm := events.is_blood_moon()
 		var mx := mini(30 + (np - 1) * 5, 7 + day * 3 + (np - 1) * 4)
+		if bm:
+			mx = mini(45 + (np - 1) * 6, int(mx * 1.6) + 4)
 		zombie_timer -= dt
 		if zombie_timer <= 0.0 and zcount < mx and random_player() != null:
-			zombie_timer = maxf(1.5, 5.0 - day * 0.4) * randf_range(0.6, 1.4) / sqrt(float(np))
+			zombie_timer = maxf(1.5, 5.0 - day * 0.4) * randf_range(0.6, 1.4) / sqrt(float(np)) * (0.5 if bm else 1.0)
 			spawn_zombie()
+	events.tick(dt)
 	_tick_after()
 	gangs = gangs.filter(func(g): return g.is_alive())
 	if gangs.size() < 4:
@@ -2331,8 +2521,11 @@ func update(dt: float, input_active: bool) -> void:
 		var cp: Vector3 = hud.inv_ui.cont["pos"]
 		if cp.distance_to(pp) > 4.5 or not world.interactables.has(hud.inv_ui.cont):
 			hud.close_panel()
+	_tick_holds(dt, input_active)
+	events.tick_visual(dt)
 	if hud.panel == "":
-		hud.set_prompt(prompt_for(find_interact()))
+		var hp_txt := hold_prompt()
+		hud.set_prompt(hp_txt if hp_txt != "" else ("" if player.downed else prompt_for(find_interact())))
 		_update_look_target()
 	else:
 		hud.set_target("")
@@ -3509,6 +3702,323 @@ func _probe_nocol() -> void:
 			var lo: Vector3 = e[3]
 			_log("  NOCOL %s размер %s в (%.1f, %.1f, %.1f)" % [e[2], str((e[1] as Vector3).snapped(Vector3.ONE * 0.01)), lo.x, lo.y, lo.z])
 
+## v0.15: ранение и второе дыхание, подъём аптечкой, сброс груза, кровавая луна, налёт бандитов на базу
+func _test_v15() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.downed = false
+	downed_ok = true
+	var keep_pos := player.position
+	var keep_day := day
+	var keep_hour := hour
+	while player.count("medkit") > 0:
+		player.take("medkit", 1)
+	player.wear = Inv.make(3)     # без брони — урон считаем как есть
+	# 1. одиночная игра: удар, который убил бы, — игрок падает раненым
+	player.downs = 0
+	player.hp = 40.0
+	player.damage(70.0, Vector3.ZERO)
+	if not player.alive or not player.downed:
+		errs.append("не упал раненым: alive=%s downed=%s" % [player.alive, player.downed])
+	elif absf(player.bleed_max - Player.BLEED_SOLO) > 0.01:
+		errs.append("время до гибели в одиночке %.1f, а не %.1f" % [player.bleed_max, Player.BLEED_SOLO])
+	var b0 := player.bleed_t
+	player.damage(20.0, Vector3.ZERO)
+	var b1 := player.bleed_t
+	if player.alive and player.bleed_t > b0 - 3.0:
+		errs.append("добивание лежачего не ускоряет гибель: %.1f → %.1f" % [b0, player.bleed_t])
+	# лёжа нельзя бить — только стрелять
+	player.tick(0.05, false)
+	if player.crouching == false:
+		errs.append("раненый не лежит (crouching=false)")
+	# 2. второе дыхание: убил врага лёжа — встал
+	var fwd := player.forward()
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
+	var zp := player.position + fwd * 3.0
+	var z := Zombie.new()
+	z.setup_zombie(self, Vector3(zp.x, world.h(zp.x, zp.z), zp.z), 1)
+	actors.append(z)
+	damage_actor(z, 99999.0, player, fwd)
+	if player.downed or absf(player.hp - Player.DOWN_HP) > 0.01:
+		errs.append("второе дыхание не подняло: downed=%s hp=%.1f" % [player.downed, player.hp])
+	_log("  ранение: упал, добивание %.1f → %.1f с, второе дыхание → hp %.0f" % [b0, b1, player.hp])
+	# 3. второе падение короче; аптечка поднимает удержанием E
+	player.hp = 5.0
+	player.damage(30.0, Vector3.ZERO)
+	if not player.downed or absf(player.bleed_max - Player.BLEED_SOLO / 2.0) > 0.01:
+		errs.append("второе падение: downed=%s, время %.1f (ждали %.1f)" % [player.downed, player.bleed_max, Player.BLEED_SOLO / 2.0])
+	player.give("medkit", 1, true)
+	test_hold = true
+	for i in 10:
+		_tick_holds(0.5, false)
+	test_hold = false
+	if player.downed or player.count("medkit") != 0:
+		errs.append("аптечка не подняла: downed=%s аптечек %d" % [player.downed, player.count("medkit")])
+	# 4. без аптечки удержание E — сдаться; истечь кровью — гибель
+	player.downs = 0
+	player.hp = 5.0
+	player.damage(30.0, Vector3.ZERO)
+	test_hold = true
+	for i in 8:
+		_tick_holds(0.5, false)
+	test_hold = false
+	if player.alive:
+		errs.append("«сдаться» не сработало")
+	_revive(keep_pos)
+	player.hp = 5.0
+	player.damage(30.0, Vector3.ZERO)
+	player._bleed(Player.BLEED_SOLO + 1.0)
+	if player.alive:
+		errs.append("не истёк кровью")
+	_revive(keep_pos)
+	# огромный удар и вода — сразу гибель
+	player.hp = 50.0
+	player.damage(Player.DOWN_OVERKILL + 50.0, Vector3.ZERO)
+	if player.alive:
+		errs.append("огромный удар не убил сразу")
+	_revive(keep_pos)
+	await _frames(2)
+	hud.close_panel(true)
+	# 5. товарищ лежит: флаг 8, поза ползком, подпись
+	var np := NetPlayer.new()
+	var at := keep_pos + fwd * 4.0
+	at.y = world.h(at.x, at.z)
+	np.setup_net(self, 77, "Друг", at)
+	np.apply_state(at, 0.0, 0.0, 1 | 8, "pistol")
+	for i in 6:
+		np.net_tick(1.0 / 60.0)
+		await get_tree().process_frame
+	_look_at(np.position + Vector3(0, 0.3, 0))
+	await _frames(6)
+	await _shot("15_downed")
+	if not np.downed or np.pose != "downed" or not np.label.text.contains("ранен"):
+		errs.append("товарищ не лежит раненым: downed=%s поза %s подпись «%s»" % [np.downed, np.pose, np.label.text])
+	if np.chest_pos().y - np.position.y > 0.5:
+		errs.append("у раненого товарища грудь высоко: %.2f" % (np.chest_pos().y - np.position.y))
+	np.apply_state(at, 0.0, 0.0, 1, "pistol")
+	np.net_tick(0.1)
+	if np.downed or np.pose != "normal":
+		errs.append("товарищ не встал после подъёма")
+	np.queue_free()
+	player.hp = 100000.0
+	downed_ok = false
+	# 6. сброс груза: самолёт, парашют, ящик с дымом и хорошей добычей, банды идут к нему
+	events.enabled = true
+	events.drop_t = 99999.0
+	events.raid_t = 99999.0
+	day = 2
+	hour = 11.0
+	var spot := events.pick_drop_spot()
+	if world.h(spot.x, spot.z) < 1.4:
+		errs.append("груз падает в воду: h=%.1f" % world.h(spot.x, spot.z))
+	spawn_gang("raid")          # свободная банда, которая точно пойдёт к грузу
+	events.start_drop(spot)
+	if events.planes.size() != 1:
+		errs.append("самолёт не вылетел")
+	await _sim(WorldEvents.PLANE_PATH / WorldEvents.PLANE_SPEED * 0.5 + 1.0)
+	if events.chutes.size() != 1:
+		errs.append("парашют не сброшен (%d)" % events.chutes.size())
+	else:
+		var cn: Node3D = events.chutes[0][0]
+		var cam := spot + Vector3(16, 0, 16)
+		player.position = Vector3(cam.x, world.h(cam.x, cam.z) + 0.2, cam.z)
+		await _frames(2)
+		if not events.planes.is_empty():
+			_look_at((events.planes[0][0] as Node3D).position)
+			await _frames(4)
+			await _shot("15_plane")
+		_look_at(cn.position + Vector3(0, 3.0, 0))
+		await _frames(4)
+		await _shot("15_chute")
+	var sent := gangs.filter(func(g): return g.is_alive() and g.state == "attack" and (g.wp as Vector3).distance_to(spot) < 30.0).size()
+	if sent < 1:
+		errs.append("банды не пошли к грузу")
+	var mk: Array = events._collect_marks()
+	if mk.filter(func(m): return String(m["name"]).contains("Груз")).is_empty():
+		errs.append("нет метки падающего груза")
+	await _sim(WorldEvents.CHUTE_T + 1.0)
+	var drop: Dictionary = {}
+	for it in world.interactables:
+		if String(it.get("kind", "")) == "airdrop":
+			drop = it
+	if drop.is_empty():
+		errs.append("ящик груза не появился")
+	else:
+		var dd := Vector2((drop["pos"] as Vector3).x - spot.x, (drop["pos"] as Vector3).z - spot.z).length()
+		var ids := Inv.to_dict(drop["items"])
+		_log("  груз: %.1f м от точки, %s, живёт %d с" % [dd, str(ids), int(drop["life"])])
+		if dd > 1.0 or int(ids.get("medkit", 0)) < 2 or int(ids.get("scrap", 0)) < 50:
+			errs.append("груз не там или беден: %.1f м, %s" % [dd, str(ids)])
+		if float(drop["life"]) < 600.0:
+			errs.append("груз исчезнет слишком быстро: %.0f с" % float(drop["life"]))
+		var dp: Vector3 = drop["pos"]
+		var cam2 := dp + Vector3(5, 0, 4)
+		player.position = Vector3(cam2.x, world.h(cam2.x, cam2.z) + 0.2, cam2.z)
+		await _frames(2)
+		for i in 12:
+			events.smoke_t = 0.0
+			events.tick_visual(0.12)
+			await get_tree().process_frame
+		_look_at(dp + Vector3(0, 1.5, 0))
+		await _frames(3)
+		await _shot("15_airdrop")
+		var wd := SaveGame.collect_world(self, false)
+		if (wd["bags"] as Array).filter(func(b): return String(b.get("kind", "")) == "airdrop").is_empty():
+			errs.append("груз не попадает в сохранение")
+		remove_interactable(drop)
+	# 7. кровавая луна: каждая 4-я ночь, орда идёт на базу игроков
+	if not WorldEvents.blood_night(4) or WorldEvents.blood_night(5) or WorldEvents.blood_night(0):
+		errs.append("неверный график кровавой луны")
+	var bc := Vector3.ZERO
+	for t in 40:
+		var a := randf() * TAU
+		var c := keep_pos + Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 60.0)
+		var ok := true
+		for k in [Vector3(-4.5, 0, 0), Vector3(4.5, 0, 0), Vector3(0, 0, 0), Vector3(0, 0, 4.5), Vector3(0, 0, -4.5)]:
+			if world.h(c.x + k.x, c.z + k.z) < 1.2 or not world.near_monument(c.x + k.x, c.z + k.z, 6.0).is_empty():
+				ok = false
+		if ok:
+			bc = c
+			break
+	if bc == Vector3.ZERO:
+		bc = keep_pos + Vector3(10, 0, 10)
+	var old_builds: Array = builds
+	builds = []                  # постройки прежних тестов не мешают искать «базу»
+	var tb: Array = []
+	for k in [Vector3(-3, 0, 0), Vector3(0, 0, 0), Vector3(3, 0, 0), Vector3(0, 0, 3), Vector3(0, 0, -3)]:
+		var q: Vector3 = bc + k
+		q.y = world.h(q.x, q.z)
+		tb.append(Building.spawn(self, {"piece": "foundation", "pos": q, "rot": 0.0, "tier": "twig"}))
+	var cen = base_center()
+	if not (cen is Vector3) or Vector2((cen as Vector3).x - bc.x, (cen as Vector3).z - bc.z).length() > 2.0:
+		errs.append("центр базы найден неверно: %s, ждали %s" % [str(cen), str(bc)])
+	player.position = bc + Vector3(0, 6.0, 0)
+	day = 8
+	hour = 21.5
+	sky.update(hour)
+	if not events.is_blood_moon():
+		errs.append("ночь 8 — не кровавая луна")
+	var before := actors.size()
+	var made := events.spawn_horde()
+	var horde: Array = actors.filter(func(a): return a is Zombie and a.horde)
+	var goal_ok := horde.filter(func(a): return a.horde_goal is Vector3 and Vector2((a.horde_goal as Vector3).x - bc.x, (a.horde_goal as Vector3).z - bc.z).length() < 3.0).size()
+	var brutes := horde.filter(func(a): return a.brute).size()
+	_log("  кровавая луна: орда %d (громил %d), идут на базу %d, NPC %d → %d" % [made, brutes, goal_ok, before, actors.size()])
+	if made < 8 or goal_ok < made or brutes < 1:
+		errs.append("орда кровавой луны: %d, на базу %d, громил %d" % [made, goal_ok, brutes])
+	for i in 20:
+		events.tick_visual(0.5)
+	if sky.blood < 0.5:
+		errs.append("небо не краснеет в кровавую луну: %.2f" % sky.blood)
+	sky.update(hour)
+	if not horde.is_empty():
+		player.position = bc + Vector3(0, 1.0, 0)
+		await _frames(2)
+		_look_at(horde[0].position + Vector3(0, 6.0, 0))
+		await _frames(8)
+		await _shot("15_blood_moon")
+	var d0 := 0.0
+	for zz in horde:
+		d0 += zz.dist_to(bc)
+	for i in 120:
+		for zz in horde:
+			if is_instance_valid(zz) and zz.alive:
+				zz.state = "hunt"
+				zz.y_offset = 0.0
+				zz.collision_layer = 2
+				zz.tick(0.05, 3.0)
+		await get_tree().physics_frame
+	var d1 := 0.0
+	for zz in horde:
+		d1 += zz.dist_to(bc) if is_instance_valid(zz) else 0.0
+	if d1 > d0 - float(horde.size()) * 4.0:
+		errs.append("орда не идёт к базе: %.0f → %.0f м суммарно" % [d0, d1])
+	for zz in horde:
+		if is_instance_valid(zz):
+			zz.remove()
+	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+	# 8. налёт: банда приходит и ломает базу (игрок далеко)
+	day = 5
+	hour = 12.0
+	sky.update(hour)
+	for i in 20:
+		events.tick_visual(0.5)
+	var far := bc + Vector3(150, 0, 0)
+	player.position = Vector3(far.x, maxf(world.h(far.x, far.z), 0.0) + 1.0, far.z)
+	spawn_gang("raid")
+	var gang = events.start_raid()
+	if gang == null:
+		errs.append("налёт на базу не начался")
+	else:
+		if gang.state != "siege" or (gang.wp as Vector3).distance_to(bc) > 6.0:
+			errs.append("банда налёта: состояние %s, цель %.1f м от базы" % [gang.state, (gang.wp as Vector3).distance_to(bc)])
+		var hp0 := 0.0
+		for b in tb:
+			hp0 += float(b["hp"]) if not b.get("removed", false) else 0.0
+		var i0 := 0
+		for m in gang.members:
+			if is_instance_valid(m) and m.alive:
+				var a := TAU * float(i0) / 6.0
+				var q: Vector3 = bc + Vector3(cos(a) * 6.5, 0, sin(a) * 6.5)
+				m.position = Vector3(q.x, world.h(q.x, q.z) + 0.1, q.z)
+				m.target = null
+				m.alert_t = 0.0
+				i0 += 1
+		gang.update(0.1)
+		if not gang.searching:
+			errs.append("банда у базы не начала ломать")
+		for i in 240:
+			for m in gang.members.duplicate():
+				if is_instance_valid(m) and m.alive:
+					m.tick(0.05, 3.0)
+			await get_tree().physics_frame
+		var hp1 := 0.0
+		var gone := 0
+		for b in tb:
+			if b.get("removed", false):
+				gone += 1
+			else:
+				hp1 += float(b["hp"])
+		_log("  налёт: бандитов %d, прочность базы %.0f → %.0f, сломано деталей %d" % [i0, hp0, hp1, gone])
+		if hp1 > hp0 - 30.0:
+			errs.append("бандиты не ломают базу: %.0f → %.0f" % [hp0, hp1])
+		var mk2: Array = events._collect_marks()
+		if mk2.filter(func(m): return String(m["name"]).contains("Налёт")).is_empty() and gang.is_alive():
+			errs.append("нет метки налёта")
+		for m in gang.members.duplicate():
+			if is_instance_valid(m):
+				m.remove()
+		gangs.erase(gang)
+		events.raid_gang = null
+		actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+	for b in tb:
+		if not b.get("removed", false):
+			Building.remove(self, b)
+	builds = old_builds
+	# 9. звуки и сохранение состояния событий
+	for snd in ["plane", "heart"]:
+		if not sfx.streams.has(snd):
+			errs.append("нет звука " + snd)
+	events.drop_t = 123.0
+	var st := events.save_state()
+	events.drop_t = 1.0
+	events.load_state(st)
+	if absf(events.drop_t - 123.0) > 0.01:
+		errs.append("таймер самолёта не сохраняется")
+	events.enabled = false
+	sky.blood = 0.0
+	day = keep_day
+	hour = keep_hour
+	sky.update(hour)
+	player.position = keep_pos
+	player.hp = 100000.0
+	for e in errs:
+		_log("V15 ERR: " + str(e))
+	_log("v15: ошибок %d" % errs.size())
+	return errs.is_empty()
+
 ## v0.11: сцены монументов для редактора — перенос в сцену, сохранение, правка и сборка по ней
 func _test_v11() -> bool:
 	var errs: Array = []
@@ -4101,6 +4611,20 @@ func _net_test_client() -> void:
 	await _nt_ask("hit_me", 25)
 	await get_tree().create_timer(1.0).timeout
 	_nt_check(player.hp < my0 - 15.0 and player.last_attacker == "Хозяин", "урон от хозяина: %.0f → %.0f (%s)" % [my0, player.hp, player.last_attacker])
+	# ранение: гость падает, хозяин видит его лежачим и поднимает
+	player.hp = 10.0
+	player.damage(25.0, Vector3.ZERO)
+	_nt_check(player.alive and player.downed and absf(player.bleed_max - Player.BLEED_COOP) < 0.01, "гость упал раненым (есть кому поднять, %.0f с)" % player.bleed_max)
+	await get_tree().create_timer(0.6).timeout
+	var seen_down: Variant = await _nt_ask("puppet_downed")
+	_nt_check(seen_down == true, "хозяин видит гостя раненым")
+	var rv: Variant = await _nt_ask("revive_me")
+	await _nt_wait(func(): return not player.downed, 3.0)
+	_nt_check(rv == true and player.alive and not player.downed and absf(player.hp - Player.DOWN_HP) < 0.01, "хозяин поднял гостя: hp %.0f" % player.hp)
+	await get_tree().create_timer(0.6).timeout
+	var seen_up: Variant = await _nt_ask("puppet_downed")
+	_nt_check(seen_up == false, "у хозяина гость снова на ногах")
+	player.hp = 100.0
 	# смерть: вещи остаются в рюкзаке
 	player.give("pistol", 1, true)
 	player.give("ammo_pistol", 20, true)
@@ -5411,6 +5935,9 @@ func _test_crafting() -> bool:
 
 func _run_autotest() -> void:
 	_log("старт, сид %d" % seed_v)
+	# старые сценарии рассчитаны на гибель без ранения и на тихий остров без самолётов и налётов
+	downed_ok = false
+	events.enabled = false
 	if mon_only:
 		await _mon_review()
 		_log("MON REVIEW DONE")
@@ -5554,6 +6081,12 @@ func _run_autotest() -> void:
 		_log("V14 FAIL")
 		await _frames(2)
 		get_tree().quit(15)
+		return
+	var v15_ok: bool = await _test_v15()
+	if not v15_ok:
+		_log("V15 FAIL")
+		await _frames(2)
+		get_tree().quit(16)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

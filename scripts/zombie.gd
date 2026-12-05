@@ -15,6 +15,9 @@ var fire_t := 0.0           # подожжён факелом (секунды)
 var siege_t := 0.0          # сколько бьёт одну прочную стену
 var detour_t := 0.0         # обходит дом в поисках слабого места
 var detour_dir := 1.0
+var horde := false            # орда кровавой луны
+var horde_goal = null         # Vector3: идёт ломать базу игроков, пока рядом нет живых целей
+var goal_b: Dictionary = {}   # деталь базы, за которую взялась орда
 
 func setup_zombie(g, pos: Vector3, day: int) -> void:
 	setup(g, "zombie", pos, {"hp": 55.0 + day * 6.0})
@@ -76,9 +79,13 @@ func ai(dt: float) -> void:
 		g.sound_at("groan", position, 0.08, 0.5)
 	if think <= 0.0:
 		think = randf_range(0.4, 0.7)
-		target = g.find_target(self, ["player", "villager", "bandit", "guard"], 45.0)
-		if target == null:
-			target = g.find_target(self, ["player"], 90.0)
+		var march: bool = horde_goal is Vector3
+		target = g.find_target(self, ["player", "villager", "bandit", "guard"], 22.0 if march else 45.0)
+		if target == null and not march:
+			target = g.find_target(self, ["player"], 200.0 if horde else 90.0)
+	if not Actor.ok(target) and horde_goal is Vector3:
+		_march(dt)
+		return
 	if Actor.ok(target):
 		var t = target
 		var tp: Vector3 = t.position
@@ -139,6 +146,41 @@ func ai(dt: float) -> void:
 				)
 	else:
 		stop()
+
+## Орда кровавой луны идёт к базе: ломает всё на пути, у цели берётся за ближайшую деталь
+func _march(dt: float) -> void:
+	var g = game
+	var hg: Vector3 = horde_goal
+	if dist_to(hg) < 3.0:
+		# у цели: берёмся за ближайшую деталь базы, сломали — за следующую
+		if goal_b.is_empty() or goal_b.get("removed", false):
+			goal_b = g.nearest_build(position, 30.0)
+			if goal_b.is_empty():
+				horde_goal = null     # базы больше нет — охотимся на игроков
+				return
+			var np: Vector3 = goal_b.get("pos", goal_b["base"])
+			horde_goal = Vector3(np.x, position.y, np.z)
+			hg = horde_goal
+		if dist_to(hg) < 3.0:
+			wall = goal_b
+	else:
+		wall_chk -= dt
+		if wall_chk <= 0.0:
+			wall_chk = 0.3
+			wall = g.build_in_way(self, hg)
+	if not wall.is_empty() and not wall.get("removed", false):
+		stop()
+		face_to(hg, dt)
+		if cool <= 0.0:
+			cool = 1.7 if brute else 1.5
+			attack_anim = 1.0
+			var wb: Dictionary = wall
+			set_pending(0.3, func():
+				if alive and not wb.get("removed", false):
+					g.damage_build(wb, damage, brute)
+			)
+		return
+	move_to(hg, speed * 1.2 if burning else speed, dt, 1.0, true)
 
 func die(src: Object) -> void:
 	super.die(src)

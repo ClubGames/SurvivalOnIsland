@@ -13,6 +13,7 @@ var sun: DirectionalLight3D
 var daylight := 1.0
 var sun_dir := Vector3.UP
 var horizon := Color.WHITE
+var blood := 0.0          # кровавая луна (0..1): красная луна, багровое небо и свет
 
 func _init(parent: Node, quality: String) -> void:
 	sky_mat = ShaderMaterial.new()
@@ -86,6 +87,11 @@ func update(hour: float) -> void:
 	daylight = day
 	var top := Color("05080f").lerp(Color("3a7bd5"), day)
 	horizon = Color("0b1220").lerp(Color("b9dcf2"), day).lerp(Color("f08a4b"), dusk * 0.75)
+	if blood > 0.0:
+		var bk := blood * (1.0 - day * 0.7)
+		top = top.lerp(Color("1a0306"), bk * 0.8)
+		horizon = horizon.lerp(Color("4a0a08"), bk * 0.75)
+	sky_mat.set_shader_parameter("moon_color", Color(0.85, 0.9, 1.0).lerp(Color(1.0, 0.22, 0.12), blood))
 	sky_mat.set_shader_parameter("top_color", top)
 	sky_mat.set_shader_parameter("horizon_color", horizon)
 	sky_mat.set_shader_parameter("sun_dir", sun_dir)
@@ -104,8 +110,8 @@ func update(hour: float) -> void:
 		sun.light_energy = lerpf(0.15, 1.6, sstep(-0.05, 0.3, elev))
 		sun.light_color = Color(1, lerpf(0.6, 0.95, day), lerpf(0.45, 0.85, day))
 	else:
-		sun.light_energy = 0.28
-		sun.light_color = Color(0.55, 0.65, 0.95)
+		sun.light_energy = 0.28 + blood * 0.08
+		sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(0.95, 0.35, 0.28), blood)
 	env.ambient_light_color = Color(lerpf(0.3, 0.7, day), lerpf(0.36, 0.78, day), lerpf(0.6, 0.92, day))
 	# свет неба ярче ровного цвета — при нём окружающий свет слабее, чтобы трава не «выгорала»
 	var sky_amb := env.ambient_light_source == Environment.AMBIENT_SOURCE_SKY

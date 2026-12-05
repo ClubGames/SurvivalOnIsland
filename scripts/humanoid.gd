@@ -171,7 +171,20 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 	hips.position.y = 0.95 + absf(cos(phase)) * k * 0.05
 	hips.rotation = Vector3.ZERO
 	head_pivot.rotation = Vector3.ZERO
+	if dead <= 0.0 and pose != "downed" and body.rotation.x != 0.0:
+		body.rotation.x = 0.0
+		body.position.y = 0.0
 	match pose:
+		"downed":
+			# раненый ползёт: лежит ничком, тянется руками вперёд, голова приподнята
+			body.rotation.x = -1.38
+			body.position.y = 0.22
+			var cr := sin(phase * 0.8) * (0.25 + k * 0.35)
+			arm_l.rotation = Vector3(-2.7 + cr, 0, 0.25)
+			arm_r.rotation = Vector3(-2.7 - cr, 0, -0.25)
+			leg_l.rotation.x = cr * 0.5
+			leg_r.rotation.x = -cr * 0.5
+			head_pivot.rotation.x = -0.6
 		"zombie":
 			arm_l.rotation = Vector3(-1.45 + sin(phase * 0.5) * 0.15, 0, 0.1)
 			arm_r.rotation = Vector3(-1.35 - sin(phase * 0.5) * 0.15 - attack * 0.8, 0, -0.1)

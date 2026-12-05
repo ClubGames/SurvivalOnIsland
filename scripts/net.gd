@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 8   # 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 9   # 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -425,7 +425,7 @@ func tick(dt: float) -> void:
 		state_t = STATE_DT
 		var p: Player = game.player
 		var gun := not bool(Items.WEAPONS.get(p.weapon, {}).get("melee", true))
-		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0)
+		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0) | (8 if p.downed else 0)
 		rpc("p_state", p.position, p.yaw + PI, p.speed_now, fl, p.weapon)
 	if mode == "host":
 		var op: Array = []
@@ -680,6 +680,33 @@ func n_hit(amount: float, from: Vector3, attacker: String) -> void:
 	d.y = 0.0
 	p.damage(amount, d.normalized() if d.length() > 0.01 else Vector3.ZERO)
 
+## Поднять раненого товарища (by == "" — второе дыхание: раненый убил врага, считает хозяин)
+func send_revive(pid: int, by: String) -> void:
+	if mode == "" or pid == my_id():
+		return
+	rpc_id(pid, "n_revive", by)
+
+@rpc("any_peer", "call_remote", "reliable")
+func n_revive(by: String) -> void:
+	var p: Player = game.player
+	if p == null or not p.alive or not p.downed:
+		return
+	if by == "":
+		p.get_up(Player.DOWN_HP, "Второе дыхание! Вы убили врага и поднялись на ноги")
+	else:
+		p.get_up(Player.DOWN_HP, "")
+		announce("%s поднял на ноги игрока %s" % [by, my_name], "good")
+
+## События мира у гостей: самолёт, парашют с грузом (хозяин рассылает надёжно — это не мелкие частицы)
+func send_event_fx(kind: String, args: Array) -> void:
+	if mode == "host":
+		_to_ready("h_event_fx", [kind, args])
+
+@rpc("authority", "call_remote", "reliable")
+func h_event_fx(kind: String, args: Array) -> void:
+	if game.events != null:
+		game.events.play_fx(kind, args)
+
 ## Клиент попал по NPC — урон считает хозяин
 func send_hit_actor(a: Actor, amount: float, dir: Vector3) -> void:
 	rpc_id(1, "c_hit_actor", int(a.id), amount, dir)
@@ -830,13 +857,13 @@ func on_new_bag(it: Dictionary) -> void:
 	if mode != "host":
 		return
 	var node: Node3D = it["node"]
-	_to_ready("h_bag", [{"nid": int(it["nid"]), "pos": node.position, "items": Inv.copy(it["items"]), "name": String(it["name"]), "life": float(it.get("life", 300.0))}])
+	_to_ready("h_bag", [{"nid": int(it["nid"]), "pos": node.position, "items": Inv.copy(it["items"]), "name": String(it["name"]), "life": float(it.get("life", 300.0)), "kind": String(it.get("kind", "bag"))}])
 
 @rpc("authority", "call_remote", "reliable")
 func h_bag(d: Dictionary) -> void:
 	if game.world == null or not find_it(int(d["nid"])).is_empty():
 		return
-	var it: Dictionary = game.drop_bag_local(d["pos"], Inv.copy(d["items"]), String(d["name"]), int(d["nid"]))
+	var it: Dictionary = game.drop_bag_local(d["pos"], Inv.copy(d["items"]), String(d["name"]), int(d["nid"]), String(d.get("kind", "bag")))
 	if not it.is_empty():
 		it["life"] = float(d["life"])
 
@@ -1199,6 +1226,15 @@ func c_test(what: String, arg: int) -> void:
 			if pp != null and is_instance_valid(pp):
 				game.damage_actor(pp, float(arg), game.player, Vector3.ZERO)
 			res = pp != null
+		"puppet_downed":
+			var pd = puppets.get(s)
+			res = pd != null and is_instance_valid(pd) and bool(pd.downed)
+		"revive_me":
+			# хозяин «удерживает E» над раненым гостем
+			var pr = puppets.get(s)
+			res = pr != null and is_instance_valid(pr) and bool(pr.downed)
+			if res:
+				send_revive(s, my_name)
 		"puppet_pos":
 			var pq = puppets.get(s)
 			res = pq.position if pq != null and is_instance_valid(pq) else Vector3.INF

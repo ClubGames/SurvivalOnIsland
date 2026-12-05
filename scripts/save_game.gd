@@ -184,7 +184,7 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 					objs[uid] = {"has": it["has"], "timer": it["timer"]}
 		elif String(it["type"]) == "container":
 			var node: Node3D = it["node"]
-			bags.append({"pos": node.position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0)), "nid": int(it.get("nid", -1))})
+			bags.append({"pos": node.position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0)), "nid": int(it.get("nid", -1)), "kind": String(it.get("kind", "bag"))})
 	n_uid = int(g.world.n_uid)
 	d["n_uid"] = n_uid
 	d["uid_sig"] = int(g.world.uid_sig)
@@ -222,6 +222,7 @@ static func collect(g) -> Dictionary:
 		"bandit": {"supplies": int(g.bandit_supplies), "tech": int(g.bandit_tech)},
 		"stats": (g.stats as Dictionary).duplicate(),
 		"cage_used": (g.cage_used as Array).duplicate(),
+		"events": g.events.save_state() if g.events != null else {},
 		"saved_str": Time.get_datetime_string_from_system(false, true),
 		"saved_unix": Time.get_unix_time_from_system(),
 		"name": String(g.save_name),
@@ -354,7 +355,7 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 	if not compatible:
 		push_warning("Сохранение от другой версии острова: сундуки и кусты сброшены")
 	for b in d["bags"]:
-		var bag: Dictionary = g.drop_bag_local(b["pos"], (b["items"] as Dictionary).duplicate() if b["items"] is Dictionary else Inv.copy(b["items"]), b["name"], int(b.get("nid", -1)) if use_nid else -1)
+		var bag: Dictionary = g.drop_bag_local(b["pos"], (b["items"] as Dictionary).duplicate() if b["items"] is Dictionary else Inv.copy(b["items"]), b["name"], int(b.get("nid", -1)) if use_nid else -1, String(b.get("kind", "bag")))
 		if not bag.is_empty():
 			bag["life"] = float(b["life"])
 
@@ -399,6 +400,8 @@ static func apply(g, d: Dictionary) -> void:
 	g.bandit_tech = int(bd.get("tech", 0))
 	g.stats = (d["stats"] as Dictionary).duplicate()
 	g.cage_used = (d["cage_used"] as Array).duplicate()
+	if g.events != null:
+		g.events.load_state(d.get("events", {}))
 
 	var pd: Dictionary = d["player"]
 	var p: Player = g.player
@@ -409,6 +412,9 @@ static func apply(g, d: Dictionary) -> void:
 	p.rotation.y = p.yaw
 	p.camera.rotation.x = p.pitch
 	p.hp = float(pd["hp"])
+	p.downed = false
+	p.downs = 0
+	p.hold_t = 0.0
 	p.food = float(pd["food"])
 	p.water = float(pd["water"])
 	p.stamina = float(pd["stamina"])
