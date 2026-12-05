@@ -5934,6 +5934,14 @@ func _test_npc_v7() -> bool:
 				break
 		hour = 8.0
 		v0["alarm_until"] = -1.0
+		# утро без угроз: ночные зомби/бандиты рядом с деревней держали бы жителей в домах
+		for a in actors.duplicate():
+			if not is_instance_valid(a) or not a.alive:
+				continue
+			if (a is Zombie or a is Bandit) and Vector2(a.position.x - c0.x, a.position.z - c0.z).length() < 70.0:
+				damage_actor(a, 99999.0, null, Vector3.ZERO)
+			elif a is Villager:
+				a.scare_t = 0.0
 		player.position = Vector3(c0.x + 2.0, world.h(c0.x + 2.0, c0.z + 3.0) + 0.5, c0.z + 3.0)
 		await _sim(40.0)
 		var hid2 := actors.filter(func(a): return a is Villager and a.alive and is_same(a.village, v0) and a.state == "hidden").size()
