@@ -1004,7 +1004,7 @@ func _wreck() -> void:
 	crate("case_green", rx0 - 0.6, 2.3, 4.62, 0.0)
 	# труба, мачта, прожектор — на крыше рубки
 	cyl(0.25, 0.25, 3, rx0, 7.75, 0, M("metal"), {"collide": false})
-	cyl(0.85, 0.95, 3.2, rx0 - 1.8, 7.75, 0, M("dark"), {"collide": false, "seg": 14})
+	cyl(0.85, 0.95, 3.2, rx0 - 1.8, 7.75, 0, M("dark"), {"seg": 14})
 	cyl(0.9, 0.9, 0.6, rx0 - 1.8, 9.6, 0, M("red"), {"collide": false, "seg": 14})
 	box(0.6, 0.6, 1.4, rx0 + 2.5, 7.75, 0, steel, {"collide": false})
 	# рваные края разлома
@@ -1596,7 +1596,7 @@ func _plane() -> void:
 	box(0.12, 1.2, 0.12, -7.5, 0.45, 3.0, M("steel"), {"collide": false, "rx": 0.5})
 	for tp: Vector2 in [Vector2(16, 4), Vector2(19, -4), Vector2(22, 2)]:
 		cyl(0.3, 0.35, 1.3, tp.x, 0, tp.y, M("bark"), {"seg": 7})
-		cyl(0.25, 0.3, 4.5, 0, 0, 0, M("bark"), {"collide": false, "seg": 7, "rz": 1.45, "ry": tp.x, "center": Vector3(tp.x + 1.8, 0.4, tp.y + 1.0)})
+		cyl(0.25, 0.3, 4.5, 0, 0, 0, M("bark"), {"collide": true, "seg": 7, "rz": 1.45, "ry": tp.x, "center": Vector3(tp.x + 1.8, 0.4, tp.y + 1.0)})
 	# разбросанные чемоданы
 	var bag_c := [Color(0.6, 0.2, 0.2), Color(0.25, 0.3, 0.5), Color(0.3, 0.25, 0.2), Color(0.45, 0.5, 0.3)]
 	for i in 8:

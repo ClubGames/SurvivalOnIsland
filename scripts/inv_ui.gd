@@ -368,7 +368,9 @@ func _build_cont_grid() -> void:
 		icon_id = "chest"
 	else:
 		# контейнеры монументов: своя картинка у каждого типа
-		var ck := String(cont.get("model", cont.get("kind", "")))
+		var ck := str(cont.get("kind", ""))
+		if cont.get("model") is String:
+			ck = String(cont["model"])
 		if ck.begins_with("case_") or ck.begins_with("card_"):
 			ck = "case"
 		var cid := String({"barrel": "cont_barrel", "wood": "cont_crate", "wreck": "cont_crate", "chest": "cont_chest", "military": "cont_military",

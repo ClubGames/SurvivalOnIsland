@@ -3326,7 +3326,7 @@ func _test_v14() -> bool:
 		var bm: Dictionary = bb[0]
 		var elites := 0
 		for it in world.interactables:
-			if String(it.get("model", "")) == "elite" and Vector2(it["pos"].x - bm["x"], it["pos"].z - bm["z"]).length() < 40.0:
+			if String(it.get("type", "")) == "container" and str(it.get("model", "")) == "elite" and Vector2(it["pos"].x - bm["x"], it["pos"].z - bm["z"]).length() < 40.0:
 				elites += 1
 		if elites < 2:
 			errs.append("в казне банды меньше двух ценных ящиков: %d" % elites)
