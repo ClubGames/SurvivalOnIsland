@@ -39,6 +39,7 @@ var save_msg_t := 0.0
 var save_slot := ""           # слот текущей партии (user://saves/<слот>.sav); автосохранение пишет сюда
 var save_name := ""           # имя партии в списке сохранений
 var shots_dir := ""
+var mon_only := false        # --mon-only: только обзорные снимки монументов (CI)
 var deploys: Array = []       # постройки игрока (ящики, печи, верстаки)
 var builds: Array = []        # детали домов (Building): фундаменты, стены, двери…
 var markers: Array = []       # метки игрока на карте (MarkerUI)
@@ -82,6 +83,8 @@ func _ready() -> void:
 			autotest = true
 		elif a.begins_with("--shots="):
 			shots_dir = a.substr(8)
+		elif a == "--mon-only":
+			mon_only = true
 		elif a.begins_with("--seed="):
 			hud.menu_seed.text = a.substr(7)
 			has_seed = true
@@ -2165,15 +2168,16 @@ func _update_npcs(dt: float, pp: Vector3) -> void:
 func _log(msg: String) -> void:
 	print("[autotest] " + msg)
 
-func _shot(name: String) -> void:
+func _shot(name: String, width: int = 640) -> void:
 	if shots_dir == "" or DisplayServer.get_name() == "headless":
 		return
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute(shots_dir)
 	img.save_jpg(shots_dir.path_join(name + "_full.jpg"), 0.85)
-	img.resize(640, 360, Image.INTERPOLATE_LANCZOS)
-	img.save_jpg(shots_dir.path_join(name + ".jpg"), 0.7)
+	img.resize(width, width * 9 / 16, Image.INTERPOLATE_LANCZOS)
+	# в check run влезает ~48 КБ jpeg: крупные снимки жмём сильнее
+	img.save_jpg(shots_dir.path_join(name + ".jpg"), 0.7 if width <= 640 else 0.55)
 	_log("скриншот " + name)
 
 ## Скриншот правой нижней части экрана крупнее — для проверки рук и предметов
@@ -2767,8 +2771,46 @@ func _test_v11() -> bool:
 	return false
 
 ## Скриншоты добычи: падающее дерево и мелочь на земле
+## Обзор монументов для проверки (CI, --mon-only): 4 угла сверху, вид сверху и 3 снимка с земли
+func _mon_review() -> void:
+	if shots_dir == "" or DisplayServer.get_name() == "headless":
+		return
+	player.alive = true
+	player.hp = 100000.0
+	hour = 12.5
+	hud.visible = false
+	player.set_physics_process(false)
+	if player.vm != null:
+		player.vm.visible = false
+	var done := {}
+	for m in world.monuments:
+		var tp := String(m["type"])
+		if tp == "loose":
+			continue
+		var key := tp + ("_fish" if m.get("fishing", false) else "")
+		if done.has(key):
+			continue
+		done[key] = true
+		# NPC монумента не загораживают вид
+		for a in actors:
+			if is_instance_valid(a) and Vector2(a.position.x - float(m["x"]), a.position.z - float(m["z"])).length() < float(m["r"]) + 10.0:
+				a.visible = false
+		var r := float(m["r"])
+		var views := [
+			[Vector3(r * 0.9, r * 0.6, r * 0.9), Vector3(0, 1, 0)], [Vector3(-r * 0.9, r * 0.6, r * 0.9), Vector3(0, 1, 0)],
+			[Vector3(-r * 0.9, r * 0.6, -r * 0.9), Vector3(0, 1, 0)], [Vector3(r * 0.9, r * 0.6, -r * 0.9), Vector3(0, 1, 0)],
+			[Vector3(0.5, r * 1.5, 1.0), Vector3(0, 0, 0)],
+			[Vector3(r * 0.5, 1.7, r * 0.55), Vector3(0, 1.5, 0)], [Vector3(-r * 0.55, 1.7, -r * 0.4), Vector3(0, 1.5, 0)],
+			[Vector3(-r * 0.45, 1.7, r * 0.5), Vector3(r * 0.1, 1.2, -r * 0.2)],
+		]
+		var i := 0
+		for v in views:
+			await _mon_shot_at(m, v[0], v[1], "m_%s_%d" % [key, i], 800)
+			i += 1
+	hud.visible = true
+
 ## Скриншоты монументов с высоты под углом (+ деревня рыбаков со стороны моря и ночью)
-func _mon_shot_at(m: Dictionary, local_eye: Vector3, local_target: Vector3, name: String) -> void:
+func _mon_shot_at(m: Dictionary, local_eye: Vector3, local_target: Vector3, name: String, width: int = 640) -> void:
 	var rot := float(m["rot"])
 	var base := Vector3(float(m["x"]), float(m.get("baseY", m.get("target", 2.0))), float(m["z"]))
 	var e := base + local_eye.rotated(Vector3.UP, rot)
@@ -2781,7 +2823,7 @@ func _mon_shot_at(m: Dictionary, local_eye: Vector3, local_target: Vector3, name
 	player.position += e - player.eye_pos()
 	_look_at(t)
 	await _frames(12)
-	await _shot(name)
+	await _shot(name, width)
 
 func _mon_shots() -> void:
 	if shots_dir == "" or DisplayServer.get_name() == "headless":
@@ -4482,6 +4524,11 @@ func _test_crafting() -> bool:
 
 func _run_autotest() -> void:
 	_log("старт, сид %d" % seed_v)
+	if mon_only:
+		await _mon_review()
+		_log("MON REVIEW DONE")
+		get_tree().quit(0)
+		return
 	var types := []
 	for m in world.monuments:
 		types.append(m["type"])
