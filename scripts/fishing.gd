@@ -156,8 +156,11 @@ func cancel() -> void:
 func _catch() -> void:
 	var loot: Dictionary = Items.roll_loot("fish_deep" if deep else "fish")
 	var names: Array = []
+	var spill := {}
 	for id in loot:
-		player.give(String(id), int(loot[id]), true)
+		var left: int = player.give(String(id), int(loot[id]), true)
+		if left > 0:
+			spill[id] = left
 		names.append("%s ×%d" % [Items.item_name(String(id)), int(loot[id])])
 		game.hud.pickup(String(id), int(loot[id]))
 	if loot.has("raw_fish"):
@@ -166,6 +169,9 @@ func _catch() -> void:
 	game.sfx.play("splash", 0.7)
 	game.fx.impact(pos, Color(0.75, 0.88, 0.95), 10)
 	game.hud.message("Улов: " + ", ".join(names), "good")
+	if not spill.is_empty():
+		game.drop_bag(player.position, spill, "Улов")
+		game.hud.message("Инвентарь полон — улов лежит в сумке у ваших ног", "warn")
 	player.vm.play("use", 0.6)
 	cancel()
 
