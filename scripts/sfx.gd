@@ -1,0 +1,201 @@
+class_name Sfx
+extends Node
+## Процедурный звук: всё синтезируется при запуске в AudioStreamWAV (без файлов)
+
+const RATE := 22050
+var streams := {}
+var pool: Array[AudioStreamPlayer] = []
+var next := 0
+var ambient: AudioStreamPlayer
+var amb_target := 0.05
+var volume := 0.6
+
+func _ready() -> void:
+	_build_all()
+	for i in 20:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		pool.append(p)
+	ambient = AudioStreamPlayer.new()
+	ambient.stream = streams["surf"]
+	ambient.volume_db = -30.0
+	add_child(ambient)
+
+func start_ambient() -> void:
+	if not ambient.playing:
+		ambient.play()
+
+func set_volume(v: float) -> void:
+	volume = v
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.0001, v)))
+
+func play(name: String, gain: float = 1.0, pitch_var: float = 0.08) -> void:
+	if not streams.has(name) or gain < 0.01:
+		return
+	var p := pool[next]
+	next = (next + 1) % pool.size()
+	var list = streams[name]
+	p.stream = list[randi() % list.size()] if list is Array else list
+	p.volume_db = linear_to_db(clampf(gain, 0.0, 2.0))
+	p.pitch_scale = 1.0 + randf_range(-pitch_var, pitch_var)
+	p.play()
+
+func at(name: String, dist: float, k: float = 0.04, gain: float = 1.0) -> void:
+	play(name, gain / (1.0 + dist * k))
+
+func set_sea(prox: float) -> void:
+	amb_target = 0.03 + prox * 0.12
+
+func _process(delta: float) -> void:
+	if ambient and ambient.playing:
+		var t := Time.get_ticks_msec() / 1000.0
+		var g := amb_target * (0.75 + 0.25 * sin(t * 0.75))
+		ambient.volume_db = lerpf(ambient.volume_db, linear_to_db(maxf(0.0001, g)), clampf(delta * 2.0, 0.0, 1.0))
+
+# ---------------- синтез ----------------
+func _to_wav(buf: PackedFloat32Array, loop: bool = false) -> AudioStreamWAV:
+	var bytes := PackedByteArray()
+	bytes.resize(buf.size() * 2)
+	for i in buf.size():
+		bytes.encode_s16(i * 2, int(clampf(buf[i], -1.0, 1.0) * 32000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = RATE
+	w.stereo = false
+	w.data = bytes
+	if loop:
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		w.loop_end = buf.size()
+	return w
+
+## Простой резонансный фильтр (biquad). type: lp / hp / bp
+class Biquad:
+	var b0 := 1.0
+	var b1 := 0.0
+	var b2 := 0.0
+	var a1 := 0.0
+	var a2 := 0.0
+	var x1 := 0.0
+	var x2 := 0.0
+	var y1 := 0.0
+	var y2 := 0.0
+	func _init(type: String, freq: float, q: float, rate: float) -> void:
+		var w0 := TAU * freq / rate
+		var alpha := sin(w0) / (2.0 * q)
+		var c := cos(w0)
+		var a0 := 1.0 + alpha
+		match type:
+			"lp":
+				b0 = (1.0 - c) / 2.0; b1 = 1.0 - c; b2 = (1.0 - c) / 2.0
+			"hp":
+				b0 = (1.0 + c) / 2.0; b1 = -(1.0 + c); b2 = (1.0 + c) / 2.0
+			_:
+				b0 = alpha; b1 = 0.0; b2 = -alpha
+		a1 = -2.0 * c
+		a2 = 1.0 - alpha
+		b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0
+	func step(x: float) -> float:
+		var y := b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+		x2 = x1; x1 = x; y2 = y1; y1 = y
+		return y
+
+func _noise(dur: float, type: String, freq: float, gain: float, attack: float = 0.002, q: float = 1.0) -> PackedFloat32Array:
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var f := Biquad.new(type, freq, q, RATE)
+	for i in n:
+		var t := float(i) / RATE
+		var env := minf(1.0, t / attack) * pow(0.001, t / dur)
+		out[i] = f.step(randf() * 2.0 - 1.0) * gain * env
+	return out
+
+func _tone(wave: String, f0: float, f1: float, dur: float, gain: float) -> PackedFloat32Array:
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var ph := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var f := f0 * pow(maxf(1.0, f1) / f0, t / dur)
+		ph += f / RATE
+		var x: float
+		match wave:
+			"square": x = 1.0 if fmod(ph, 1.0) < 0.5 else -1.0
+			"saw": x = fmod(ph, 1.0) * 2.0 - 1.0
+			"tri": x = absf(fmod(ph, 1.0) * 4.0 - 2.0) - 1.0
+			_: x = sin(ph * TAU)
+		out[i] = x * gain * pow(0.001, t / dur)
+	return out
+
+func _mix(a: PackedFloat32Array, b: PackedFloat32Array, offset: float = 0.0) -> PackedFloat32Array:
+	var off := int(offset * RATE)
+	var n := maxi(a.size(), b.size() + off)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in a.size():
+		out[i] = a[i]
+	for i in b.size():
+		out[i + off] += b[i]
+	return out
+
+func _groan() -> PackedFloat32Array:
+	var dur := 0.8 + randf() * 0.8
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var base := 70.0 + randf() * 50.0
+	var lfo := 6.0 + randf() * 4.0
+	var f := Biquad.new("lp", 500.0, 1.0, RATE)
+	var ph := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var fr := lerpf(base, base * 0.7, t / dur) + sin(t * lfo * TAU) * 8.0
+		ph += fr / RATE
+		var env := minf(1.0, t / 0.15) * pow(0.001, t / dur)
+		out[i] = f.step(fmod(ph, 1.0) * 2.0 - 1.0) * env * 0.9
+	return out
+
+func _surf() -> PackedFloat32Array:
+	var n := RATE * 4
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var f := Biquad.new("lp", 420.0, 0.7, RATE)
+	for i in n:
+		out[i] = f.step(randf() * 2.0 - 1.0) * 1.6
+	# сглаживаем шов петли
+	var fade := 2000
+	for i in fade:
+		var k := float(i) / fade
+		out[i] = out[i] * k + out[n - fade + i] * (1.0 - k)
+	return out
+
+func _build_all() -> void:
+	var w := func(buf: PackedFloat32Array) -> AudioStreamWAV: return _to_wav(buf)
+	streams["pistol"] = w.call(_mix(_noise(0.25, "lp", 2800, 0.7), _tone("sine", 200, 60, 0.15, 0.4)))
+	streams["shotgun"] = w.call(_mix(_noise(0.5, "lp", 1800, 1.0), _tone("sine", 120, 40, 0.3, 0.6)))
+	streams["rifle"] = w.call(_mix(_noise(0.45, "lp", 3500, 0.9), _tone("sine", 160, 50, 0.25, 0.5)))
+	streams["swing"] = w.call(_noise(0.18, "bp", 900, 0.5, 0.05, 2.0))
+	streams["hit"] = w.call(_mix(_noise(0.12, "lp", 600, 0.8), _tone("sine", 140, 60, 0.1, 0.4)))
+	streams["hurt"] = w.call(_mix(_tone("saw", 220, 110, 0.25, 0.15), _noise(0.15, "lp", 500, 0.5)))
+	streams["click"] = w.call(_tone("square", 1200, 800, 0.04, 0.1))
+	streams["reload"] = w.call(_mix(_tone("square", 400, 300, 0.05, 0.12), _tone("square", 700, 600, 0.05, 0.12), 0.3))
+	streams["pickup"] = w.call(_tone("sine", 600, 900, 0.12, 0.25))
+	streams["coin"] = w.call(_mix(_tone("tri", 900, 1400, 0.1, 0.25), _tone("tri", 1300, 1800, 0.12, 0.2), 0.07))
+	var eat := _noise(0.08, "bp", 1500, 0.4, 0.01, 3.0)
+	streams["eat"] = w.call(_mix(_mix(eat, _noise(0.08, "bp", 1500, 0.4, 0.01, 3.0), 0.12), _noise(0.08, "bp", 1500, 0.4, 0.01, 3.0), 0.24))
+	streams["open"] = w.call(_mix(_noise(0.3, "bp", 400, 0.5, 0.05, 3.0), _tone("saw", 90, 70, 0.3, 0.06)))
+	streams["groan"] = [w.call(_groan()), w.call(_groan()), w.call(_groan()), w.call(_groan())]
+	streams["burn"] = w.call(_noise(0.6, "hp", 2000, 0.25, 0.1))
+	streams["rise"] = w.call(_noise(1.2, "lp", 250, 0.8, 0.3))
+	streams["step"] = [w.call(_noise(0.07, "lp", 350, 0.35, 0.005, 1.5)), w.call(_noise(0.07, "lp", 300, 0.35, 0.005, 1.5))]
+	streams["step_water"] = w.call(_noise(0.1, "bp", 900, 0.25, 0.005, 1.5))
+	streams["surf"] = _to_wav(_surf(), true)
+	# добыча и крафт
+	streams["chop"] = [w.call(_mix(_noise(0.16, "bp", 700, 0.7, 0.003, 2.5), _tone("sine", 180, 90, 0.1, 0.35))), w.call(_mix(_noise(0.16, "bp", 620, 0.7, 0.003, 2.5), _tone("sine", 160, 80, 0.1, 0.35)))]
+	streams["mine"] = [w.call(_mix(_noise(0.12, "hp", 2400, 0.5, 0.002, 3.0), _tone("tri", 1900, 1500, 0.08, 0.18))), w.call(_mix(_noise(0.12, "hp", 2200, 0.5, 0.002, 3.0), _tone("tri", 1700, 1300, 0.08, 0.18)))]
+	streams["timber"] = w.call(_mix(_tone("saw", 150, 70, 0.9, 0.1), _noise(0.9, "bp", 450, 0.35, 0.08, 1.0)))
+	streams["thud"] = w.call(_mix(_noise(0.5, "lp", 260, 1.0, 0.003, 1.0), _tone("sine", 75, 38, 0.45, 0.7)))
+	streams["craft"] = w.call(_mix(_tone("tri", 520, 780, 0.12, 0.2), _tone("tri", 780, 1040, 0.14, 0.18), 0.1))
+	streams["place"] = w.call(_mix(_noise(0.22, "lp", 500, 0.8, 0.005, 2.0), _tone("sine", 110, 70, 0.18, 0.4)))

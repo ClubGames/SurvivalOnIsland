@@ -1,0 +1,200 @@
+class_name Crafting
+extends RefCounted
+## Рецепты крафта в стиле Rust: категории, уровень верстака, чертежи (изучаются за компоненты), очередь.
+
+const CATS := [
+	["all", "Все", "⊞"], ["tools", "Инструменты", "⚒"], ["weapons", "Оружие", "⚔"], ["ammo", "Боеприпасы", "•"],
+	["medical", "Медицина", "✚"], ["clothing", "Одежда", "◫"], ["deploy", "Постройки", "▤"], ["resources", "Ресурсы", "≡"],
+]
+
+## out — сколько штук даёт один крафт; wb — нужный уровень верстака; bp — стоимость изучения чертежа (0 — известен сразу)
+const RECIPES := {
+	"rock": {"cat": "tools", "out": 1, "time": 2.0, "wb": 0, "bp": 0, "cost": {"stones": 10}},
+	"stone_hatchet": {"cat": "tools", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"wood": 100, "stones": 50}},
+	"stone_pickaxe": {"cat": "tools", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"wood": 100, "stones": 50}},
+	"hatchet": {"cat": "tools", "out": 1, "time": 15.0, "wb": 1, "bp": 20, "cost": {"wood": 50, "metal_frag": 60}},
+	"pickaxe": {"cat": "tools", "out": 1, "time": 15.0, "wb": 1, "bp": 20, "cost": {"wood": 50, "metal_frag": 60}},
+	"building_plan": {"cat": "tools", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"wood": 20}},
+	"hammer": {"cat": "tools", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"wood": 100}},
+	"club": {"cat": "weapons", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 60}},
+	"machete": {"cat": "weapons", "out": 1, "time": 12.0, "wb": 1, "bp": 20, "cost": {"metal_frag": 40, "wood": 20}},
+	"pistol": {"cat": "weapons", "out": 1, "time": 20.0, "wb": 1, "bp": 75, "cost": {"metal_frag": 80, "pipe": 1, "spring": 1}},
+	"shotgun": {"cat": "weapons", "out": 1, "time": 25.0, "wb": 1, "bp": 125, "cost": {"metal_frag": 120, "pipe": 2, "wood": 50}},
+	"rifle": {"cat": "weapons", "out": 1, "time": 35.0, "wb": 2, "bp": 250, "cost": {"metal_frag": 180, "pipe": 2, "spring": 2, "gears": 2, "wood": 80}},
+	"ammo_pistol": {"cat": "ammo", "out": 4, "time": 3.0, "wb": 1, "bp": 20, "cost": {"metal_frag": 5, "gunpowder": 5}},
+	"ammo_shell": {"cat": "ammo", "out": 2, "time": 3.0, "wb": 1, "bp": 30, "cost": {"metal_frag": 4, "gunpowder": 8}},
+	"ammo_rifle": {"cat": "ammo", "out": 3, "time": 4.0, "wb": 2, "bp": 100, "cost": {"metal_frag": 8, "gunpowder": 10}},
+	"bandage": {"cat": "medical", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"cloth": 4}},
+	"medkit": {"cat": "medical", "out": 1, "time": 10.0, "wb": 1, "bp": 40, "cost": {"bandage": 3, "cloth": 10}},
+	"burlap_hood": {"cat": "clothing", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"cloth": 10}},
+	"burlap_shirt": {"cat": "clothing", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"cloth": 15}},
+	"burlap_pants": {"cat": "clothing", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"cloth": 15}},
+	"wood_armor": {"cat": "clothing", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"wood": 150, "rope": 2}},
+	"helmet": {"cat": "clothing", "out": 1, "time": 15.0, "wb": 1, "bp": 50, "cost": {"metal_frag": 50, "cloth": 10}},
+	"armor": {"cat": "clothing", "out": 1, "time": 25.0, "wb": 1, "bp": 100, "cost": {"metal_frag": 100, "cloth": 20, "rope": 2}},
+	"box": {"cat": "deploy", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"wood": 150}},
+	"furnace": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"stones": 200, "wood": 50, "cloth": 10}},
+	"door_wood": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"wood": 300}},
+	"lock": {"cat": "deploy", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 75}},
+	"sleeping_bag": {"cat": "deploy", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"cloth": 30}},
+	"bed": {"cat": "deploy", "out": 1, "time": 15.0, "wb": 1, "bp": 0, "cost": {"cloth": 40, "wood": 150, "metal_frag": 50}},
+	"workbench1": {"cat": "deploy", "out": 1, "time": 15.0, "wb": 0, "bp": 0, "cost": {"wood": 200, "stones": 100, "scrap": 30}},
+	"workbench2": {"cat": "deploy", "out": 1, "time": 30.0, "wb": 1, "bp": 0, "cost": {"metal_frag": 250, "wood": 200, "scrap": 150}},
+	"rope": {"cat": "resources", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"cloth": 10}},
+	"gunpowder": {"cat": "resources", "out": 10, "time": 5.0, "wb": 1, "bp": 25, "cost": {"charcoal": 10, "sulfur": 10}},
+	"gears": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 40, "cost": {"metal_frag": 30, "scrap": 5}},
+	"spring": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 50, "cost": {"metal_frag": 45}},
+	"pipe": {"cat": "resources", "out": 1, "time": 12.0, "wb": 2, "bp": 60, "cost": {"metal_frag": 55}},
+}
+
+## Рецепты, которые до ветки изучений были известны сразу: старым сохранениям они выдаются при загрузке
+const WERE_FREE := ["hatchet", "pickaxe", "ammo_pistol", "ammo_shell", "gunpowder"]
+
+## Ветка изучений верстака (как в Rust): чертёж открывается за компоненты без образца,
+## но только после предыдущих узлов ветки. [рецепт, цена, требования, колонка, ряд]
+const TECH := {
+	1: [
+		["hatchet", 25, [], 1, 0], ["pickaxe", 25, ["hatchet"], 2, 0],
+		["machete", 30, [], 1, 1],
+		["medkit", 50, [], 1, 2],
+		["helmet", 60, [], 1, 3], ["armor", 130, ["helmet"], 2, 3],
+		["gunpowder", 35, [], 1, 4], ["ammo_pistol", 30, ["gunpowder"], 2, 4], ["pistol", 95, ["ammo_pistol"], 3, 4],
+		["ammo_shell", 40, ["pistol"], 4, 4], ["shotgun", 160, ["ammo_shell"], 5, 4],
+	],
+	2: [
+		["gears", 50, [], 1, 0], ["spring", 65, ["gears"], 2, 0], ["pipe", 80, ["spring"], 3, 0],
+		["ammo_rifle", 125, [], 1, 2], ["rifle", 320, ["ammo_rifle", "spring"], 3, 2],
+	],
+}
+const TECH_ROOT_ROW := {1: 2, 2: 1}
+
+static func tech_node(level: int, rid: String) -> Array:
+	for n in TECH[level]:
+		if n[0] == rid:
+			return n
+	return []
+
+## Уровень ветки, в которой лежит рецепт (0 — его нет в ветках)
+static func tech_level_of(rid: String) -> int:
+	for lvl in TECH:
+		if not tech_node(lvl, rid).is_empty():
+			return lvl
+	return 0
+
+## Причина, по которой узел ветки нельзя изучить ("" — можно)
+static func tech_blocker(p, level: int, rid: String, wb: int) -> String:
+	var n := tech_node(level, rid)
+	if n.is_empty():
+		return "Нет в ветке"
+	if known(p, rid):
+		return "Уже изучено"
+	if wb < level:
+		return "Нужен верстак ур. %d рядом" % level
+	var miss: Array = []
+	for req in n[2]:
+		if not known(p, String(req)):
+			miss.append(Items.item_name(String(req)))
+	if not miss.is_empty():
+		return "Сначала изучите: " + ", ".join(miss)
+	if p.count("scrap") < int(n[1]):
+		return "Не хватает компонентов"
+	return ""
+
+static func tech_unlock(p, level: int, rid: String, wb: int) -> bool:
+	if tech_blocker(p, level, rid, wb) != "":
+		return false
+	p.take("scrap", int(tech_node(level, rid)[1]))
+	p.known.append(rid)
+	return true
+
+## Что получается в печи из чего
+const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur"}
+
+static func list(cat: String) -> Array:
+	var out: Array = []
+	for rid in RECIPES:
+		if cat == "all" or RECIPES[rid]["cat"] == cat:
+			out.append(rid)
+	return out
+
+static func known(p, rid: String) -> bool:
+	return int(RECIPES[rid]["bp"]) <= 0 or (p.known as Array).has(rid)
+
+## Сколько раз можно скрафтить из того, что есть у игрока
+static func max_craftable(p, rid: String) -> int:
+	var cost: Dictionary = RECIPES[rid]["cost"]
+	var m := 999
+	for id in cost:
+		m = mini(m, p.count(id) / int(cost[id]))
+	return m
+
+## Причина, по которой крафт невозможен ("" — можно)
+static func blocker(p, rid: String, n: int, wb: int) -> String:
+	var r: Dictionary = RECIPES[rid]
+	if not known(p, rid):
+		return "Нужен чертёж"
+	if wb < int(r["wb"]):
+		return "Нужен верстак ур. %d рядом" % int(r["wb"])
+	if max_craftable(p, rid) < n:
+		return "Не хватает ресурсов"
+	return ""
+
+## Ставит в очередь; ресурсы списываются сразу (как в Rust), при отмене возвращаются
+static func enqueue(p, rid: String, n: int, wb: int) -> bool:
+	if n <= 0 or blocker(p, rid, n, wb) != "":
+		return false
+	var cost: Dictionary = RECIPES[rid]["cost"]
+	for id in cost:
+		p.take(id, int(cost[id]) * n)
+	for q in p.queue:
+		if q["rid"] == rid:
+			q["left"] = int(q["left"]) + n
+			return true
+	p.queue.append({"rid": rid, "left": n, "t": float(RECIPES[rid]["time"])})
+	return true
+
+static func cancel(p, idx: int) -> void:
+	if idx < 0 or idx >= p.queue.size():
+		return
+	var q: Dictionary = p.queue[idx]
+	var cost: Dictionary = RECIPES[q["rid"]]["cost"]
+	for id in cost:
+		p.give(id, int(cost[id]) * int(q["left"]), true)
+	p.queue.remove_at(idx)
+
+## Тик очереди: возвращает id готового предмета (или "")
+static func tick(p, dt: float) -> String:
+	if p.queue.is_empty():
+		return ""
+	var q: Dictionary = p.queue[0]
+	q["t"] = float(q["t"]) - dt
+	if float(q["t"]) > 0.0:
+		return ""
+	var rid: String = q["rid"]
+	p.give(rid, int(RECIPES[rid]["out"]), true)
+	q["left"] = int(q["left"]) - 1
+	if int(q["left"]) <= 0:
+		p.queue.remove_at(0)
+	else:
+		q["t"] = float(RECIPES[rid]["time"])
+	return rid
+
+## Изучение чертежа: нужен сам предмет (расходуется), компоненты и любой верстак рядом
+static func research_blocker(p, rid: String, wb: int) -> String:
+	if known(p, rid):
+		return "Уже изучено"
+	if wb < 1:
+		return "Изучать можно только у верстака"
+	if p.count(rid) < 1:
+		return "Нужен образец: %s" % Items.item_name(rid)
+	if p.count("scrap") < int(RECIPES[rid]["bp"]):
+		return "Не хватает компонентов"
+	return ""
+
+static func research(p, rid: String, wb: int) -> bool:
+	if research_blocker(p, rid, wb) != "":
+		return false
+	p.take(rid, 1)
+	p.take("scrap", int(RECIPES[rid]["bp"]))
+	p.known.append(rid)
+	return true

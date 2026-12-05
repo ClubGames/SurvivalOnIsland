@@ -1,4 +1,9 @@
-node_modules/
-dist/
+# Godot
+.godot/
+build/
+*.tmp
+export_credentials.cfg
+# прочее
 *.log
 .DS_Store
+.arena/

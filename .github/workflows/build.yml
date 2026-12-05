@@ -1,0 +1,189 @@
+name: Godot build (Windows)
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  checks: write
+
+env:
+  GODOT_VERSION: "4.7.2"
+  GODOT_TAG: "4.7.2-stable"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_TAG }}
+
+      - name: Download Godot + export templates
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot && cd ~/godot
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_TAG}
+          curl -sSL -o godot.zip "$base/Godot_v${GODOT_TAG}_linux.x86_64.zip"
+          unzip -q godot.zip && rm godot.zip
+          mv Godot_v${GODOT_TAG}_linux.x86_64 godot
+          curl -sSL -o templates.tpz "$base/Godot_v${GODOT_TAG}_export_templates.tpz"
+          unzip -q templates.tpz && rm templates.tpz
+          ls -la ~/godot ~/godot/templates | head -50
+
+      - name: Install templates
+        run: |
+          dest=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$dest"
+          cp -r ~/godot/templates/* "$dest/"
+          chmod +x ~/godot/godot
+
+      - name: Import project
+        continue-on-error: true
+        run: |
+          set +e
+          ~/godot/godot --headless --import 2>&1 | tee /tmp/import.log
+          python3 .github/scripts/annotate.py /tmp/import.log "Импорт"
+
+      - name: Check every script
+        continue-on-error: true
+        run: |
+          set +e
+          : > /tmp/check.log
+          for f in scripts/*.gd; do
+            echo "== $f" >> /tmp/check.log
+            timeout 60 ~/godot/godot --headless --check-only --script "res://$f" >> /tmp/check.log 2>&1
+            echo "exit $?" >> /tmp/check.log
+          done
+          python3 .github/scripts/annotate.py /tmp/check.log "Проверка скриптов" 0
+
+      - name: Logic autotest (headless)
+        run: |
+          set +e
+          timeout -k 10 360 stdbuf -oL -eL ~/godot/godot --headless -- --autotest 2>&1 | tee /tmp/autotest.log
+          code=${PIPESTATUS[0]}
+          python3 .github/scripts/annotate.py /tmp/autotest.log "Автотест" $code
+
+      - name: LAN multiplayer test (host + client, headless)
+        run: |
+          set +e
+          timeout -k 10 300 stdbuf -oL -eL ~/godot/godot --headless -- --net-test=host > /tmp/nethost.log 2>&1 &
+          hpid=$!
+          sleep 4
+          timeout -k 10 280 stdbuf -oL -eL ~/godot/godot --headless -- --net-test=client > /tmp/netclient.log 2>&1
+          cc=$?
+          wait $hpid
+          hc=$?
+          echo "client exit $cc, host exit $hc"
+          tail -30 /tmp/nethost.log; tail -40 /tmp/netclient.log
+          python3 .github/scripts/annotate.py /tmp/nethost.log "Сеть: хозяин" $hc
+          a=$?
+          python3 .github/scripts/annotate.py /tmp/netclient.log "Сеть: клиент" $cc
+          b=$?
+          exit $(( a | b ))
+
+      - name: Screenshots (Vulkan lavapipe under Xvfb)
+        continue-on-error: true
+        run: |
+          set +e
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools > /dev/null
+          timeout -k 10 600 xvfb-run -a -s "-screen 0 1600x900x24" stdbuf -oL -eL ~/godot/godot --rendering-driver vulkan --resolution 1600x900 -- --shots=/tmp/shots --seed=12345 2>&1 | tee /tmp/shots.log
+          python3 .github/scripts/annotate.py /tmp/shots.log "Скриншоты" 0
+          ls -la /tmp/shots || true
+
+      - name: Publish screenshots as check runs
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in /tmp/shots/*.jpg; do
+            case "$f" in *_full.jpg) continue;; esac
+            [ -f "$f" ] || continue
+            name=$(basename "$f" .jpg)
+            python3 - "$f" "$name" > /tmp/payload.json <<'PY'
+          import base64, json, sys
+          data = base64.b64encode(open(sys.argv[1], 'rb').read()).decode()
+          print(json.dumps({"name": "shot-" + sys.argv[2], "head_sha": __import__('os').environ['GITHUB_SHA'], "status": "completed", "conclusion": "neutral",
+                            "output": {"title": sys.argv[2], "summary": "jpeg base64 (%d chars)" % len(data), "text": data[:65000]}}))
+          PY
+            gh api repos/${{ github.repository }}/check-runs --input /tmp/payload.json > /dev/null && echo "posted $name"
+          done
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: /tmp/shots
+          if-no-files-found: ignore
+
+      - name: Export Windows build
+        run: |
+          mkdir -p build/windows
+          set +e
+          ~/godot/godot --headless --export-release "Windows Desktop" build/windows/SurvivalOnIsland.exe 2>&1 | tee /tmp/export.log
+          python3 .github/scripts/annotate.py /tmp/export.log "Экспорт" 0
+          ls -la build/windows
+          test -f build/windows/SurvivalOnIsland.exe
+
+      - name: Package
+        run: |
+          cd build/windows
+          cat > "README.txt" <<'TXT'
+          Выживание на острове (Survival On Island)
+          Запуск: двойной клик по SurvivalOnIsland.exe
+          Нужна видеокарта с поддержкой Vulkan (почти любая с 2016 года) и Windows 10/11 x64.
+          Настройки сохраняются в %APPDATA%\Godot\app_userdata\
+          TXT
+          zip -q -9 ../SurvivalOnIsland-Windows.zip *
+          ls -la ..
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SurvivalOnIsland-Windows
+          path: build/windows
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="windows-build-${{ github.run_number }}"
+          branch="${GITHUB_REF_NAME}"
+          notes="Автоматическая сборка для Windows из ветки ${branch} (коммит ${GITHUB_SHA::7}).
+          Скачайте SurvivalOnIsland-Windows.zip, распакуйте и запустите SurvivalOnIsland.exe."
+          gh release create "$tag" build/SurvivalOnIsland-Windows.zip \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Выживание на острове — сборка #${{ github.run_number }} (Windows)" \
+            --notes "$notes"
+          echo "::notice title=Release::https://github.com/${{ github.repository }}/releases/tag/$tag"
+
+  test-windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SurvivalOnIsland-Windows
+          path: game
+      - name: Run exported .exe headless autotest
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: utf-8
+        run: |
+          set +e
+          timeout -k 10 400 ./game/SurvivalOnIsland.exe --headless --log-file winlog.log -- --autotest > autotest.log 2>&1
+          code=$?
+          cat autotest.log winlog.log > all.log 2>/dev/null
+          echo "exe exit code: $code"; tail -40 all.log
+          python .github/scripts/annotate.py all.log "Windows .exe" $code

@@ -1,0 +1,89 @@
+class_name NetPlayer
+extends Actor
+## Другой игрок в сетевой игре: модель человека, которая повторяет присланные владельцем
+## позицию, поворот и оружие. В неё можно стрелять — урон уходит владельцу по сети.
+
+var peer_id := 0
+var crouching := false
+var net_target := Vector3.ZERO
+var net_yaw_t := 0.0
+var has_state := false
+var weapon_id := ""
+var label: Label3D
+
+func setup_net(g, pid: int, nm: String, pos: Vector3) -> void:
+	setup(g, "player", pos, {"hp": 100.0})
+	peer_id = pid
+	faction = "player"
+	display_name = nm
+	net_target = position
+	net_yaw_t = rotation.y
+	label = Label3D.new()
+	label.text = nm
+	label.position.y = 2.15
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 42
+	label.pixel_size = 0.006
+	label.outline_size = 10
+	label.modulate = Color(1.0, 0.95, 0.8)
+	label.visibility_range_end = 45.0
+	label.no_depth_test = false
+	add_child(label)
+
+func eye_pos() -> Vector3:
+	return position + Vector3(0, 1.05 if crouching else 1.65, 0)
+
+func head_pos() -> Vector3:
+	return eye_pos() + Vector3(0, 0.1, 0)
+
+func chest_pos() -> Vector3:
+	return position + Vector3(0, 0.85 if crouching else 1.25, 0)
+
+## Состояние от владельца: позиция, поворот, скорость, флаги (1 — жив, 2 — присел, 4 — целится), оружие
+func apply_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> void:
+	var now_alive := (flags & 1) != 0
+	if not has_state or p.distance_to(position) > 6.0 or (now_alive and not alive):
+		position = p
+		rotation.y = yw
+	has_state = true
+	net_target = p
+	net_yaw_t = yw
+	speed_now = spd
+	crouching = (flags & 2) != 0
+	aiming = (flags & 4) != 0
+	var w := "" if wid == "fists" else wid
+	if w != weapon_id:
+		weapon_id = w
+		model.set_weapon(w)
+	if now_alive != alive:
+		alive = now_alive
+		dead_t = 0.0
+		collision_layer = 2 if alive else 0
+		if alive:
+			hp = max_hp
+			model.body.rotation.x = 0.0
+			model.body.position.y = 0.0
+
+## Урон по другому игроку считает его владелец (с учётом брони); здесь только кровь и отправка
+func take_damage(amount: float, source: Object, dir: Vector3) -> void:
+	if not alive:
+		return
+	game.fx.blood(chest_pos(), dir, 8, false)
+	var from := position - dir * 3.0
+	if source != null and is_instance_valid(source) and source is Node3D:
+		from = (source as Node3D).global_position
+	game.net.send_hit(peer_id, amount, from, game.net.name_of(source))
+
+func net_tick(dt: float) -> void:
+	if not alive:
+		dead_t += dt
+		update_model(dt)
+		return
+	var k := minf(1.0, dt * 12.0)
+	position = position.lerp(net_target, k)
+	rotation.y += Actor.wrap_angle(net_yaw_t - rotation.y) * k
+	model.scale = Vector3(1.0, 0.72 if crouching else 1.0, 1.0)
+	update_model(dt)
+
+func tick(dt: float, _scale: float = 1.0) -> void:
+	net_tick(dt)

@@ -1,0 +1,417 @@
+class_name Models
+extends RefCounted
+## Процедурные модели: оружие, ящики, растительность
+
+static func _mi(mesh: Mesh, m: Material, pos: Vector3, rot: Vector3, parent: Node3D) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+static func box(size: Vector3) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = size
+	return b
+
+static func cyl(rt: float, rb: float, h: float, seg: int = 10) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = rt
+	c.bottom_radius = rb
+	c.height = h
+	c.radial_segments = seg
+	c.rings = 1
+	return c
+
+static func sphere(r: float, seg: int = 10, rings: int = 6) -> SphereMesh:
+	var s := SphereMesh.new()
+	s.radius = r
+	s.height = r * 2.0
+	s.radial_segments = seg
+	s.rings = rings
+	return s
+
+## Холодное оружие и инструменты держатся вертикально: рукоять вдоль +Y, хват в начале координат
+static func is_upright(id: String) -> bool:
+	return Items.WEAPONS.has(id) and bool(Items.WEAPONS[id]["melee"]) and id != "fists" and id != "rock"
+
+static func _marker(nm: String, pos: Vector3, parent: Node3D) -> Node3D:
+	var n := Node3D.new()
+	n.name = nm
+	n.position = pos
+	parent.add_child(n)
+	return n
+
+## Модель оружия/инструмента. Хват — в (0,0,0).
+## Холодное: рукоять вдоль +Y, лезвие/боёк смотрит в -Z. Огнестрел: ствол в -Z, рукоятка под хватом.
+## У огнестрела есть узлы "Muzzle" (дуло) и "LeftGrip" (куда кладётся левая рука).
+static func weapon(id: String) -> Node3D:
+	var g := Node3D.new()
+	var wood := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
+	var dark_wood := Tex.mat("bark", Color(0.62, 0.47, 0.34), false, 3.0)
+	var metal := Tex.mat("metal", Color(0.72, 0.74, 0.77), false, 2.5, {"metallic": 0.35, "roughness": 0.45})
+	var steel := Tex.color_mat(Color(0.86, 0.88, 0.9), {"metallic": 0.4, "roughness": 0.3})
+	var dark := Tex.color_mat(Color(0.2, 0.2, 0.21), {"roughness": 0.5, "metallic": 0.3})
+	var rust := Tex.mat("rust", Color.WHITE, false, 2.5, {"metallic": 0.3, "roughness": 0.7})
+	var stone := Tex.mat("rock", Color(0.8, 0.78, 0.74), false, 4.0)
+	var rope := Tex.mat("canvas", Color(0.8, 0.66, 0.44), false, 5.0)
+	var wrap := Tex.mat("cloth", Color(0.33, 0.25, 0.19), false, 4.0)
+	var r90 := Vector3(PI / 2.0, 0, 0)
+	match id:
+		"rock":
+			var r := _mi(sphere(0.062, 9, 6), stone, Vector3(0, 0.035, -0.012), Vector3(0.3, 0.5, 0.2), g)
+			r.scale = Vector3(1.15, 0.85, 1.0)
+		"hammer":
+			# киянка: деревянная рукоять, металлическая голова с бойком (−Z) и гвоздодёром (+Z)
+			_mi(cyl(0.017, 0.021, 0.5, 8), wood, Vector3(0, 0.16, 0), Vector3.ZERO, g)
+			_mi(cyl(0.024, 0.024, 0.13, 8), wrap, Vector3(0, -0.02, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.042, 0.05, 0.075)), metal, Vector3(0, 0.4, -0.005), Vector3.ZERO, g)
+			_mi(cyl(0.026, 0.026, 0.06, 10), steel, Vector3(0, 0.4, -0.07), r90, g)
+			for sx in [-0.011, 0.011]:
+				_mi(box(Vector3(0.012, 0.022, 0.085)), metal, Vector3(sx, 0.392, 0.07), Vector3(-0.35, 0, 0), g)
+		"club":
+			_mi(cyl(0.046, 0.022, 0.68, 10), dark_wood, Vector3(0, 0.27, 0), Vector3.ZERO, g)
+			_mi(cyl(0.027, 0.027, 0.17, 10), wrap, Vector3(0, -0.005, 0), Vector3.ZERO, g)
+			_mi(cyl(0.049, 0.047, 0.05, 10), rust, Vector3(0, 0.47, 0), Vector3.ZERO, g)
+			for i in 9:
+				var a := i * TAU / 9.0 + float(i % 2) * 0.35
+				var y := 0.42 + float(i % 3) * 0.065
+				var rr := 0.022 + (y + 0.06) / 0.68 * 0.024 + 0.012
+				_mi(box(Vector3(0.007, 0.007, 0.06)), metal, Vector3(cos(a) * rr, y, sin(a) * rr), Vector3(0, PI / 2.0 - a, 0), g)
+		"machete":
+			_mi(cyl(0.021, 0.023, 0.16, 8), wrap, Vector3(0, 0, 0), Vector3.ZERO, g)
+			_mi(cyl(0.025, 0.025, 0.02, 8), dark, Vector3(0, -0.09, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.03, 0.02, 0.085)), dark, Vector3(0, 0.09, -0.005), Vector3.ZERO, g)
+			_mi(box(Vector3(0.006, 0.46, 0.06)), steel, Vector3(0, 0.33, -0.012), Vector3.ZERO, g)
+			_mi(box(Vector3(0.0075, 0.46, 0.012)), dark, Vector3(0, 0.33, 0.02), Vector3.ZERO, g)
+			_mi(box(Vector3(0.006, 0.1, 0.052)), steel, Vector3(0, 0.585, -0.024), Vector3(-0.45, 0, 0), g)
+		"stone_hatchet", "hatchet", "stone_pickaxe", "pickaxe":
+			var is_stone := id.begins_with("stone")
+			var head_m: Material = stone if is_stone else metal
+			var top := 0.46
+			_mi(cyl(0.02, 0.024, 0.6, 8), wood, Vector3(0, 0.2, 0), Vector3.ZERO, g)
+			_mi(cyl(0.026, 0.026, 0.12, 8), wrap if not is_stone else rope, Vector3(0, -0.02, 0), Vector3.ZERO, g)
+			if id.ends_with("hatchet"):
+				if is_stone:
+					var h1 := _mi(box(Vector3(0.045, 0.1, 0.15)), head_m, Vector3(0, top, -0.05), Vector3(0.12, 0, 0), g)
+					h1.scale = Vector3(1.0, 1.0, 1.0)
+					_mi(box(Vector3(0.026, 0.13, 0.05)), head_m, Vector3(0, top, -0.13), Vector3(0.1, 0, 0), g)
+					for yy in [top - 0.06, top + 0.06]:
+						_mi(cyl(0.031, 0.031, 0.025, 8), rope, Vector3(0, yy, 0), Vector3.ZERO, g)
+					_mi(box(Vector3(0.05, 0.13, 0.02)), rope, Vector3(0, top, 0.0), Vector3(0, 0, 0.5), g)
+				else:
+					_mi(box(Vector3(0.036, 0.065, 0.1)), head_m, Vector3(0, top, -0.03), Vector3.ZERO, g)
+					_mi(box(Vector3(0.012, 0.14, 0.06)), steel, Vector3(0, top, -0.105), Vector3.ZERO, g)
+					_mi(box(Vector3(0.04, 0.055, 0.035)), dark, Vector3(0, top, 0.035), Vector3.ZERO, g)
+			else:
+				var pt := top + 0.04
+				var cm: Material = rope if is_stone else dark
+				_mi(box(Vector3(0.05, 0.065, 0.055)), cm, Vector3(0, pt, 0), Vector3.ZERO, g)
+				_mi(box(Vector3(0.034, 0.04, 0.17)), head_m, Vector3(0, pt - 0.012, -0.1), Vector3(-0.28, 0, 0), g)
+				_mi(box(Vector3(0.022, 0.026, 0.07)), head_m if is_stone else steel, Vector3(0, pt - 0.05, -0.2), Vector3(-0.5, 0, 0), g)
+				_mi(box(Vector3(0.034, 0.04, 0.17)), head_m, Vector3(0, pt - 0.012, 0.1), Vector3(0.28, 0, 0), g)
+				_mi(box(Vector3(0.022, 0.026, 0.07)), head_m if is_stone else steel, Vector3(0, pt - 0.05, 0.2), Vector3(0.5, 0, 0), g)
+		"pistol":
+			_mi(box(Vector3(0.034, 0.046, 0.2)), rust, Vector3(0, 0.072, -0.07), Vector3.ZERO, g)
+			_mi(cyl(0.014, 0.014, 0.07, 10), metal, Vector3(0, 0.074, -0.2), r90, g)
+			_mi(cyl(0.007, 0.007, 0.072, 6), dark, Vector3(0, 0.074, -0.2), r90, g)
+			_mi(box(Vector3(0.03, 0.11, 0.046)), wood, Vector3(0, 0.0, 0.022), Vector3(-0.22, 0, 0), g)
+			_mi(box(Vector3(0.008, 0.008, 0.055)), dark, Vector3(0, 0.022, -0.035), Vector3.ZERO, g)
+			_mi(box(Vector3(0.008, 0.03, 0.008)), dark, Vector3(0, 0.035, -0.062), Vector3.ZERO, g)
+			_mi(box(Vector3(0.006, 0.022, 0.006)), dark, Vector3(0, 0.038, -0.03), Vector3(0.3, 0, 0), g)
+			_mi(box(Vector3(0.008, 0.012, 0.01)), dark, Vector3(0, 0.1, -0.16), Vector3.ZERO, g)
+			_mi(box(Vector3(0.022, 0.012, 0.01)), dark, Vector3(0, 0.1, 0.02), Vector3.ZERO, g)
+			_mi(box(Vector3(0.012, 0.022, 0.016)), dark, Vector3(0, 0.094, 0.038), Vector3(-0.3, 0, 0), g)
+			_marker("Muzzle", Vector3(0, 0.074, -0.24), g)
+			_marker("LeftGrip", Vector3(-0.04, -0.02, 0.02), g)
+		"shotgun":
+			for x in [-0.02, 0.02]:
+				_mi(cyl(0.019, 0.019, 0.62, 10), metal, Vector3(x, 0.065, -0.4), r90, g)
+				_mi(cyl(0.012, 0.012, 0.622, 8), dark, Vector3(x, 0.065, -0.4), r90, g)
+			_mi(box(Vector3(0.012, 0.006, 0.6)), dark, Vector3(0, 0.088, -0.4), Vector3.ZERO, g)
+			_mi(box(Vector3(0.056, 0.062, 0.16)), rust, Vector3(0, 0.055, -0.03), Vector3.ZERO, g)
+			_mi(box(Vector3(0.052, 0.036, 0.22)), wood, Vector3(0, 0.032, -0.25), Vector3.ZERO, g)
+			_mi(box(Vector3(0.04, 0.09, 0.06)), wood, Vector3(0, 0.0, 0.05), Vector3(-0.35, 0, 0), g)
+			_mi(box(Vector3(0.046, 0.085, 0.27)), wood, Vector3(0, -0.012, 0.2), Vector3(-0.1, 0, 0), g)
+			_mi(box(Vector3(0.008, 0.008, 0.06)), dark, Vector3(0, 0.012, -0.03), Vector3.ZERO, g)
+			_mi(box(Vector3(0.006, 0.024, 0.006)), dark, Vector3(0, 0.028, -0.02), Vector3(0.3, 0, 0), g)
+			_marker("Muzzle", Vector3(0, 0.065, -0.72), g)
+			_marker("LeftGrip", Vector3(0, 0.005, -0.27), g)
+		"rifle":
+			_mi(cyl(0.013, 0.013, 0.5, 10), metal, Vector3(0, 0.076, -0.55), r90, g)
+			_mi(box(Vector3(0.05, 0.055, 0.52)), wood, Vector3(0, 0.045, -0.2), Vector3.ZERO, g)
+			_mi(box(Vector3(0.042, 0.042, 0.17)), dark, Vector3(0, 0.086, -0.02), Vector3.ZERO, g)
+			_mi(cyl(0.006, 0.006, 0.055, 6), dark, Vector3(0.035, 0.09, 0.035), Vector3(0, 0, PI / 2.0), g)
+			_mi(sphere(0.011, 6, 4), dark, Vector3(0.064, 0.09, 0.035), Vector3.ZERO, g)
+			_mi(cyl(0.021, 0.021, 0.22, 10), dark, Vector3(0, 0.135, -0.05), r90, g)
+			_mi(cyl(0.027, 0.023, 0.05, 10), dark, Vector3(0, 0.135, -0.17), r90, g)
+			_mi(cyl(0.025, 0.021, 0.04, 10), dark, Vector3(0, 0.135, 0.07), r90, g)
+			_mi(cyl(0.02, 0.02, 0.002, 10), Tex.color_mat(Color(0.3, 0.55, 0.75), {"metallic": 0.9, "roughness": 0.05}), Vector3(0, 0.135, -0.196), r90, g)
+			for z in [-0.1, 0.0]:
+				_mi(box(Vector3(0.014, 0.03, 0.014)), dark, Vector3(0, 0.11, z), Vector3.ZERO, g)
+			_mi(box(Vector3(0.04, 0.09, 0.06)), wood, Vector3(0, 0.0, 0.06), Vector3(-0.35, 0, 0), g)
+			_mi(box(Vector3(0.046, 0.095, 0.27)), wood, Vector3(0, 0.0, 0.24), Vector3(-0.08, 0, 0), g)
+			_mi(box(Vector3(0.008, 0.008, 0.06)), dark, Vector3(0, 0.012, -0.02), Vector3.ZERO, g)
+			_marker("Muzzle", Vector3(0, 0.076, -0.82), g)
+			_marker("LeftGrip", Vector3(0, 0.008, -0.3), g)
+	return g
+
+## Предмет в руке от первого лица (еда, бинт, ресурс, одежда, постройка). Лежит на кулаке (хват в 0,0,0).
+static func held_item(id: String) -> Node3D:
+	var g := Node3D.new()
+	var m := Node3D.new()
+	m.position = Vector3(0, 0.075, -0.012)
+	g.add_child(m)
+	var it: Dictionary = Items.ITEMS.get(id, {})
+	var metal := Tex.mat("metal", Color(0.75, 0.77, 0.8), false, 3.0, {"metallic": 0.35, "roughness": 0.45})
+	var stone := Tex.mat("rock", Color(0.72, 0.7, 0.67), false, 5.0)
+	var canvas := Tex.mat("canvas", Color(0.85, 0.75, 0.55), false, 5.0)
+	var r90 := Vector3(PI / 2.0, 0, 0)
+	var rz := Vector3(0, 0, PI / 2.0)
+	match id:
+		"bandage":
+			_mi(cyl(0.035, 0.035, 0.065, 14), Tex.mat("cloth", Color(0.96, 0.94, 0.9), false, 6.0), Vector3.ZERO, rz, m)
+			_mi(cyl(0.012, 0.012, 0.067, 8), Tex.color_mat(Color(0.75, 0.7, 0.62)), Vector3.ZERO, rz, m)
+			_mi(box(Vector3(0.06, 0.004, 0.07)), Tex.mat("cloth", Color(0.96, 0.94, 0.9), false, 6.0), Vector3(0, -0.03, -0.04), Vector3(0.6, 0, 0), m)
+		"medkit":
+			_mi(box(Vector3(0.13, 0.085, 0.055)), Tex.color_mat(Color(0.82, 0.16, 0.14), {"roughness": 0.5}), Vector3.ZERO, Vector3.ZERO, m)
+			var wm := Tex.color_mat(Color(0.97, 0.97, 0.95))
+			_mi(box(Vector3(0.05, 0.015, 0.004)), wm, Vector3(0, 0, -0.029), Vector3.ZERO, m)
+			_mi(box(Vector3(0.015, 0.05, 0.004)), wm, Vector3(0, 0, -0.029), Vector3.ZERO, m)
+			_mi(box(Vector3(0.06, 0.012, 0.02)), Tex.color_mat(Color(0.15, 0.15, 0.15)), Vector3(0, 0.05, 0), Vector3.ZERO, m)
+		"water":
+			_mi(cyl(0.031, 0.033, 0.15, 14), Tex.color_mat(Color(0.5, 0.75, 0.92), {"roughness": 0.08, "metallic": 0.1}), Vector3(0, 0.03, 0), Vector3.ZERO, m)
+			_mi(cyl(0.0335, 0.0335, 0.055, 14), Tex.color_mat(Color(0.15, 0.4, 0.75)), Vector3(0, 0.02, 0), Vector3.ZERO, m)
+			_mi(cyl(0.013, 0.03, 0.035, 12), Tex.color_mat(Color(0.5, 0.75, 0.92), {"roughness": 0.08}), Vector3(0, 0.122, 0), Vector3.ZERO, m)
+			_mi(cyl(0.014, 0.014, 0.02, 10), Tex.color_mat(Color(0.95, 0.95, 0.97)), Vector3(0, 0.148, 0), Vector3.ZERO, m)
+		"canned":
+			_mi(cyl(0.036, 0.036, 0.085, 14), metal, Vector3(0, 0.01, 0), Vector3.ZERO, m)
+			_mi(cyl(0.037, 0.037, 0.06, 14), Tex.color_mat(Color(0.85, 0.35, 0.15)), Vector3(0, 0.01, 0), Vector3.ZERO, m)
+			_mi(cyl(0.0372, 0.0372, 0.02, 14), Tex.color_mat(Color(0.95, 0.85, 0.4)), Vector3(0, 0.012, 0), Vector3.ZERO, m)
+		"coconut":
+			var cn := _mi(sphere(0.062, 12, 8), Tex.mat("bark", Color(0.55, 0.38, 0.22), false, 4.0), Vector3(0, 0.01, 0), Vector3.ZERO, m)
+			cn.scale = Vector3(1.0, 1.1, 1.0)
+			for i in 3:
+				var a := i * TAU / 3.0
+				_mi(sphere(0.008, 6, 4), Tex.color_mat(Color(0.15, 0.08, 0.04)), Vector3(cos(a) * 0.015, 0.075, sin(a) * 0.015), Vector3.ZERO, m)
+		"berries":
+			var bm := Tex.color_mat(Color(0.78, 0.08, 0.2), {"roughness": 0.25})
+			for p in [Vector3(0, 0, 0), Vector3(0.03, 0.005, 0.01), Vector3(-0.028, 0.004, 0.012), Vector3(0.012, 0.004, -0.03), Vector3(-0.012, 0.03, -0.006), Vector3(0.014, 0.028, 0.012)]:
+				_mi(sphere(0.019, 8, 5), bm, p, Vector3.ZERO, m)
+			_mi(box(Vector3(0.05, 0.003, 0.025)), Tex.color_mat(Color(0.25, 0.55, 0.2)), Vector3(0.01, 0.05, 0), Vector3(0.2, 0.5, 0.3), m)
+		"mushroom":
+			var cap := Tex.color_mat(Color(0.55, 0.32, 0.16), {"roughness": 0.6})
+			var stem_m := Tex.color_mat(Color(0.93, 0.9, 0.82))
+			for mp in [[Vector3(0, 0, 0), 1.0, 0.0], [Vector3(0.035, -0.012, 0.012), 0.75, 0.35], [Vector3(-0.03, -0.015, -0.01), 0.65, -0.4]]:
+				var o: Vector3 = mp[0]
+				var k: float = mp[1]
+				var st := _mi(cyl(0.011 * k, 0.014 * k, 0.06 * k, 8), stem_m, o, Vector3(0, 0, float(mp[2]) * 0.4), m)
+				var cp := _mi(sphere(0.032 * k, 10, 6), cap, o + Vector3(0, 0.03 * k, 0), Vector3.ZERO, m)
+				cp.scale = Vector3(1.0, 0.55, 1.0)
+				st.scale = Vector3.ONE
+		"fish":
+			var fm := Tex.color_mat(Color(0.75, 0.48, 0.25), {"roughness": 0.6})
+			var fb := _mi(sphere(0.05, 12, 8), fm, Vector3(0, 0.005, 0), Vector3.ZERO, m)
+			fb.scale = Vector3(0.55, 0.75, 1.8)
+			_mi(box(Vector3(0.008, 0.07, 0.05)), fm, Vector3(0, 0.005, 0.1), Vector3(0.6, 0, 0), m)
+			for i in 3:
+				_mi(box(Vector3(0.056, 0.004, 0.006)), Tex.color_mat(Color(0.25, 0.14, 0.07)), Vector3(0, 0.03, -0.03 + i * 0.03), Vector3(0, 0, 0), m)
+		"ammo_pistol", "ammo_rifle", "ammo_shell":
+			var brass := Tex.color_mat(Color(0.85, 0.65, 0.3), {"metallic": 0.85, "roughness": 0.3})
+			for i in 3:
+				var x := (i - 1) * 0.026
+				if id == "ammo_shell":
+					_mi(cyl(0.012, 0.012, 0.06, 10), Tex.color_mat(Color(0.75, 0.15, 0.12)), Vector3(x, 0.01, 0), Vector3.ZERO, m)
+					_mi(cyl(0.0125, 0.0125, 0.016, 10), brass, Vector3(x, -0.022, 0), Vector3.ZERO, m)
+				else:
+					var ln := 0.05 if id == "ammo_rifle" else 0.032
+					_mi(cyl(0.008, 0.008, ln, 10), brass, Vector3(x, 0.0, 0), Vector3.ZERO, m)
+					_mi(cyl(0.002, 0.0075, 0.02, 10), Tex.color_mat(Color(0.65, 0.45, 0.3), {"metallic": 0.7}), Vector3(x, ln / 2.0 + 0.01, 0), Vector3.ZERO, m)
+		"scrap":
+			var rust := Tex.mat("rust", Color.WHITE, false, 5.0, {"metallic": 0.3, "roughness": 0.7})
+			_mi(box(Vector3(0.09, 0.008, 0.06)), rust, Vector3(0, 0, 0), Vector3(0.2, 0.4, 0.1), m)
+			_mi(box(Vector3(0.06, 0.008, 0.05)), metal, Vector3(0.01, 0.015, 0.005), Vector3(-0.3, -0.5, 0.2), m)
+			_mi(cyl(0.022, 0.022, 0.01, 10), metal, Vector3(-0.02, 0.03, -0.01), Vector3(0.4, 0, 0.3), m)
+		"wood":
+			_mi(cyl(0.042, 0.046, 0.24, 10), Tex.mat("bark", Color(0.6, 0.45, 0.3), false, 4.0), Vector3.ZERO, rz, m)
+			for s in [-1.0, 1.0]:
+				_mi(cyl(0.039, 0.039, 0.004, 10), Tex.color_mat(Color(0.85, 0.7, 0.48)), Vector3(s * 0.121, 0, 0), rz, m)
+		"stones", "metal_ore", "sulfur_ore":
+			var r1 := _mi(sphere(0.045, 9, 6), stone, Vector3(-0.015, 0.0, 0.0), Vector3(0.3, 0.6, 0.0), m)
+			r1.scale = Vector3(1.2, 0.85, 1.0)
+			var r2 := _mi(sphere(0.035, 8, 5), stone, Vector3(0.035, 0.015, -0.01), Vector3(0.0, 0.2, 0.5), m)
+			r2.scale = Vector3(1.0, 0.8, 1.1)
+			if id != "stones":
+				var vm_: Material = Tex.color_mat(Color(0.75, 0.6, 0.45), {"metallic": 0.9, "roughness": 0.25}) if id == "metal_ore" else Tex.color_mat(Color(0.95, 0.85, 0.2), {"roughness": 0.4})
+				for p in [Vector3(-0.03, 0.03, -0.02), Vector3(0.01, 0.035, 0.015), Vector3(0.045, 0.035, -0.02), Vector3(-0.05, 0.0, 0.02)]:
+					_mi(box(Vector3(0.018, 0.014, 0.016)), vm_, p, Vector3(0.5, 0.7, 0.2), m)
+		"metal_frag":
+			for i in 5:
+				var a := i * 1.3
+				_mi(box(Vector3(0.03, 0.012, 0.022)), metal, Vector3(cos(a) * 0.025, (i % 2) * 0.012, sin(a) * 0.025), Vector3(a, a * 0.7, 0.3), m)
+		"sulfur":
+			for i in 6:
+				var a := i * 1.1
+				_mi(box(Vector3(0.022, 0.03, 0.022)), Tex.color_mat(Color(0.98, 0.88, 0.25), {"roughness": 0.35}), Vector3(cos(a) * 0.025, (i % 2) * 0.014, sin(a) * 0.025), Vector3(a, a, 0.4), m)
+		"charcoal":
+			for i in 5:
+				var a := i * 1.4
+				_mi(box(Vector3(0.035, 0.022, 0.025)), Tex.color_mat(Color(0.08, 0.08, 0.08), {"roughness": 0.95}), Vector3(cos(a) * 0.025, (i % 2) * 0.015, sin(a) * 0.025), Vector3(a, a * 0.5, 0.2), m)
+		"gunpowder":
+			var sk := _mi(sphere(0.045, 10, 7), Tex.mat("canvas", Color(0.5, 0.45, 0.4), false, 5.0), Vector3(0, 0.0, 0), Vector3.ZERO, m)
+			sk.scale = Vector3(1.0, 0.85, 1.0)
+			_mi(cyl(0.012, 0.022, 0.03, 8), Tex.mat("canvas", Color(0.5, 0.45, 0.4), false, 5.0), Vector3(0, 0.045, 0), Vector3.ZERO, m)
+			_mi(cyl(0.014, 0.014, 0.006, 8), Tex.color_mat(Color(0.7, 0.55, 0.3)), Vector3(0, 0.045, 0), Vector3.ZERO, m)
+		"cloth":
+			for i in 3:
+				_mi(box(Vector3(0.11, 0.018, 0.08)), Tex.mat("cloth", Color(0.92, 0.88, 0.78).darkened(i * 0.06), false, 5.0), Vector3(i * 0.004, i * 0.018 - 0.01, -i * 0.004), Vector3(0, i * 0.08, 0), m)
+		"rope":
+			for i in 2:
+				var t := TorusMesh.new()
+				t.inner_radius = 0.032
+				t.outer_radius = 0.05
+				t.rings = 16
+				t.ring_segments = 6
+				_mi(t, Tex.mat("canvas", Color(0.8, 0.66, 0.44), false, 6.0), Vector3(0, i * 0.016, 0), Vector3(0.3, 0, 0), m)
+		"gears":
+			var gm := metal
+			_mi(cyl(0.04, 0.04, 0.016, 14), gm, Vector3.ZERO, r90, m)
+			_mi(cyl(0.012, 0.012, 0.02, 8), Tex.color_mat(Color(0.2, 0.2, 0.22)), Vector3.ZERO, r90, m)
+			for i in 10:
+				var a := i * TAU / 10.0
+				_mi(box(Vector3(0.014, 0.014, 0.016)), gm, Vector3(cos(a) * 0.045, sin(a) * 0.045, 0), Vector3(0, 0, a), m)
+		"pipe":
+			_mi(cyl(0.018, 0.018, 0.22, 12), metal, Vector3.ZERO, rz, m)
+			for s in [-1.0, 1.0]:
+				_mi(cyl(0.011, 0.011, 0.003, 10), Tex.color_mat(Color(0.05, 0.05, 0.05)), Vector3(s * 0.111, 0, 0), rz, m)
+		"spring":
+			for i in 6:
+				var t2 := TorusMesh.new()
+				t2.inner_radius = 0.02
+				t2.outer_radius = 0.026
+				t2.rings = 14
+				t2.ring_segments = 5
+				_mi(t2, metal, Vector3(0, i * 0.014 - 0.02, 0), Vector3(0.12, 0, 0), m)
+		"watch":
+			var gold := Tex.color_mat(Color(0.95, 0.75, 0.3), {"metallic": 0.95, "roughness": 0.2})
+			_mi(cyl(0.032, 0.032, 0.012, 16), gold, Vector3.ZERO, Vector3(0.5, 0, 0), m)
+			_mi(cyl(0.027, 0.027, 0.014, 16), Tex.color_mat(Color(0.96, 0.94, 0.88)), Vector3.ZERO, Vector3(0.5, 0, 0), m)
+			_mi(box(Vector3(0.022, 0.004, 0.12)), Tex.color_mat(Color(0.35, 0.22, 0.12)), Vector3(0, -0.01, 0.0), Vector3(0.5, 0, 0), m)
+		"helmet":
+			var hs := SphereMesh.new()
+			hs.radius = 0.07
+			hs.height = 0.07
+			hs.is_hemisphere = true
+			hs.radial_segments = 12
+			hs.rings = 5
+			_mi(hs, Tex.mat("rust", Color.WHITE, false, 4.0, {"metallic": 0.4, "roughness": 0.6}), Vector3(0, -0.01, 0), Vector3.ZERO, m)
+			_mi(box(Vector3(0.15, 0.008, 0.03)), metal, Vector3(0, -0.01, -0.06), Vector3.ZERO, m)
+		"armor", "wood_armor":
+			var am: Material = Tex.mat("planks", Color(0.75, 0.58, 0.4), false, 4.0) if id == "wood_armor" else Tex.mat("rust", Color.WHITE, false, 4.0, {"metallic": 0.4, "roughness": 0.6})
+			for i in 3:
+				_mi(box(Vector3(0.14, 0.035, 0.012)), am, Vector3(0, i * 0.038 - 0.02, 0), Vector3(-0.15, 0, 0), m)
+			for x in [-0.045, 0.045]:
+				_mi(box(Vector3(0.014, 0.12, 0.016)), Tex.color_mat(Color(0.3, 0.2, 0.12)), Vector3(x, 0.02, -0.004), Vector3(-0.15, 0, 0), m)
+		"building_plan":
+			var paper := Tex.color_mat(Color(0.2, 0.42, 0.72), {"roughness": 0.8})
+			var ink := Tex.color_mat(Color(0.88, 0.93, 1.0), {"roughness": 0.8})
+			_mi(box(Vector3(0.15, 0.004, 0.11)), paper, Vector3(0, 0, 0), Vector3(-0.35, 0, 0.05), m)
+			for i in 3:
+				_mi(box(Vector3(0.1 - i * 0.02, 0.0045, 0.004)), ink, Vector3(0, 0.0005 + (0.03 - i * 0.025) * sin(0.35), -0.03 + i * 0.025), Vector3(-0.35, 0, 0.05), m)
+			_mi(box(Vector3(0.004, 0.0045, 0.06)), ink, Vector3(-0.04, 0.0005, 0), Vector3(-0.35, 0, 0.05), m)
+			_mi(cyl(0.017, 0.017, 0.16, 12), paper, Vector3(0, 0.025, 0.06), rz, m)
+			_mi(cyl(0.018, 0.018, 0.012, 12), Tex.color_mat(Color(0.75, 0.6, 0.35)), Vector3(0, 0.025, 0.06), rz, m)
+		"door_wood":
+			var dw := Tex.mat("planks", Color(0.62, 0.45, 0.3), false, 6.0)
+			_mi(box(Vector3(0.1, 0.17, 0.012)), dw, Vector3.ZERO, Vector3(0, 0.3, 0), m)
+			for y in [-0.05, 0.05]:
+				_mi(box(Vector3(0.095, 0.012, 0.016)), Tex.color_mat(Color(0.38, 0.27, 0.18)), Vector3(0, y, 0), Vector3(0, 0.3, 0), m)
+		"lock":
+			var lk_brass := Tex.color_mat(Color(0.85, 0.66, 0.3), {"metallic": 0.85, "roughness": 0.3})
+			_mi(box(Vector3(0.06, 0.05, 0.026)), lk_brass, Vector3.ZERO, Vector3.ZERO, m)
+			var sh := TorusMesh.new()
+			sh.inner_radius = 0.016
+			sh.outer_radius = 0.022
+			sh.rings = 16
+			sh.ring_segments = 6
+			_mi(sh, metal, Vector3(0, 0.03, 0), Vector3(PI / 2.0, 0, 0), m)
+			_mi(cyl(0.006, 0.006, 0.004, 8), Tex.color_mat(Color(0.1, 0.1, 0.1)), Vector3(0, -0.005, -0.014), r90, m)
+		"burlap_hood", "burlap_shirt", "burlap_pants":
+			for i in 2:
+				_mi(box(Vector3(0.12, 0.022, 0.09)), canvas, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
+			_mi(box(Vector3(0.12, 0.008, 0.01)), Tex.color_mat(Color(0.5, 0.38, 0.25)), Vector3(0, 0.034, -0.045), Vector3.ZERO, m)
+		_:
+			if it.has("deploy"):
+				var dm := Deploy.model(String(it["deploy"]))
+				dm.scale = Vector3.ONE * 0.16
+				dm.position = Vector3(0, -0.03, 0)
+				m.add_child(dm)
+			else:
+				_mi(box(Vector3(0.08, 0.06, 0.08)), Tex.color_mat(Color(0.7, 0.62, 0.5)), Vector3.ZERO, Vector3(0.3, 0.4, 0), m)
+	for mi in g.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return g
+
+## Ящики/бочки/сумки. Возвращает Node3D (основание в y=0)
+static func crate(kind: String) -> Node3D:
+	var g := Node3D.new()
+	match kind:
+		"wood":
+			_mi(box(Vector3(1.0, 0.7, 0.7)), Tex.mat("crate", Color.WHITE, false, 1.0), Vector3(0, 0.35, 0), Vector3.ZERO, g)
+		"military":
+			_mi(box(Vector3(1.2, 0.55, 0.6)), Tex.mat("military", Color.WHITE, false, 1.0), Vector3(0, 0.275, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(1.22, 0.06, 0.62)), Tex.color_mat(Color(0.17, 0.22, 0.12)), Vector3(0, 0.56, 0), Vector3.ZERO, g)
+		"barrel":
+			_mi(cyl(0.35, 0.35, 0.95, 14), Tex.mat("rust", Color(1, 0.85, 0.75), true, 1.0, {"metallic": 0.3, "roughness": 0.7}), Vector3(0, 0.475, 0), Vector3.ZERO, g)
+			_mi(cyl(0.36, 0.36, 0.05, 14), Tex.color_mat(Color(0.25, 0.25, 0.25)), Vector3(0, 0.2, 0), Vector3.ZERO, g)
+			_mi(cyl(0.36, 0.36, 0.05, 14), Tex.color_mat(Color(0.25, 0.25, 0.25)), Vector3(0, 0.75, 0), Vector3.ZERO, g)
+		"bag":
+			var b := _mi(sphere(0.3, 8, 6), Tex.mat("canvas", Color(0.7, 0.6, 0.4), false, 1.0), Vector3(0, 0.2, 0), Vector3.ZERO, g)
+			b.scale = Vector3(1, 0.7, 1)
+			_mi(cyl(0.06, 0.1, 0.15, 6), Tex.mat("canvas", Color(0.7, 0.6, 0.4), false, 1.0), Vector3(0, 0.42, 0), Vector3.ZERO, g)
+	return g
+
+## Слияние примитивов в один ArrayMesh с несколькими поверхностями. parts: [[mesh, Transform3D, material], ...]
+static func merge(parts: Array) -> ArrayMesh:
+	var by_mat := {}
+	var mats := []
+	for p in parts:
+		var m: Material = p[2]
+		if not by_mat.has(m):
+			by_mat[m] = []
+			mats.append(m)
+		by_mat[m].append(p)
+	var out := ArrayMesh.new()
+	for m in mats:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for p in by_mat[m]:
+			var mesh: Mesh = p[0]
+			st.append_from(mesh, 0, p[1])
+		st.commit(out)
+		out.surface_set_material(out.get_surface_count() - 1, m)
+	return out
+
+## Меш с искажёнными вершинами (для камней и крон)
+static func deformed(mesh: PrimitiveMesh, amount: float, seed_v: int, squash: Vector3 = Vector3.ONE) -> ArrayMesh:
+	var arrays := mesh.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_v
+	noise.frequency = 1.4
+	for i in verts.size():
+		var v := verts[i]
+		var k := 1.0 + noise.get_noise_3dv(v * 1.0) * amount
+		verts[i] = Vector3(v.x * k * squash.x, v.y * k * squash.y, v.z * k * squash.z)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = null
+	arrays[Mesh.ARRAY_TANGENT] = null
+	var tmp := ArrayMesh.new()
+	tmp.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var st := SurfaceTool.new()
+	st.create_from(tmp, 0)
+	st.generate_normals()
+	var out := st.commit()
+	return out
