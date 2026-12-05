@@ -5759,9 +5759,14 @@ func _test_save_load() -> bool:
 		for rid in Crafting.WERE_FREE:
 			if not player.known.has(rid):
 				errs.append("старое сохранение: нет рецепта " + rid)
-		var lpos: Vector3 = (ld["player"] as Dictionary)["pos"]
-		if Vector2(player.position.x - lpos.x, player.position.z - lpos.z).length() > 0.1:
-			errs.append("старое сохранение: позиция %s -> %s" % [lpos, player.position])
+		# сохранение до 0.17 — со старого острова: игрок появляется у обломков корабля, вещи с ним
+		var wr0: Dictionary = world.monuments_of("wreck")[0]
+		var wsp: Vector3 = wr0.get("spawn", Vector3(wr0["x"], 2, wr0["z"]))
+		if Vector2(player.position.x - wsp.x, player.position.z - wsp.z).length() > 0.1:
+			errs.append("старое сохранение: игрок не у обломков корабля: %s" % player.position)
+		var lmain := Inv.to_dict((ld["player"] as Dictionary)["main"])
+		if str(Inv.to_dict(player.main)) != str(lmain):
+			errs.append("старое сохранение: вещи не перенесены: %s -> %s" % [str(lmain), str(Inv.to_dict(player.main))])
 		_log("старое сохранение загружено: %s" % SaveGame.summary(ld))
 		SaveGame.delete_slot(leg)
 		if SaveGame.slot_exists(leg):

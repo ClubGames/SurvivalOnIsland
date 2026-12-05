@@ -414,6 +414,10 @@ static func apply_progress(g, d: Dictionary) -> void:
 		p.sel = int(pd["sel"])
 		p.known = (pd["known"] as Array).duplicate()
 		p.queue = (pd["queue"] as Array).duplicate(true)
+	if int(d.get("version", 1)) < 3:
+		for rid in Crafting.WERE_FREE:
+			if not p.known.has(rid):
+				p.known.append(rid)
 	p.weapon = ""
 	p.held_id = "-"
 	p.changed()
