@@ -39,15 +39,14 @@ func setup_animal(g, sp: String, pos: Vector3, yw: float = INF) -> void:
 	home = position
 	wait_t = randf_range(0.0, 6.0)
 	sound_t = randf_range(5.0, 25.0)
-	# коллизия — лежачая капсула по длине тела
+	# коллизия — коробка по размерам тела, от земли до спины (иначе зверь «тонет» в земле)
 	for c in get_children():
 		if c is CollisionShape3D:
-			var cap := CapsuleShape3D.new()
-			cap.radius = float(spec["r"])
-			cap.height = maxf(float(spec["len"]) + 0.2, cap.radius * 2.0 + 0.05)
-			(c as CollisionShape3D).shape = cap
-			(c as CollisionShape3D).position = Vector3(0, float(spec["h"]) * 0.62, 0.05)
-			(c as CollisionShape3D).rotation = Vector3(PI / 2.0, 0, 0)
+			var bx := BoxShape3D.new()
+			var hh := float(spec["h"])
+			bx.size = Vector3(float(spec["r"]) * 2.0, hh - 0.06, float(spec["len"]) + 0.15)
+			(c as CollisionShape3D).shape = bx
+			(c as CollisionShape3D).position = Vector3(0, hh * 0.5 + 0.04, 0.05)
 
 func head_pos() -> Vector3:
 	return position + Vector3(sin(yaw) * 0.55, float(spec.get("h", 0.8)) + 0.15 + y_offset, cos(yaw) * 0.55)

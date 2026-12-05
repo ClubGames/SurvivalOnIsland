@@ -3091,7 +3091,13 @@ func _test_animals() -> bool:
 		Deploy.set_lit(self, fire, false)
 		player.hp = 100000.0
 		var hp1 := player.hp
-		await _sim(4.0)
+		for k in 4:
+			await _sim(1.0)
+			var info: Array = []
+			for w in pack:
+				if is_instance_valid(w):
+					info.append("%.1fм ц%s т%.0f б%.1f о%s v%.1f" % [w.dist_to(player.position), str(w.target == player), w.alert_t, w.flee_t, str(w._fire_near(player.position, 7.0) != Vector3.INF), w.speed_now])
+			_log("  волки: " + " | ".join(info))
 		_log("костёр потух: здоровье %.0f → %.0f" % [hp1, player.hp])
 		if player.hp >= hp1:
 			errs.append("без огня волки не нападают")
