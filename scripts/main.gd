@@ -803,8 +803,12 @@ func player_melee(def: Dictionary) -> void:
 		bd = d
 	if best:
 		damage_actor(best, def["damage"] * randf_range(0.9, 1.1), player, fwd)
-		if float(def.get("fire", 0.0)) > 0.0 and best is Zombie and net.mode != "client":
-			(best as Zombie).ignite(float(def["fire"]))
+		if float(def.get("fire", 0.0)) > 0.0 and String(best.kind) == "zombie":
+			# поджог считает хозяин: клиент просит его об этом отдельным сообщением
+			if net.mode == "client":
+				net.send_ignite(best, float(def["fire"]))
+			elif best is Zombie:
+				(best as Zombie).ignite(float(def["fire"]))
 		player.vm.hit_kick(1.0)
 		sfx.play("hit")
 		hud.hit_marker(false)
@@ -2359,8 +2363,12 @@ func _test_v9() -> bool:
 		await _shot("43_torch_night")
 		hour = 12.0
 		player.vm.visible = false
-		_look_at(z2.chest_pos())
-		await _frames(12)
+		# громила целиком в кадре: отходим на 6 м
+		var bp2 := z2.position + Vector3(-2.5, 0, 5.6)
+		player.position = Vector3(bp2.x, world.h(bp2.x, bp2.z) + 0.1, bp2.z)
+		player.velocity = Vector3.ZERO
+		_look_at(z2.chest_pos() + Vector3(0, -0.3, 0))
+		await _frames(8)
 		await _shot("44_brute")
 		player.vm.visible = true
 		hour = keep_h
@@ -2379,7 +2387,7 @@ func _test_v9() -> bool:
 	_log("V9 ошибки: " + "; ".join(errs))
 	return false
 
-## v0.10: колючки на стенах (ранят и замедляют), контейнеры разной ценности и вида
+## v0.10–0.11: колючки на земле (ранят и замедляют), контейнеры разной ценности и вида
 static func _loot_value(items: Dictionary) -> float:
 	var v := 0.0
 	for id in items:
@@ -2429,102 +2437,102 @@ func _test_v10() -> bool:
 	for k in Items.CONTAINER_TIERS:
 		if int(kinds.get(String(k), 0)) == 0:
 			errs.append("в монументах нет контейнера " + String(k))
-	# 4. колючки на стене
+	# 4. колючки на земле
 	var spot := _flat_spot(Vector3(150, 0, -150), 320.0)
 	if spot == Vector3.INF:
 		errs.append("нет места для колючек")
 	else:
 		var p := Vector3(spot.x, 0, spot.z)
-		p.y = Building._ground_top(self, p, 0.0)
-		player.give("wood", 2000, true)
-		_bcheck(errs, "foundation", p, 0.0)
-		await get_tree().physics_frame
-		var wp := p + Vector3(0, 0, -1.5)
-		_bcheck(errs, "wall", wp, 0.0)
-		await get_tree().physics_frame
-		await get_tree().physics_frame
-		var wall := _build_at(wp, "wall")
-		# изнутри: призрак ставит колья на сторону игрока
+		p.y = world.h(p.x, p.z)
+		player.give("wood", 4000, true)
+		# призрак: смотрим на землю — колья ложатся туда, поперёк взгляда
 		player.velocity = Vector3.ZERO
-		player.position = p + Vector3(0.3, 0.1, 0.6)
-		_look_at(wp + Vector3(0.3, 1.0, 0))
+		player.position = p + Vector3(0, 0, 4.0)
+		player.position.y = world.h(player.position.x, player.position.z) + 0.05
+		_look_at(p)
 		await get_tree().physics_frame
 		await get_tree().physics_frame
 		var res := Building.find_placement(self, "spikes", player.eye_pos(), player.forward(), player.yaw, 0.0)
-		if not bool(res["ok"]) or (res["pos"] as Vector3).distance_to(wp) > 0.1 or absf(wrapf(float(res["rot"]), -PI, PI)) > 0.1:
-			errs.append("колючки изнутри не ставятся как надо: %s" % str(res))
+		var sp: Vector3 = res["pos"]
+		if not bool(res["ok"]) or Vector2(sp.x - p.x, sp.z - p.z).length() > 0.6 or absf(sp.y - world.h(sp.x, sp.z)) > 0.05:
+			errs.append("колючки не ставятся на землю: %s" % str(res))
 		else:
-			place_build("spikes", res["pos"], float(res["rot"]))
-		# снаружи — через проверку
-		_bcheck(errs, "spikes", wp, PI)
+			place_build("spikes", sp, float(res["rot"]))
 		await get_tree().physics_frame
-		if Building.check(self, "spikes", wp, PI, false) == "":
-			errs.append("вторые колючки на ту же сторону ставятся")
-		var inner: Dictionary = {}
-		var outer: Dictionary = {}
-		for b in builds:
-			if String(b["piece"]) == "spikes":
-				if absf(wrapf(float(b["rot"]), -PI, PI)) < 0.1:
-					inner = b
-				else:
-					outer = b
-		if inner.is_empty() or outer.is_empty():
-			errs.append("колючек не две: внутри %s, снаружи %s" % [not inner.is_empty(), not outer.is_empty()])
+		var sb := _build_at(sp, "spikes")
+		if sb.is_empty():
+			errs.append("колючки на земле не появились")
 		else:
-			if Building.apply_op(self, inner, "rotate", "", net.my_name) == "":
-				errs.append("колючки перевернулись на занятую сторону")
-			if Building.has_tier("spikes") or Building.apply_op(self, outer, "upgrade", "stone", net.my_name) == "":
+			if Building.check(self, "spikes", sp + Vector3(0.4, 0, 0.3), float(sb["rot"]), false) == "":
+				errs.append("колючки ставятся друг в друга")
+			if (sb["node"] as CollisionObject3D).collision_layer != Building.SPIKE_LAYER:
+				errs.append("колючки твёрдые (слой %d)" % (sb["node"] as CollisionObject3D).collision_layer)
+			_look_at(sp + Vector3(0, 0.4, 0))
+			await get_tree().physics_frame
+			await get_tree().physics_frame
+			if not is_same(Building.look_target(self), sb):
+				errs.append("киянка не наводится на колючки")
+			var r0 := float(sb["rot"])
+			if Building.apply_op(self, sb, "rotate", "", net.my_name) != "" or absf(wrapf(float(sb["rot"]) - r0 - PI / 2.0, -PI, PI)) > 0.01:
+				errs.append("колючки не поворачиваются")
+			Building.apply_op(self, sb, "rotate", "", net.my_name)
+			Building.apply_op(self, sb, "rotate", "", net.my_name)
+			Building.apply_op(self, sb, "rotate", "", net.my_name)
+			if Building.has_tier("spikes") or Building.apply_op(self, sb, "upgrade", "stone", net.my_name) == "":
 				errs.append("колючки улучшаются")
-			# мертвец в колючках снаружи и мертвец в стороне
+			# мертвец в кольях и мертвец в стороне
+			var B := Basis(Vector3.UP, float(sb["rot"]))
 			var zin := Zombie.new()
-			var zp := wp + Vector3(0.4, 0, -1.0)
+			var zp := sp + B * Vector3(0.5, 0, 0.6)
 			zin.setup_zombie(self, Vector3(zp.x, world.h(zp.x, zp.z), zp.z), day)
 			var zout := Zombie.new()
-			var zq := wp + Vector3(0.4, 0, -3.5)
+			var zq := sp + B * Vector3(0.3, 0, -3.2)
 			zout.setup_zombie(self, Vector3(zq.x, world.h(zq.x, zq.z), zq.z), day)
 			for zz in [zin, zout]:
 				zz.y_offset = 0.0
 				zz.collision_layer = 2
 				actors.append(zz)
-			player.position = wp + Vector3(0, 0.1, 1.0)
+			player.position = sp + B * Vector3(-0.9, 0, -0.5)
+			player.position.y = world.h(player.position.x, player.position.z) + 0.05
 			var hp_in := zin.hp
 			var hp_out := zout.hp
 			var php := player.hp
-			var ohp := float(outer["hp"])
+			var ohp := float(sb["hp"])
 			Building.tick_spikes(self, Building.SPIKE_TICK)
-			_log("колючки: зомби %.1f → %.1f, в стороне %.1f → %.1f, игрок %.1f → %.1f, прочность %.1f → %.1f" % [hp_in, zin.hp, hp_out, zout.hp, php, player.hp, ohp, float(outer["hp"])])
+			_log("колючки: зомби %.1f → %.1f, в стороне %.1f → %.1f, игрок %.1f → %.1f, прочность %.1f → %.1f" % [hp_in, zin.hp, hp_out, zout.hp, php, player.hp, ohp, float(sb["hp"])])
 			if zin.hp >= hp_in or zin.slow_t <= 0.0:
 				errs.append("колючки не ранят/не замедляют зомби")
 			if zout.hp < hp_out or zout.slow_t > 0.0:
 				errs.append("колючки достают зомби в стороне")
 			if player.hp >= php or player.slow_t <= 0.0:
 				errs.append("колючки не ранят/не замедляют игрока")
-			if float(outer["hp"]) >= ohp:
+			if float(sb["hp"]) >= ohp:
 				errs.append("колючки не изнашиваются")
-			# замедление: скорость в колючках падает
 			zin.mv = Vector3(2.0, 0, 0)
 			zin.slow_t = 0.5
 			zin.physics_step(0.02, 1.0)
 			var v_slow := Vector2(zin.velocity.x, zin.velocity.z).length()
 			if v_slow > 2.0 * Building.SPIKE_SLOW + 0.15:
 				errs.append("зомби в колючках не замедлен: %.2f м/с" % v_slow)
-			# ремонт киянкой
-			var rc := Building.repair_cost(outer, 50.0)
+			var rc := Building.repair_cost(sb, 50.0)
 			if not rc.has("wood"):
 				errs.append("ремонт колючек: %s" % str(rc))
-			Building.apply_op(self, outer, "repair", 1000.0, net.my_name)
-			if absf(float(outer["hp"]) - Building.SPIKES_HP) > 0.1:
+			Building.apply_op(self, sb, "repair", 1000.0, net.my_name)
+			if absf(float(sb["hp"]) - Building.SPIKES_HP) > 0.1:
 				errs.append("колючки не чинятся до %d" % int(Building.SPIKES_HP))
-			# кадр: колючки снаружи и мертвец в них
-			zout.position = wp + Vector3(-0.8, 0, -1.2)
+			# кадр: колючки на земле и мертвец в них
+			zin.position = sp + B * Vector3(-0.3, 0, 0.35)
+			zin.position.y = world.h(zin.position.x, zin.position.z)
+			zin.rotation.y = float(sb["rot"])
+			zout.position = sp + B * Vector3(1.0, 0, -0.5)
 			zout.position.y = world.h(zout.position.x, zout.position.z)
 			var keep_h := hour
 			hour = 11.0
 			player.slow_t = 0.0
-			player.position = wp + Vector3(3.2, 0.0, -4.6)
-			player.position.y = world.h(player.position.x, player.position.z) + 0.1
+			player.position = sp + B * Vector3(3.0, 0, 3.6)
+			player.position.y = world.h(player.position.x, player.position.z) + 0.05
 			player.vm.visible = false
-			_look_at(wp + Vector3(0, 0.6, -0.9))
+			_look_at(sp + Vector3(0, 0.3, 0))
 			await _frames(12)
 			await _shot("45_spikes")
 			player.vm.visible = true
@@ -2533,15 +2541,44 @@ func _test_v10() -> bool:
 				if is_instance_valid(zz):
 					zz.remove()
 			actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
-			# стену снесли — колючки рухнули вместе с ней
-			if not wall.is_empty():
-				build_op(wall, "demolish", "")
-			await get_tree().physics_frame
-			if not _build_at(wp, "spikes").is_empty():
-				errs.append("колючки висят без стены")
-		var f := _build_at(p, "foundation")
+			build_op(sb, "demolish", "")
+		# на стену — нельзя, на фундамент — можно, и без фундамента они падают
+		var fp := p + Vector3(9.0, 0, 0)
+		fp.y = Building._ground_top(self, fp, 0.0)
+		_bcheck(errs, "foundation", fp, 0.0)
+		await get_tree().physics_frame
+		var wp := fp + Vector3(0, 0, -1.5)
+		_bcheck(errs, "wall", wp, 0.0)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		player.position = fp + Vector3(0.3, 0.1, 0.9)
+		_look_at(wp + Vector3(0.3, 1.2, 0))
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var rw := Building.find_placement(self, "spikes", player.eye_pos(), player.forward(), player.yaw, 0.0)
+		if bool(rw["ok"]):
+			errs.append("колючки ставятся на стену: %s" % str(rw))
+		player.position = fp + Vector3(0, 0, 5.0)
+		player.position.y = world.h(player.position.x, player.position.z) + 0.05
+		if Building.check(self, "spikes", fp, 0.0, false) != "":
+			errs.append("колючки не ставятся на фундамент: %s" % Building.check(self, "spikes", fp, 0.0, false))
+		else:
+			place_build("spikes", fp, 0.0)
+		# старые колючки со стены (сохранение 0.10) переезжают на землю перед стеной
+		var old := Building.spawn(self, {"piece": "spikes", "pos": wp, "rot": PI, "hp": 200.0, "old_wall": true})
+		var ob: Vector3 = old["base"]
+		if Vector2(ob.x - wp.x, ob.z - (wp.z - 1.05)).length() > 0.05 or absf(ob.y - world.h(ob.x, ob.z)) > 0.05 or not Building.data_of(old).get("gs", false):
+			errs.append("старые колючки не перенесены: %s" % str(ob))
+		Building.remove(self, old)
+		var wall := _build_at(wp, "wall")
+		if not wall.is_empty():
+			build_op(wall, "demolish", "")
+		var f := _build_at(fp, "foundation")
 		if not f.is_empty():
 			build_op(f, "demolish", "")
+		await get_tree().physics_frame
+		if not _build_at(fp, "spikes").is_empty():
+			errs.append("колючки остались без фундамента")
 		# 5. кадр: все контейнеры в ряд
 		var row: Array = []
 		var specs := [["barrel", 0], ["barrel", 1], ["wood", 0], ["chest", 0], ["military", 0]]
@@ -2568,6 +2605,165 @@ func _test_v10() -> bool:
 		_log("v0.10 (колючки, контейнеры): OK")
 		return true
 	_log("V10 ошибки: " + "; ".join(errs))
+	return false
+
+## Сборка монумента в мире-заглушке (не трогает настоящий остров): [Monuments, PreviewWorld]
+func _stub_monument(t: String, layout: Node, holder: Node3D) -> Array:
+	var w := MonumentScene.PreviewWorld.new()
+	w.root = holder
+	w.rng.seed = 12345   # как preview_seed у сцены: случайные мелочи совпадут
+	var mon := {"type": t, "x": 0.0, "z": 0.0, "rot": 0.0, "baseY": 0.0, "r": 30.0}
+	var m := Monuments.new(w, mon)
+	m.build(layout)
+	return [m, w]
+
+static func _mesh_verts(root: Node) -> int:
+	var n := 0
+	for c in root.get_children():
+		if c is MeshInstance3D and (c as MeshInstance3D).mesh is ArrayMesh:
+			var am := (c as MeshInstance3D).mesh as ArrayMesh
+			for s in am.get_surface_count():
+				n += am.surface_get_array_len(s)
+	return n
+
+## v0.11: сцены монументов для редактора — перенос в сцену, сохранение, правка и сборка по ней
+func _test_v11() -> bool:
+	var errs: Array = []
+	# 1. у каждого монумента есть своя сцена, и пустая сцена ничего не меняет
+	for t in MonumentScene.TYPES:
+		var path: String = MonumentScene.DIR + String(t) + ".tscn"
+		var ps := load(path) as PackedScene
+		if ps == null:
+			errs.append("нет сцены " + path)
+			continue
+		var inst := ps.instantiate()
+		if not (inst is MonumentScene) or String((inst as MonumentScene).monument_type) != String(t):
+			errs.append("сцена %s: не MonumentScene или не тот тип" % path)
+		inst.free()
+	# 2. ящики и фонари в сцену — для всех монументов (так работает кнопка в редакторе)
+	for t in MonumentScene.TYPES:
+		var ms := MonumentScene.new()
+		ms.monument_type = String(t)
+		ms.bake_crates()
+		var cr := ms.get_node_or_null("Crates")
+		var nc := cr.get_child_count() if cr != null else 0
+		if nc == 0:
+			errs.append("%s: ящики не перенеслись в сцену" % t)
+		ms.free()
+	# 3. весь военный блокпост в сцену, правка, сохранение в .tscn и сборка по нему
+	var holder := Node3D.new()
+	holder.position = Vector3(0, -500, 0)
+	game3d.add_child(holder)
+	var ref: Array = _stub_monument("military", null, holder)
+	var rm: Monuments = ref[0]
+	var rw = ref[1]
+	var ref_shapes: int = rm.body.get_child_count()
+	var ref_verts := _mesh_verts(rm.root)
+	var ms2 := MonumentScene.new()
+	ms2.monument_type = "military"
+	ms2.bake_all()
+	var geo := ms2.get_node("Geometry")
+	var crates := ms2.get_node("Crates")
+	_log("сцена монумента: деталей %d, ящиков %d, фонарей %d (в коде: ящиков %d, фонарей %d, коллизий %d, вершин %d)" % [geo.get_child_count(), crates.get_child_count(),
+		ms2.get_node("Lamps").get_child_count(), rw.interactables.size(), rw.lamps.size(), ref_shapes, ref_verts])
+	if crates.get_child_count() != rw.interactables.size():
+		errs.append("ящиков в сцене %d, в коде %d" % [crates.get_child_count(), rw.interactables.size()])
+	if ms2.get_node("Lamps").get_child_count() != rw.lamps.size():
+		errs.append("фонарей в сцене %d, в коде %d" % [ms2.get_node("Lamps").get_child_count(), rw.lamps.size()])
+	# правка: сдвинуть первый ящик, удалить одну твёрдую деталь, добавить свою коробку
+	var c0 := crates.get_child(0) as Node3D
+	c0.position += Vector3(3.0, 0, 0)
+	var removed := ""
+	for g in geo.get_children():
+		if g is MeshInstance3D and g.get_meta("collide", false) and (g as MeshInstance3D).mesh is BoxMesh:
+			removed = String(g.name)
+			geo.remove_child(g)
+			g.free()
+			break
+	var mine := MeshInstance3D.new()
+	mine.name = "MyBox"
+	mine.mesh = Models.box(Vector3(1, 1, 1))
+	mine.position = Vector3(0, 5, 0)
+	ms2.add_child(mine)
+	mine.owner = ms2
+	ms2.strip_materials()
+	var packed := PackedScene.new()
+	var perr := packed.pack(ms2)
+	var path2 := "user://test_monument.tscn"
+	var serr := ResourceSaver.save(packed, path2)
+	var txt := FileAccess.get_file_as_string(path2)
+	_log("сцена монумента сохранена: %d КБ (pack %d, save %d), удалена деталь %s" % [txt.length() / 1024, perr, serr, removed])
+	if perr != OK or serr != OK:
+		errs.append("сцена не сохраняется: %d / %d" % [perr, serr])
+	if txt.contains("Image") or txt.length() > 6 * 1024 * 1024:
+		errs.append("в сцену попали текстуры или она слишком большая (%d КБ)" % (txt.length() / 1024))
+	ms2.free()
+	var loaded := ResourceLoader.load(path2, "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if loaded == null:
+		errs.append("сохранённая сцена не загружается")
+	else:
+		var lay := loaded.instantiate()
+		var got: Array = _stub_monument("military", lay, holder)
+		var bm: Monuments = got[0]
+		var bw = got[1]
+		var shapes: int = bm.body.get_child_count()
+		for e in bm.extra_nodes:
+			if e is StaticBody3D:
+				shapes += (e as Node).get_child_count()
+		var verts := _mesh_verts(bm.root)
+		_log("по сцене: коллизий %d (в коде %d), вершин %d (в коде %d), ящиков %d, фонарей %d, своих узлов %d" % [shapes, ref_shapes, verts, ref_verts, bw.interactables.size(), bw.lamps.size(), bm.extra_nodes.size()])
+		if shapes != ref_shapes - 1:
+			errs.append("коллизий по сцене %d, ожидалось %d" % [shapes, ref_shapes - 1])
+		if verts >= ref_verts or verts < ref_verts * 0.95:
+			errs.append("вершин по сцене %d при %d в коде" % [verts, ref_verts])
+		if bw.interactables.size() != rw.interactables.size() or bw.lamps.size() != rw.lamps.size():
+			errs.append("ящиков/фонарей по сцене %d/%d" % [bw.interactables.size(), bw.lamps.size()])
+		elif ((bw.interactables[0]["pos"] as Vector3) - (rw.interactables[0]["pos"] as Vector3) - Vector3(3, 0, 0)).length() > 0.05:
+			errs.append("сдвинутый ящик не на месте: %s vs %s" % [str(bw.interactables[0]["pos"]), str(rw.interactables[0]["pos"])])
+		if bm.root.get_node_or_null("MyBox") == null:
+			errs.append("своя коробка из сцены не добавилась")
+		# материалы восстановились по метаданным: у слитого меша есть текстуры
+		var textured := 0
+		for c in bm.root.get_children():
+			if c is MeshInstance3D and (c as MeshInstance3D).mesh is ArrayMesh:
+				var am := (c as MeshInstance3D).mesh as ArrayMesh
+				for si in am.get_surface_count():
+					var sm := am.surface_get_material(si) as StandardMaterial3D
+					if sm != null and sm.albedo_texture != null:
+						textured += 1
+		if textured == 0:
+			errs.append("у монумента по сцене пропали текстуры")
+		# игра берёт сцену из scenes/monuments (здесь — подменённую)
+		MonumentScene.set_override("military", loaded)
+		var via := MonumentScene.instance_for("military")
+		if via == null or not MonumentScene.has_part(via, "Geometry"):
+			errs.append("instance_for не видит сцену")
+		if via != null:
+			via.free()
+		MonumentScene.set_override("military", null)
+		lay.free()
+	# 4. предпросмотр, как в редакторе: код строит то, чего нет в сцене
+	var ms3 := MonumentScene.new()
+	ms3.monument_type = "lighthouse"
+	holder.add_child(ms3)
+	ms3.refresh_preview()
+	var pv := ms3.get_node_or_null("_Preview")
+	if pv == null or pv.find_children("*", "MeshInstance3D", true, false).is_empty():
+		errs.append("предпросмотр маяка пуст")
+	ms3.bake_all()
+	ms3.refresh_preview()
+	pv = ms3.get_node_or_null("_Preview")
+	for c in pv.get_children():
+		for mi in c.get_children():
+			if mi is MeshInstance3D and (mi as MeshInstance3D).mesh is ArrayMesh:
+				errs.append("после переноса в сцену предпросмотр дублирует геометрию")
+				break
+	holder.queue_free()
+	await get_tree().process_frame
+	if errs.is_empty():
+		_log("v0.11 (сцены монументов): OK")
+		return true
+	_log("V11 ошибки: " + "; ".join(errs))
 	return false
 
 ## Скриншоты добычи: падающее дерево и мелочь на земле
@@ -2739,6 +2935,18 @@ func _net_shot() -> void:
 	_look_at(c + Vector3(0, -0.2, 0))
 	await _frames(10)
 	await _shot("11_netplayer")
+	# ночью у соседа в руке горящий факел: пламя и свет видны со стороны
+	var keep_h := hour
+	hour = 22.5
+	var nb := made[1] as NetPlayer
+	nb.apply_state(nb.position, nb.rotation.y, 1.5, 1, "torch")
+	for i in 20:
+		nb.net_tick(1.0 / 60.0)
+		await get_tree().process_frame
+	_look_at(nb.chest_pos() + Vector3(0, 0.1, 0))
+	await _frames(10)
+	await _shot("47_net_torch")
+	hour = keep_h
 	for np in made:
 		np.queue_free()
 	player.position = old_pos
@@ -2821,6 +3029,41 @@ func _net_test_client() -> void:
 	_nt_check(host_p != null and host_p.has_state, "хозяин виден как игрок")
 	var pp: Variant = await _nt_ask("puppet_pos")
 	_nt_check(pp is Vector3 and (pp as Vector3).distance_to(player.position) < 3.0, "хозяин видит клиента там, где он стоит (%s)" % str(pp))
+	# факел в руке у гостя: хозяин видит на его кукле пламя и свет
+	var keep_b0 = player.belt[0]
+	var keep_sel := int(player.sel)
+	var keep_p := player.position
+	player.belt[0] = Inv.new_stack("torch", 1)
+	player.sel = 0
+	player.changed()
+	await get_tree().create_timer(1.0).timeout
+	var pt: Variant = await _nt_ask("puppet_torch")
+	_nt_check(String(pt) == "torch|true|true", "хозяин видит факел гостя с огнём и светом (%s)" % str(pt))
+	# удар факелом гостя поджигает мертвеца (поджог считает хозяин)
+	var zid: Variant = await _nt_ask("spawn_zombie")
+	if zid is int and int(zid) >= 0:
+		var zok: bool = await _nt_wait(func(): return net.client_actors.has(int(zid)), 5.0)
+		_nt_check(zok, "мертвец появился у гостя")
+		if zok:
+			var za = net.client_actors[int(zid)]
+			player.position = za.position + Vector3(-1.4, 0.1, 0)
+			player.velocity = Vector3.ZERO
+			_look_at(za.chest_pos())
+			await get_tree().physics_frame
+			player_melee(Items.WEAPONS["torch"])
+			await get_tree().create_timer(0.6).timeout
+			var burn: Variant = await _nt_ask("burning", int(zid))
+			_nt_check(burn == true, "удар факелом гостя поджёг мертвеца у хозяина (%s)" % str(burn))
+			var seen: bool = await _nt_wait(func(): return is_instance_valid(za) and za.burning, 3.0)
+			_nt_check(seen, "гость видит, что мертвец горит")
+		await _nt_ask("remove_actor", int(zid))
+	else:
+		_nt_check(false, "хозяин не создал мертвеца (%s)" % str(zid))
+	player.belt[0] = keep_b0
+	player.sel = keep_sel
+	player.position = keep_p
+	player.velocity = Vector3.ZERO
+	player.changed()
 	# урон NPC
 	var target: Actor = null
 	for a in actors:
@@ -4349,6 +4592,12 @@ func _run_autotest() -> void:
 		_log("V10 FAIL")
 		await _frames(2)
 		get_tree().quit(11)
+		return
+	var v11_ok: bool = await _test_v11()
+	if not v11_ok:
+		_log("V11 FAIL")
+		await _frames(2)
+		get_tree().quit(12)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

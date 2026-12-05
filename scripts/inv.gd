@@ -1,3 +1,4 @@
+@tool
 class_name Inv
 extends RefCounted
 ## Слоты инвентаря в стиле Rust. Слот — null или {"id": String, "n": int[, "mag": int]}.

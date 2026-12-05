@@ -1,3 +1,4 @@
+@tool
 class_name Models
 extends RefCounted
 ## Процедурные модели: оружие, ящики, растительность
@@ -142,7 +143,9 @@ static func weapon(id: String) -> Node3D:
 					var seg_len := Vector2(y1 - y0, z1 - z0).length()
 					var ang: float = atan2(z1 - z0, y1 - y0) * side
 					var r0 := 0.017 - 0.008 * float(i) / n
-					_mi(cyl(r0 - 0.002, r0, seg_len + 0.004, 6), wood, mid, Vector3(ang, 0, 0), g)
+					# плечи плоские и широкие, как у настоящего лука
+					var limb := _mi(cyl(r0 - 0.002, r0, seg_len + 0.004, 6), wood, mid, Vector3(ang, 0, 0), g)
+					limb.scale = Vector3(1.7, 1.0, 0.75)
 				_mi(cyl(0.012, 0.012, 0.03, 6), rope, Vector3(0, side * (L - 0.03), k * 0.9), Vector3.ZERO, g)
 			_mi(cyl(0.022, 0.022, 0.13, 8), wrap, Vector3(0, 0, 0), Vector3.ZERO, g)
 			# тетива
@@ -620,7 +623,7 @@ static func merge(parts: Array) -> ArrayMesh:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		for p in by_mat[m]:
 			var mesh: Mesh = p[0]
-			st.append_from(mesh, 0, p[1])
+			st.append_from(mesh, int(p[4]) if p.size() > 4 else 0, p[1])
 		st.commit(out)
 		out.surface_set_material(out.get_surface_count() - 1, m)
 	return out

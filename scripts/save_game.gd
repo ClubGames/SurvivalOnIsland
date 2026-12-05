@@ -347,6 +347,8 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 		var bdata: Dictionary = (bd as Dictionary).duplicate()
 		if not use_nid:
 			bdata.erase("nid")
+		if String(bdata.get("piece", "")) == "spikes" and not bdata.has("gs"):
+			bdata["old_wall"] = true   # колючки 0.10 висели на стенах
 		Building.spawn(g, bdata)
 
 

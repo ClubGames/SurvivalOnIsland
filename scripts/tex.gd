@@ -1,3 +1,4 @@
+@tool
 class_name Tex
 extends RefCounted
 ## Текстуры и материалы: файлы из assets/textures (если есть), иначе процедурные — генерируются в коде
@@ -301,8 +302,16 @@ static func mat(tex_name: String, color: Color = Color.WHITE, world: bool = true
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 		m.alpha_scissor_threshold = 0.5
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# по этим данным материал восстанавливается в сцене монумента (редактор не сохраняет текстуры в .tscn)
+	m.set_meta("tex", [tex_name, color, world, scale, extra])
 	_mats[key] = m
 	return m
+
+## Материал по данным из метаданных "tex" (см. mat)
+static func from_meta(a: Array) -> StandardMaterial3D:
+	if a.size() < 5:
+		return color_mat(Color.MAGENTA)
+	return mat(String(a[0]), a[1], bool(a[2]), float(a[3]), a[4])
 
 static func color_mat(color: Color, extra: Dictionary = {}) -> StandardMaterial3D:
 	return mat("", color, false, 1.0, extra)

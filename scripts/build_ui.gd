@@ -140,7 +140,7 @@ func _fill_hammer() -> void:
 	else:
 		ham_tiers.add_child(hud._label(("Дверь" if is_door else "Колючки") + " не улучшаются. Ремонт — ЛКМ киянкой.", 15, Hud.C_DIM))
 	if piece == "stairs" or fixed:
-		ham_actions.add_child(hud._button("Перевернуть" if piece == "spikes" else "Повернуть", _do.bind("rotate"), 16))
+		ham_actions.add_child(hud._button("Повернуть", _do.bind("rotate"), 16))
 	var mine: bool = String(b["owner"]) == "" or String(b["owner"]) == String(game.net.my_name)
 	var dem: Button = hud._button("Снести", _do.bind("demolish"), 16)
 	dem.disabled = not mine

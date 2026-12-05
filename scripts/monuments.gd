@@ -1,6 +1,9 @@
+@tool
 class_name Monuments
 extends RefCounted
 ## Сборка монументов из примитивов. Меши каждого монумента сливаются в один ArrayMesh (мало draw calls).
+## Поверх кода монумент можно править в редакторе Godot: сцена scenes/monuments/<тип>.tscn (см. MonumentScene)
+## заменяет геометрию, ящики и лампы из кода своими и добавляет любые свои узлы.
 
 var world  # World
 var mon: Dictionary
@@ -9,6 +12,16 @@ var body: StaticBody3D
 var parts: Array = []        # [mesh, Transform3D, material]
 var xf_stack: Array[Transform3D] = []
 var xf := Transform3D.IDENTITY
+# правка монумента в редакторе (MonumentScene): что из кода пропустить, потому что оно есть в сцене
+var skip_geometry := false
+var skip_crates := false
+var skip_lamps := false
+var preview := false          # предпросмотр в редакторе: без лута и мира
+var crate_specs: Array = []   # [вид, Transform3D в координатах монумента, opts] — для переноса в сцену
+var lamp_specs: Array = []    # [позиция, радиус, цвет, яркость]
+var shape_specs: Array = []   # отдельные невидимые коллизии: [Shape3D, Transform3D]
+var lamp_nodes: Array = []
+var extra_nodes: Array = []   # узлы, добавленные из сцены монумента
 
 static var _box_cache := {}
 static var _cyl_cache := {}
@@ -103,15 +116,25 @@ static func box_mesh(size: Vector3) -> BoxMesh:
 func box(w: float, hh: float, d: float, lx: float, ly: float, lz: float, m: Material, o: Dictionary = {}) -> void:
 	var rot := Vector3(o.get("rx", 0.0), o.get("ry", 0.0), o.get("rz", 0.0))
 	var t := xf * Transform3D(Basis.from_euler(rot), Vector3(lx, ly + hh / 2.0, lz))
-	parts.append([box_mesh(Vector3(w, hh, d)), t, m])
 	var collide: bool = o.get("collide", (rot.x == 0.0 and rot.z == 0.0) or o.get("force_collide", false))
+	# 4-й элемент — твёрдая ли деталь (при переносе в сцену коллизия строится по ней самой)
+	parts.append([box_mesh(Vector3(w, hh, d)), t, m, collide])
 	if collide:
-		_box_shape(Vector3(w, hh, d), t)
+		var sh := BoxShape3D.new()
+		sh.size = Vector3(w, hh, d)
+		_add_shape(sh, t)
 
+## Отдельная невидимая коробка-коллизия
 func _box_shape(size: Vector3, t: Transform3D) -> void:
-	var cs := CollisionShape3D.new()
 	var sh := BoxShape3D.new()
 	sh.size = size
+	shape_specs.append([sh, t])
+	_add_shape(sh, t)
+
+func _add_shape(sh: Shape3D, t: Transform3D) -> void:
+	if skip_geometry:
+		return
+	var cs := CollisionShape3D.new()
 	cs.shape = sh
 	cs.transform = t
 	body.add_child(cs)
@@ -128,19 +151,16 @@ func cyl(rt: float, rb: float, hh: float, lx: float, ly: float, lz: float, m: Ma
 	var t := xf * Transform3D(Basis.from_euler(rot), Vector3(lx, ly + hh / 2.0, lz))
 	if o.has("center"):
 		t = xf * Transform3D(Basis.from_euler(rot), o["center"])
-	parts.append([_cyl_cache[k], t, m])
 	var collide: bool = o.get("collide", rot.x == 0.0 and rot.z == 0.0)
+	parts.append([_cyl_cache[k], t, m, collide])
 	if collide:
-		var cs := CollisionShape3D.new()
 		var sh := CylinderShape3D.new()
 		sh.radius = maxf(rt, rb)
 		sh.height = hh
-		cs.shape = sh
-		cs.transform = t
-		body.add_child(cs)
+		_add_shape(sh, t)
 
 func mesh_part(mesh: Mesh, t: Transform3D, m: Material) -> void:
-	parts.append([mesh, xf * t, m])
+	parts.append([mesh, xf * t, m, false])
 
 ## Стена вдоль X длиной L с проёмом посередине
 func wall_x(L: float, hh: float, t: float, lx: float, ly: float, lz: float, m: Material, gap: float = 0.0, gap_h: float = 2.3) -> void:
@@ -180,15 +200,31 @@ static func crate_size(kind: String) -> Vector3:
 ## Ящик с лутом (интерактивный объект)
 func crate(kind: String, lx: float, lz: float, ly: float = 0.0, ry: float = 0.0, opts: Dictionary = {}) -> Dictionary:
 	var t := xf * Transform3D(Basis.from_euler(Vector3(0, ry, 0)), Vector3(lx, ly, lz))
+	crate_specs.append([kind, t, opts])
+	if skip_crates:
+		return {}
+	return crate_at(kind, t, opts)
+
+## Контейнер в точке t (координаты монумента)
+func crate_at(kind: String, t: Transform3D, opts: Dictionary = {}) -> Dictionary:
 	# вариант модели (деревянная бочка или ржавая железная) — от места, чтобы у всех игроков совпадал
 	var wp: Vector3 = root.transform * t.origin
 	var node := Models.crate(kind, absi(int(wp.x * 7.0) + int(wp.z * 13.0)) % 2)
 	node.transform = t
 	root.add_child(node)
+	if preview:
+		return {}
 	var size := crate_size(kind)
 	var hh := size.y
-	_box_shape(size, t * Transform3D(Basis.IDENTITY, Vector3(0, hh / 2.0, 0)))
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = size
+	cs.shape = sh
+	cs.transform = t * Transform3D(Basis.IDENTITY, Vector3(0, hh / 2.0, 0))
+	body.add_child(cs)
 	var loot_kind: String = opts.get("loot", kind)
+	if loot_kind == "":
+		loot_kind = kind
 	var gpos: Vector3 = root.transform * (t * Vector3(0, hh * 0.6, 0))
 	var cont := {
 		"type": "container", "kind": loot_kind, "name": CRATE_NAMES.get(loot_kind, "Ящик"), "node": node,
@@ -468,19 +504,28 @@ func torch_post(lx: float, lz: float) -> void:
 	lamp(lx, 2.5, lz, 8.0, Color(1.0, 0.55, 0.25))
 
 func lamp(lx: float, ly: float, lz: float, rng_v: float, c: Color = Color(1.0, 0.8, 0.55)) -> void:
+	var lp := xf * Vector3(lx, ly, lz)
+	lamp_specs.append([lp, rng_v, c, 1.4])
+	if skip_lamps:
+		return
+	lamp_at(lp, rng_v, c, 1.4)
+
+## Ночной фонарь в точке lp (координаты монумента)
+func lamp_at(lp: Vector3, rng_v: float, c: Color, energy: float) -> void:
 	var l := OmniLight3D.new()
 	l.light_color = c
 	l.omni_range = rng_v
 	l.omni_attenuation = 1.3
-	l.light_energy = 1.4
+	l.light_energy = energy
 	l.shadow_enabled = false
 	l.distance_fade_enabled = true
 	l.distance_fade_begin = 70.0
 	l.distance_fade_length = 20.0
-	l.visible = false
-	l.position = xf * Vector3(lx, ly, lz)
+	l.visible = preview
+	l.position = lp
 	root.add_child(l)
 	world.lamps.append(l)
+	lamp_nodes.append(l)
 
 ## Забор из столбов и двух жердей между точками
 func fence(x0: float, z0: float, x1: float, z1: float, m: Material, hh: float = 1.1) -> void:
@@ -605,7 +650,33 @@ func smolder(lx: float, lz: float) -> void:
 	world.fires.append(wpos(lx, 0, lz))
 
 # =================== Конкретные монументы ===================
-func build() -> void:
+## Имя сцены монумента: тип, а рыбацкая деревня — отдельно от обычной
+static func scene_key(m: Dictionary) -> String:
+	if String(m["type"]) == "village" and m.get("fishing", false):
+		return "fishing_village"
+	return String(m["type"])
+
+## layout — сцена монумента (MonumentScene); null — взять из scenes/monuments, если она там есть
+func build(layout: Node = null) -> void:
+	var own := false
+	if layout == null and not preview and String(mon["type"]) != "loose":
+		layout = MonumentScene.instance_for(scene_key(mon))
+		own = layout != null
+	if layout != null:
+		skip_geometry = MonumentScene.has_part(layout, "Geometry")
+		skip_crates = MonumentScene.has_part(layout, "Crates")
+		skip_lamps = MonumentScene.has_part(layout, "Lamps")
+	_build_code()
+	if layout != null:
+		if skip_geometry:
+			parts.clear()
+		if not preview:
+			MonumentScene.apply(self, layout)
+		if own:
+			layout.free()
+	finish()
+
+func _build_code() -> void:
 	match String(mon["type"]):
 		"wreck": _wreck()
 		"lighthouse": _lighthouse()
@@ -616,7 +687,6 @@ func build() -> void:
 		"bandit_base": _bandit_base()
 		"village": _village()
 		"loose": crate(mon["kind"], 0, 0)
-	finish()
 
 func _wreck() -> void:
 	label("Обломки корабля")

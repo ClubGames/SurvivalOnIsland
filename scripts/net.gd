@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 5   # 5 — колючки на стенах, сундуки
+const PROTO := 6   # 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -691,6 +691,20 @@ func c_hit_actor(id: int, amount: float, dir: Vector3) -> void:
 				game.damage_actor(a, amount, src, dir)
 			return
 
+## Клиент поджёг зомби факелом — горит он у хозяина (а флаг «горит» приходит всем в снимках)
+func send_ignite(a: Actor, t: float) -> void:
+	rpc_id(1, "c_ignite", int(a.id), t)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_ignite(id: int, t: float) -> void:
+	if mode != "host":
+		return
+	for a in game.actors:
+		if is_instance_valid(a) and int(a.id) == id:
+			if a.alive and not a.removed and a is Zombie:
+				(a as Zombie).ignite(clampf(t, 0.0, 6.0))
+			return
+
 # ================= объекты мира =================
 static func obj_state(it: Dictionary) -> Dictionary:
 	var st := {}
@@ -1140,6 +1154,40 @@ func c_test(what: String, arg: int) -> void:
 		"puppet_pos":
 			var pq = puppets.get(s)
 			res = pq.position if pq != null and is_instance_valid(pq) else Vector3.INF
+		"puppet_torch":
+			# что у гостя в руке, как его видит хозяин: "оружие|пламя видно|свет включён"
+			var pt = puppets.get(s)
+			res = "нет"
+			if pt != null and is_instance_valid(pt):
+				var wn: Node3D = pt.model.weapon
+				var fl: Node3D = wn.get_node_or_null("Flame") if wn != null else null
+				var li: OmniLight3D = wn.get_node_or_null("Light") if wn != null else null
+				res = "%s|%s|%s" % [String(pt.weapon_id), fl != null and fl.is_visible_in_tree(), li != null and li.is_visible_in_tree() and li.light_energy > 0.1]
+		"spawn_zombie":
+			# мертвец в паре метров перед гостем
+			var pz = puppets.get(s)
+			res = -1
+			if pz != null and is_instance_valid(pz):
+				var zp: Vector3 = pz.position + Vector3(2.0, 0, 0)
+				var z := Zombie.new()
+				z.setup_zombie(game, Vector3(zp.x, game.world.h(zp.x, zp.z), zp.z), int(game.day))
+				z.state = "hunt"
+				z.y_offset = 0.0
+				z.collision_layer = 2
+				z.damage = 0.0
+				game.actors.append(z)
+				res = int(z.id)
+		"remove_actor":
+			res = false
+			for a in game.actors:
+				if is_instance_valid(a) and int(a.id) == arg:
+					a.remove()
+					res = true
+		"burning":
+			res = false
+			for a in game.actors:
+				if is_instance_valid(a) and int(a.id) == arg:
+					res = bool(a.burning)
 	rpc_id(s, "h_test", what, res)
 
 @rpc("authority", "call_remote", "reliable")

@@ -196,6 +196,16 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 				arm_l.rotation = Vector3(-1.3, 0, -0.5)
 			else:
 				arm_r.rotation = Vector3(sw * 0.8 - attack * 2.2, 0, -0.05)
+	# факел: пламя всегда тянется вверх, дрожит, свет мерцает (как у факела в своих руках)
+	if weapon_name == "torch" and weapon != null and weapon.is_inside_tree():
+		var tm := Time.get_ticks_msec() / 1000.0 + float(get_instance_id() % 100)
+		var fl := weapon.get_node_or_null("Flame") as Node3D
+		if fl != null:
+			var fs := Vector3(1.0 + sin(tm * 17.0) * 0.08, 1.0 + sin(tm * 11.0 + 1.3) * 0.16 + sin(tm * 23.0) * 0.06, 1.0 + cos(tm * 15.0) * 0.08) * 1.35
+			fl.global_basis = Basis.from_scale(fs)
+		var li := weapon.get_node_or_null("Light") as OmniLight3D
+		if li != null:
+			li.light_energy = 1.6 + sin(tm * 9.0) * 0.18 + sin(tm * 23.0 + 0.7) * 0.12
 	# лук: при прицеливании древко вертикально, в опущенной руке — вдоль руки
 	if weapon_name == "bow" and weapon != null:
 		weapon.rotation.x = -PI / 2.0 if aim and pose == "normal" else 0.0

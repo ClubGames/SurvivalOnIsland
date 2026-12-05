@@ -931,7 +931,7 @@ func update(dt: float, elapsed: float, daylight: float, authority: bool = true) 
 		(b["glass"] as StandardMaterial3D).emission_energy_multiplier = 0.3 + night * 2.5
 	var lamp_on := night > 0.35
 	for l in lamps:
-		(l as OmniLight3D).visible = lamp_on
+		(l as Node3D).visible = lamp_on
 	for l in blinkers:
 		(l as Node3D).visible = sin(elapsed * 3.0) > 0.0
 

@@ -21,7 +21,7 @@ const SIEGE := {"twig": 1.0, "wood": 0.12, "stone": 0.012, "metal": 0.005}
 const DOOR_SIEGE := 0.1
 const BRUTE_SIEGE := 7.0
 const DOOR_REPAIR := {"wood": 150}
-## Колючки: ряд заострённых кольев перед стеной. Ранят и замедляют всех, кто в них зашёл, и понемногу
+## Колючки: рама с заострёнными кольями на земле. Ранят и замедляют всех, кто в них зашёл, и понемногу
 ## изнашиваются сами. Не улучшаются; чинятся киянкой.
 const SPIKES_HP := 300.0
 const SPIKES_ARMOR := 0.5
@@ -32,6 +32,9 @@ const SPIKE_DPS_PLAYER := 5.0   # урон в секунду игроку (до 
 const SPIKE_SLOW := 0.4         # во сколько раз падает скорость в колючках
 const SPIKE_WEAR := 2.0         # износ колючек в секунду, пока об них кто-то ранится
 const SPIKE_TICK := 0.5
+const SPIKE_LAYER := 8          # слой физики колючек: сквозь них ходят, но молоток и пули по ним попадают
+const SPIKE_W := 1.55           # полуширина зоны кольев (вдоль рамы)
+const SPIKE_D := 1.0            # полуглубина зоны кольев (поперёк рамы)
 
 const PIECES := {
 	"foundation": {"name": "Фундамент", "icon": "b_foundation", "k": 1.0, "desc": "Основа дома. Ставится на землю, следующие фундаменты прилипают к соседним."},
@@ -130,8 +133,11 @@ static func pay(p, c: Dictionary) -> void:
 	p.changed()
 
 static func data_of(b: Dictionary) -> Dictionary:
-	return {"nid": int(b["nid"]), "piece": String(b["piece"]), "tier": String(b["tier"]), "pos": b["base"], "rot": float(b["rot"]),
+	var d := {"nid": int(b["nid"]), "piece": String(b["piece"]), "tier": String(b["tier"]), "pos": b["base"], "rot": float(b["rot"]),
 		"hp": float(b["hp"]), "owner": String(b["owner"]), "lock": String(b["lock"]), "open": bool(b["open"])}
+	if String(b["piece"]) == "spikes":
+		d["gs"] = true   # колючки на земле (0.11+)
+	return d
 
 static func find(g, nid: int) -> Dictionary:
 	for b in g.builds:
@@ -186,9 +192,8 @@ static func boxes(piece: String) -> Array:
 		"door":
 			return [[Vector3(0.58, 1.1, 0), Vector3(1.16, 2.16, 0.08), 0.0]]
 		"spikes":
-			# твёрдая только низкая обвязка у стены (ниже пояса): колья пропускают внутрь, там и ранят,
-			# а луч мертвеца на высоте 1 м проходит поверх и упирается в саму стену
-			return [[Vector3(0, 0.42, 0.24), Vector3(2.9, 0.84, 0.18), 0.0]]
+			# коробка только для наведения молотком (слой SPIKE_LAYER): сквозь колья можно пройти — и пораниться
+			return [[Vector3(0, 0.42, 0), Vector3(3.0, 0.84, 1.9), 0.0]]
 	return []
 
 static func tier_mat(tier: String) -> Material:
@@ -270,40 +275,47 @@ static func _cyl(parent: Node3D, rt: float, rb: float, h: float, pos: Vector3, r
 	parent.add_child(mi)
 	return mi
 
-## Колючки: две жерди вдоль стены на стойках и два ряда заострённых кольев наружу (+Z),
-## нижний ряд смотрит вверх, верхний — почти прямо; на жердях — верёвочные обвязки
+## Колючки на земле: рама из двух брёвен вдоль X и трёх поперечин, от брёвен веером наружу
+## торчат два ряда заострённых кольев (вперёд и назад), между ними — короткие колья торчком
 static func _spikes_model(g: Node3D, ghost: Material) -> void:
-	var bark: Material = ghost if ghost != null else Tex.mat("bark", Color(0.62, 0.47, 0.32), true, 0.8)
-	var stake: Material = ghost if ghost != null else Tex.mat("bark", Color(0.85, 0.7, 0.5), true, 1.2)
-	var tip: Material = ghost if ghost != null else Tex.color_mat(Color(0.93, 0.83, 0.62), {"roughness": 0.9})
-	for y in [0.28, 0.78]:
-		_cyl(g, 0.07, 0.07, 2.95, Vector3(0, y, 0.24), Vector3(0, 0, PI / 2.0), bark, 8)
-	for x in [-1.38, 0.0, 1.38]:
-		_cyl(g, 0.06, 0.07, 0.9, Vector3(x, 0.45, 0.22), Vector3.ZERO, bark, 6)
-	for row in 2:
-		var y0 := 0.28 if row == 0 else 0.78
-		var el := 0.42 if row == 0 else 0.12   # подъём кола над горизонтом
-		var ln := 1.65 if row == 0 else 1.3
-		var n := 7 if row == 0 else 6
-		for i in n:
-			var x := -1.32 + i * (2.64 / float(n - 1)) if row == 0 else -1.1 + i * 0.44
-			var wob := sin(i * 2.3 + row) * 0.07
-			var d := Vector3(wob, sin(el), cos(el)).normalized()
-			var c := Vector3(x, y0, 0.26) + d * (ln * 0.5)
-			# цилиндр вдоль Y поворачиваем к направлению d: сперва наклон вперёд, потом рыскание
-			var rx := PI / 2.0 - asin(d.y)
-			var ry := atan2(d.x, d.z)
-			var mi := _cyl(g, 0.012, 0.065, ln, c, Vector3.ZERO, stake, 6)
-			mi.basis = Basis(Vector3.UP, ry) * Basis(Vector3.RIGHT, rx)
+	var bark: Material = ghost if ghost != null else Tex.mat("bark", Color(0.72, 0.56, 0.4), true, 0.8)
+	var stake: Material = ghost if ghost != null else Tex.mat("bark", Color(0.95, 0.8, 0.6), true, 1.2)
+	var tip: Material = ghost if ghost != null else Tex.color_mat(Color(1.0, 0.92, 0.74), {"roughness": 0.85})
+	for z in [-0.42, 0.42]:
+		_cyl(g, 0.085, 0.085, 3.0, Vector3(0, 0.085, z), Vector3(0, 0, PI / 2.0), bark, 8)
+	for x in [-1.32, 0.0, 1.32]:
+		_cyl(g, 0.07, 0.07, 1.25, Vector3(x, 0.2, 0), Vector3(PI / 2.0, 0, 0), bark, 7)
+	for side in [-1.0, 1.0]:
+		for i in 7:
+			var x := -1.32 + i * 0.44
+			var wob := sin(i * 2.3 + side) * 0.08
+			var el := 0.95 + cos(i * 1.7) * 0.08       # подъём кола над землёй
+			var ln := 0.95 + sin(i * 3.1 + side) * 0.08
+			var d := Vector3(wob, sin(el), side * cos(el)).normalized()
+			var root := Vector3(x, 0.12, side * 0.42)
+			var mi := _cyl(g, 0.012, 0.06, ln, root + d * (ln * 0.5), Vector3.ZERO, stake, 6)
+			mi.basis = _dir_basis(d)
 			if ghost == null:
-				# светлый обтёсанный кончик
-				var t := _cyl(g, 0.004, 0.03, 0.28, Vector3(x, y0, 0.26) + d * (ln - 0.12), Vector3.ZERO, tip, 6)
+				var t := _cyl(g, 0.004, 0.028, 0.24, root + d * (ln - 0.1), Vector3.ZERO, tip, 6)
 				t.basis = mi.basis
+	for i in 6:
+		var x2 := -1.1 + i * 0.44
+		var d2 := Vector3(sin(i * 1.9) * 0.15, 1.0, cos(i * 2.7) * 0.15).normalized()
+		var r2 := Vector3(x2, 0.15, 0)
+		var m2 := _cyl(g, 0.01, 0.05, 0.62, r2 + d2 * 0.31, Vector3.ZERO, stake, 6)
+		m2.basis = _dir_basis(d2)
+		if ghost == null:
+			var t2 := _cyl(g, 0.004, 0.024, 0.2, r2 + d2 * 0.54, Vector3.ZERO, tip, 6)
+			t2.basis = m2.basis
 	if ghost == null:
-		var rope := Tex.color_mat(Color(0.7, 0.58, 0.4), {"roughness": 1.0})
-		for x in [-1.38, 0.0, 1.38]:
-			for y in [0.28, 0.78]:
-				_box(g, Vector3(0.17, 0.1, 0.17), Vector3(x, y, 0.23), 0.0, rope)
+		var rope := Tex.color_mat(Color(0.78, 0.66, 0.46), {"roughness": 1.0})
+		for x in [-1.32, 0.0, 1.32]:
+			for z in [-0.42, 0.42]:
+				_box(g, Vector3(0.2, 0.2, 0.2), Vector3(x, 0.13, z), 0.0, rope)
+
+## Поворот цилиндра (ось Y) вдоль направления d: сперва наклон вперёд, потом рыскание
+static func _dir_basis(d: Vector3) -> Basis:
+	return Basis(Vector3.UP, atan2(d.x, d.z)) * Basis(Vector3.RIGHT, PI / 2.0 - asin(clampf(d.y, -1.0, 1.0)))
 
 ## Окантовка: столбы по краям стен, рамы проёмов, бортик фундамента
 static func _trim(g: Node3D, piece: String, tm: Material) -> void:
@@ -334,6 +346,12 @@ static func spawn(g, d: Dictionary) -> Dictionary:
 	var base: Vector3 = d["pos"]
 	if piece == "spikes":
 		tier = "wood"
+		if d.get("old_wall", false):
+			# колючки из сохранений 0.10 висели на стене кольями наружу — переносим их на землю перед стеной
+			var rr := float(d.get("rot", 0.0))
+			base = base + Basis(Vector3.UP, rr) * Vector3(0, 0, 1.05)
+			if g.world != null:
+				base.y = float(g.world.h(base.x, base.z))
 	var b := {"type": "door" if piece == "door" else "build", "piece": piece, "tier": tier, "base": base, "rot": float(d.get("rot", 0.0)),
 		"hp": float(d.get("hp", max_hp(piece, tier))), "owner": String(d.get("owner", "")), "lock": String(d.get("lock", "")),
 		"open": bool(d.get("open", false)), "name": String(PIECES[piece]["name"])}
@@ -342,7 +360,7 @@ static func spawn(g, d: Dictionary) -> Dictionary:
 	if nid >= int(g.next_nid):
 		g.next_nid = nid
 	var body := StaticBody3D.new()
-	body.collision_layer = 1
+	body.collision_layer = SPIKE_LAYER if piece == "spikes" else 1
 	body.collision_mask = 0
 	for bx in boxes(piece):
 		var cs := CollisionShape3D.new()
@@ -449,7 +467,8 @@ static func supporters(piece: String, pos: Vector3, pool: Array) -> Array:
 				if op == "doorway" and q.distance_to(pos) < 0.4:
 					out.append(o)
 			"spikes":
-				if (op == "wall" or op == "window") and q.distance_to(pos) < 0.4:
+				# на земле опора не нужна; на фундаменте или перекрытии — держатся на нём
+				if is_cell(op) and absf(q.y - pos.y) < 0.3 and Vector2(q.x - pos.x, q.z - pos.z).length() < 2.2:
 					out.append(o)
 	return out
 
@@ -465,6 +484,10 @@ static func unsupported(g) -> Array:
 		for b in g.builds:
 			var id := int(b["nid"])
 			if ok.has(id):
+				continue
+			if String(b["piece"]) == "spikes" and _on_ground(g, b["base"]):
+				ok[id] = true
+				changed = true
 				continue
 			for s in supporters(String(b["piece"]), b["base"], near(g, b["base"], 4.5)):
 				if ok.has(int(s["nid"])):
@@ -505,16 +528,10 @@ static func _sockets(piece: String, b: Dictionary, yaw: float, eye: Vector3) -> 
 				var dr := float(b["rot"])
 				var to := eye - (b["base"] as Vector3)
 				return [[b["base"], dr if to.dot(Vector3(sin(dr), 0, cos(dr))) >= 0.0 else dr + PI]]
-		"spikes":
-			# колья — на ту сторону стены, где стоит игрок
-			if bp == "wall" or bp == "window":
-				var sr := float(b["rot"])
-				var to2 := eye - (b["base"] as Vector3)
-				return [[b["base"], sr if to2.dot(Vector3(sin(sr), 0, cos(sr))) >= 0.0 else sr + PI]]
 	return []
 
 static func _socket_dist(piece: String, pos: Vector3, aim: Vector3) -> float:
-	if is_edge(piece) or piece == "spikes":
+	if is_edge(piece):
 		return aim.distance_to(Vector3(pos.x, clampf(aim.y, pos.y, pos.y + H), pos.z))
 	if piece == "door":
 		return aim.distance_to(pos + Vector3(0, 1.1, 0))
@@ -531,6 +548,8 @@ static func _snap_lim(piece: String) -> float:
 static func find_placement(g, piece: String, eye: Vector3, fwd: Vector3, yaw: float, prot: float) -> Dictionary:
 	var r: Dictionary = g._ray(eye, eye + fwd * 6.0, 1)
 	var aim: Vector3 = r["position"] if not r.is_empty() else eye + fwd * 4.0
+	if piece == "spikes":
+		return _place_spikes(g, r, aim, yaw + prot)
 	var best: Array = []
 	var bd := _snap_lim(piece)
 	for b in near(g, aim, 9.0):
@@ -551,10 +570,53 @@ static func find_placement(g, piece: String, eye: Vector3, fwd: Vector3, yaw: fl
 			return {"ok": false, "pos": aim, "rot": rot, "why": "Наведите на землю"}
 		pos.y = _ground_top(g, aim, rot)
 	else:
-		var need := "Нужна стена или оконный проём" if piece == "spikes" else "Нужен дверной проём" if piece == "door" else ("Нужен фундамент или перекрытие" if piece == "stairs" else "Нужен фундамент рядом")
+		var need := "Нужен дверной проём" if piece == "door" else ("Нужен фундамент или перекрытие" if piece == "stairs" else "Нужен фундамент рядом")
 		return {"ok": false, "pos": aim, "rot": rot, "why": need}
 	var why := check(g, piece, pos, rot, true)
 	return {"ok": why == "", "pos": pos, "rot": wrapf(rot, -PI, PI), "why": why}
+
+## Колючки ставятся на землю (или на пол дома) перед игроком, длинной стороной поперёк взгляда
+static func _place_spikes(g, r: Dictionary, aim: Vector3, rot: float) -> Dictionary:
+	var fail := {"ok": false, "pos": aim, "rot": wrapf(rot, -PI, PI), "why": "Наведите на землю"}
+	if r.is_empty() or (r["normal"] as Vector3).y < 0.55:
+		return fail
+	var pos := aim
+	var col = r["collider"]
+	if col is Node and (col as Node).has_meta("build"):
+		var cb: Dictionary = (col as Node).get_meta("build")
+		if not is_cell(String(cb["piece"])):
+			fail["why"] = "Колючки ставятся на землю или на пол"
+			return fail
+		pos.y = (cb["base"] as Vector3).y
+	elif absf(aim.y - float(g.world.h(aim.x, aim.z))) > 0.45:
+		return fail
+	else:
+		pos.y = float(g.world.h(aim.x, aim.z))
+	var why := check(g, "spikes", pos, rot, true)
+	return {"ok": why == "", "pos": pos, "rot": wrapf(rot, -PI, PI), "why": why}
+
+## Стоят ли колючки прямо на земле (не на постройке)
+static func _on_ground(g, pos: Vector3) -> bool:
+	# на землю колючки встают ровно по высоте рельефа, а верх фундамента всегда выше хотя бы на 0,15 м
+	return g.world != null and absf(pos.y - float(g.world.h(pos.x, pos.z))) < 0.08
+
+## Почему нельзя поставить колючки на землю здесь (пусто — можно)
+static func _spikes_err(g, pos: Vector3, rot: float) -> String:
+	var B := Basis(Vector3.UP, rot)
+	var hmin := INF
+	var hmax := -INF
+	for o in [Vector3.ZERO, Vector3(1.4, 0, 0), Vector3(-1.4, 0, 0), Vector3(0, 0, 0.8), Vector3(0, 0, -0.8)]:
+		var q: Vector3 = pos + B * o
+		var hh: float = g.world.h(q.x, q.z)
+		hmin = minf(hmin, hh)
+		hmax = maxf(hmax, hh)
+	if hmin < -0.4:
+		return "В воде колючки не поставить"
+	if hmax - hmin > 1.1:
+		return "Слишком круто"
+	if not (g.world.near_monument(pos.x, pos.z, 6.0) as Dictionary).is_empty():
+		return "У монумента строить нельзя"
+	return ""
 
 static func _samples(pos: Vector3, rot: float) -> Array:
 	var B := Basis(Vector3.UP, rot)
@@ -598,8 +660,8 @@ static func check(g, piece: String, pos: Vector3, rot: float, local: bool) -> St
 			if bp == "door" and dq < 0.4:
 				return "Дверь уже стоит"
 		elif piece == "spikes":
-			if bp == "spikes" and dq < 0.4 and absf(wrapf(rot - float(b["rot"]), -PI, PI)) < 0.5:
-				return "Колючки уже стоят"
+			if bp == "spikes" and Vector2(q.x - pos.x, q.z - pos.z).length() < 1.5 and absf(q.y - pos.y) < 1.0:
+				return "Здесь уже стоят колючки"
 		elif is_cell(piece):
 			if is_cell(bp) and absf(q.y - pos.y) < 1.0 and Vector2(q.x - pos.x, q.z - pos.z).length() < 2.6:
 				return "Место занято"
@@ -617,9 +679,16 @@ static func check(g, piece: String, pos: Vector3, rot: float, local: bool) -> St
 		var te := _terrain_err(g, pos, rot)
 		if te != "":
 			return te
+	elif piece == "spikes":
+		if _on_ground(g, pos):
+			var se := _spikes_err(g, pos, rot)
+			if se != "":
+				return se
+		elif supporters(piece, pos, pool).is_empty():
+			return "Нет опоры"
 	elif supporters(piece, pos, pool).is_empty():
 		return "Нет опоры"
-	if local and not is_item_piece(piece):
+	if local and (not is_item_piece(piece) or piece == "spikes"):
 		var be := _blocker(g, piece, pos, rot)
 		if be != "":
 			return "Мешает " + be
@@ -720,7 +789,7 @@ static func try_place(p) -> void:
 ## Деталь, на которую смотрит игрок (до 4 м)
 static func look_target(g) -> Dictionary:
 	var eye: Vector3 = g.player.eye_pos()
-	var r: Dictionary = g._ray(eye, eye + g.player.forward() * 4.0, 1)
+	var r: Dictionary = g._ray(eye, eye + g.player.forward() * 4.0, 1 | SPIKE_LAYER)
 	if r.is_empty():
 		return {}
 	var col = r["collider"]
@@ -746,10 +815,10 @@ static func hint(p) -> String:
 			t2 += "\n" + String(p.bplace["why"])
 		return t2 + "\n[ЛКМ] поставить"
 	if hid == "wall_spikes":
-		var t3 := "Колючки — наведите на стену (колья встанут на вашу сторону)"
+		var t3 := "Колючки — наведите на землю перед собой"
 		if not p.bplace.is_empty() and not bool(p.bplace["ok"]):
 			t3 += "\n" + String(p.bplace["why"])
-		return t3 + "\n[ЛКМ] поставить"
+		return t3 + "\n[ЛКМ] поставить   [R] повернуть"
 	if hid == "lock":
 		var d := look_target(g)
 		if not d.is_empty() and String(d["piece"]) == "door":
@@ -854,11 +923,7 @@ static func apply_op(g, b: Dictionary, op: String, arg: Variant, who: String) ->
 				b["rot"] = wrapf(float(b["rot"]) + PI, -PI, PI)
 				b["open"] = false
 			elif piece == "spikes":
-				var fr := wrapf(float(b["rot"]) + PI, -PI, PI)
-				for o in near(g, b["base"], 0.5):
-					if String(o["piece"]) == "spikes" and not is_same(o, b) and absf(wrapf(fr - float(o["rot"]), -PI, PI)) < 0.5:
-						return "С той стороны уже есть колючки"
-				b["rot"] = fr
+				b["rot"] = wrapf(float(b["rot"]) + PI / 2.0, -PI, PI)
 			else:
 				return "Эту деталь нельзя повернуть"
 			place_node(b)
@@ -910,10 +975,10 @@ static func destroy(g, b: Dictionary) -> void:
 # ---------------- колючки: урон и замедление ----------------
 static var _spike_t := 0.0
 
-## Точка p внутри кольев детали b (колья торчат на 1,75 м от оси стены по её локальной +Z)
+## Точка p (ноги) внутри кольев детали b: полоса 3,1 × 2 м на земле
 static func in_spikes(b: Dictionary, p: Vector3) -> bool:
 	var lp: Vector3 = Basis(Vector3.UP, float(b["rot"])).inverse() * (p - (b["base"] as Vector3))
-	return absf(lp.x) < 1.55 and lp.z > 0.1 and lp.z < 1.8 and lp.y > -1.3 and lp.y < 1.9
+	return absf(lp.x) < SPIKE_W and absf(lp.z) < SPIKE_D and lp.y > -0.7 and lp.y < 1.3
 
 ## Раз в SPIKE_TICK: ранит и замедляет своего игрока (у каждого клиента — свой), а у хозяина ещё
 ## мертвецов, зверей и людей. Колючки, о которые кто-то ранился, изнашиваются (только хозяин)
@@ -950,7 +1015,7 @@ static func tick_spikes(g, dt: float) -> void:
 					continue
 				if in_spikes(b, a.position):
 					a.slow_t = SPIKE_TICK + 0.15
-					a.take_damage(SPIKE_DPS * step, null, Basis(Vector3.UP, float(b["rot"])) * Vector3(0, 0, 1))
+					a.take_damage(SPIKE_DPS * step, null, ((a.position - (b["base"] as Vector3)) * Vector3(1, 0, 1)).normalized())
 					if not worn.has(b):
 						worn.append(b)
 					break
