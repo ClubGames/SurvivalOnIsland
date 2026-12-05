@@ -3146,20 +3146,22 @@ func _test_v13() -> bool:
 			if not ok_dn:
 				errs.append("NPC не спустился по лестнице: высота %.1f" % (z.position.y - line.y))
 		z.remove()
-	# сходни вышки блокпоста: мародёр возвращается на пост
+	# сходни и трапы (блокпост, база, корабль): мародёр возвращается на пост
 	for L in world.climbs:
-		if String(L["kind"]) == "stair" and (L["path"] as Array).size() == 2 and (L["top"] as Vector3).y - (L["bot"] as Vector3).y > 4.0:
+		var bt: Vector3 = L["bot"]
+		var tp: Vector3 = L["top"]
+		if String(L["kind"]) == "stair" and (L["path"] as Array).size() == 2 and tp.y - bt.y > 2.5:
 			var z2 := Zombie.new()
-			var start: Vector3 = (L["bot"] as Vector3) + ((L["bot"] as Vector3) - (L["top"] as Vector3)).normalized() * 3.0
-			start.y = world.h(start.x, start.z)
+			var dir := Vector3(bt.x - tp.x, 0, bt.z - tp.z).normalized()
+			var start: Vector3 = bt + dir * 2.0
+			start.y = maxf(world.h(start.x, start.z), bt.y)
 			z2.setup(self, "zombie", start, {"hp": 60.0})
-			var ok_st := await _npc_go(z2, L["top"], 40.0)
-			_log("  NPC по сходням: %s, высота %.1f, до верха %.1f м, путь %s" % [str(ok_st), z2.position.y - (L["bot"] as Vector3).y,
-				Actor._hd(z2.position, L["top"]), str(z2.route.get("i", "-"))])
+			var ok_st := await _npc_go(z2, tp, 40.0)
+			_log("  NPC по сходням (%s): %s, высота %.1f из %.1f, до верха %.1f м, путь %s" % [String((L["mon"] as Dictionary).get("type", "?")),
+				str(ok_st), z2.position.y - bt.y, tp.y - bt.y, Actor._hd(z2.position, tp), str(z2.route.get("i", "-"))])
 			if not ok_st:
-				errs.append("NPC не поднялся по сходням")
+				errs.append("NPC не поднялся по сходням (%s)" % String((L["mon"] as Dictionary).get("type", "?")))
 			z2.remove()
-			break
 	player.position = keep_pos
 	player.velocity = Vector3.ZERO
 	# 2. прочность
