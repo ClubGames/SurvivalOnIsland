@@ -231,8 +231,18 @@ func _process(dt: float) -> void:
 func _on_peer_connected(id: int) -> void:
 	if mode == "host":
 		print("[net] подключился пир %d" % id)
+		_long_timeout(id)
+
+## Гость генерирует большой остров несколько секунд и в это время не отвечает — связь не рвём (до 60 с тишины)
+func _long_timeout(id: int) -> void:
+	if peer == null:
+		return
+	var pp := peer.get_peer(id)
+	if pp != null:
+		pp.set_timeout(64, 30000, 60000)
 
 func _on_connected() -> void:
+	_long_timeout(1)
 	_set_status("Соединение установлено, ждём ответа хозяина...")
 	rpc_id(1, "c_hello", my_name, PROTO, game_version())
 

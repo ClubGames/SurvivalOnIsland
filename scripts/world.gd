@@ -76,12 +76,13 @@ func _init(parent: Node3D, s: int) -> void:
 	veg_body.name = "Vegetation"
 	veg_body.collision_layer = 1
 	veg_body.collision_mask = 0
-	root.add_child(veg_body)
 	for m in monuments:
 		m["baseY"] = terrain.height(m["x"], m["z"])
 		Monuments.new(self, m).build()
 	print("  монументы: %d мс" % (Time.get_ticks_msec() - t0))
 	scatter_vegetation()
+	# тело растительности входит в мир уже со всеми коллизиями: так физика собирает их один раз, а не на каждый ствол
+	root.add_child(veg_body)
 	print("  растительность: %d мс" % (Time.get_ticks_msec() - t0))
 	scatter_loose()
 	scatter_resources()
