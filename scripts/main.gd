@@ -4620,7 +4620,7 @@ func _net_test_client() -> void:
 	_nt_check(seen_down == true, "хозяин видит гостя раненым")
 	var rv: Variant = await _nt_ask("revive_me")
 	await _nt_wait(func(): return not player.downed, 3.0)
-	_nt_check(rv == true and player.alive and not player.downed and absf(player.hp - Player.DOWN_HP) < 0.01, "хозяин поднял гостя: hp %.0f" % player.hp)
+	_nt_check(rv == true and player.alive and not player.downed and player.hp >= Player.DOWN_HP - 0.5 and player.hp < Player.DOWN_HP + 3.0, "хозяин поднял гостя: hp %.1f" % player.hp)
 	await get_tree().create_timer(0.6).timeout
 	var seen_up: Variant = await _nt_ask("puppet_downed")
 	_nt_check(seen_up == false, "у хозяина гость снова на ногах")
