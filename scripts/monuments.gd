@@ -1580,7 +1580,7 @@ func _bandit_base() -> void:
 	mon_door(1.5, 0.0, 0.0, -PI / 2.0, 1.1, 2.15, "keycard_red", "Дверь казны")
 	crate("chest", 2.8, 1.5, 0.12, 0.0, {"loot": "elite", "name": "Сундук главаря"})
 	pop()
-	view(Vector3(-1.0, 1.7, -15.5), Vector3(5.0, 1.0, -17.0))
+	view(Vector3(1.2, 1.7, -16.2), Vector3(5.0, 1.0, -17.0))
 	view(Vector3(-14.0, 4.8, -19.8), Vector3(-14.0, 1.0, -13.0))
 	torch_post(0.8, -13.6)
 	torch_post(6.2, -13.6)
