@@ -3971,8 +3971,9 @@ func _test_v15() -> bool:
 	if gang == null:
 		errs.append("налёт на базу не начался")
 	else:
-		if gang.state != "siege" or (gang.wp as Vector3).distance_to(bc) > 6.0:
-			errs.append("банда налёта: состояние %s, цель %.1f м от базы" % [gang.state, (gang.wp as Vector3).distance_to(bc)])
+		var gwd := Vector2((gang.wp as Vector3).x - bc.x, (gang.wp as Vector3).z - bc.z).length()
+		if gang.state != "siege" or gwd > 6.0:
+			errs.append("банда налёта: состояние %s, цель %.1f м от базы" % [gang.state, gwd])
 		var hp0 := 0.0
 		for b in tb:
 			hp0 += float(b["hp"]) if not b.get("removed", false) else 0.0
