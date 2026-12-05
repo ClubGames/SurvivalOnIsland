@@ -121,7 +121,7 @@ func _house_spot() -> Vector3:
 ## Дома: бежим в дом, сидим там, выходим, когда всё спокойно. true — шаг ИИ сделан.
 func _house_ai(dt: float) -> bool:
 	var want_hide := wants_hide()
-	var urgent := scare_t > 0.0 or game.elapsed < float(village.get("alarm_until", -1.0))
+	var urgent: bool = scare_t > 0.0 or game.elapsed < float(village.get("alarm_until", -1.0))
 	match state:
 		"wander":
 			if not want_hide:

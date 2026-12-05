@@ -110,7 +110,7 @@ static func weapon(id: String) -> Node3D:
 					var z1 := k * pow(y1 / L, 2.0)
 					var mid := Vector3(0, side * (y0 + y1) / 2.0, (z0 + z1) / 2.0)
 					var seg_len := Vector2(y1 - y0, z1 - z0).length()
-					var ang := atan2(z1 - z0, y1 - y0) * side
+					var ang: float = atan2(z1 - z0, y1 - y0) * side
 					var r0 := 0.017 - 0.008 * float(i) / n
 					_mi(cyl(r0 - 0.002, r0, seg_len + 0.004, 6), wood, mid, Vector3(ang, 0, 0), g)
 				_mi(cyl(0.012, 0.012, 0.03, 6), rope, Vector3(0, side * (L - 0.03), k * 0.9), Vector3.ZERO, g)
