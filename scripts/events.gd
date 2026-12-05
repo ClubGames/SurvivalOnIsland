@@ -6,10 +6,13 @@ extends RefCounted
 ##  • кровавая луна — каждую BLOOD_EVERY-ю ночь луна краснеет: мертвецов больше, громил больше,
 ##    а орда идёт прямо на базу игроков (нет базы — на самих игроков).
 ##  • налёт бандитов — днём, с 3-го дня, банда приходит ломать базу игроков.
+## 0.15.2: за RAID_WARN секунд до налёта над лагерем бандитов поднимается дым, на карте — метка
+## «Банда собирается»; за минуту до кровавой луны слышен вой. Если хозяев нет у базы, налётчики
+## не ломают стены, а обчищают ящики и через пару минут уходят с добычей.
 ## Решения принимает хозяин (или одиночная игра); гости видят самолёт, парашют и небо сами.
 
 const BLOOD_EVERY := 4
-const DROP_MIN := 780.0          # между самолётами, секунд (сутки ≈ 670 с)
+const DROP_MIN := 780.0          # между самолётами, секунд (сутки ≈ 780 с: день 600, ночь 180)
 const DROP_MAX := 1260.0
 const RAID_MIN := 1000.0
 const RAID_MAX := 1700.0
@@ -20,6 +23,12 @@ const PLANE_PATH := 1000.0
 const CHUTE_T := 14.0
 const DROP_LIFE := 900.0
 const SIEGE_DMG_K := 3.0         # бандиты ломают постройки сильнее мертвецов (у них топоры)
+const RAID_WARN := 90.0          # за сколько секунд до налёта — дым над лагерем и предупреждение
+const BLOOD_WARN := 60.0         # за сколько секунд до кровавой луны — вой
+const ABSENT_R := 70.0           # дальше этого от базы — «хозяев нет дома»
+const BACK_R := 45.0             # хозяин подошёл ближе — налёт становится настоящим
+const ABSENT_TIME := 170.0       # сколько бандиты хозяйничают на пустой базе, потом уходят
+const ABSENT_DMG_K := 0.25       # без хозяев стены рубят вполсилы (лениво, ради прохода к ящикам)
 
 var game
 var enabled := true              # автотесты старых версий выключают события
@@ -29,6 +38,11 @@ var horde_day := -1              # в какую ночь уже выпусти�
 var warned_day := -1             # о какой кровавой луне уже предупредили
 var blood_msg_day := -1
 var raid_gang = null
+var raid_pending := false        # о налёте уже предупредили — он будет, даже если начнёт темнеть
+var warn_smoke: Array = []       # у всех: [точка лагеря, осталось секунд, узел столба дыма]
+var warned2_day := -1            # вой за минуту до кровавой луны
+var rob_msg_t := 0.0
+var raid_loot_msg := 0
 var planes: Array = []           # [узел, откуда, куда, время, прошло, звук]
 var chutes: Array = []           # [узел, сверху, земля, время, прошло]
 var smoke_t := 0.0
@@ -57,9 +71,17 @@ func tick(dt: float) -> void:
 		if g.random_player() != null:
 			start_drop()
 	raid_t -= dt
+	if not raid_pending and raid_t <= RAID_WARN and raid_t > 0.0:
+		# заранее: соберётся ли банда (день, 3-й день и позже, база есть, налёта сейчас нет)
+		if raid_ready():
+			raid_pending = true
+			warn_raid()
+		else:
+			raid_t = randf_range(RAID_MIN, RAID_MAX)
 	if raid_t <= 0.0:
 		raid_t = randf_range(RAID_MIN, RAID_MAX)
-		if int(g.day) >= 3 and not g.is_night():
+		if raid_pending:
+			raid_pending = false
 			start_raid()
 	if is_blood_moon() and horde_day != int(g.day):
 		horde_day = int(g.day)
@@ -70,7 +92,11 @@ func tick(dt: float) -> void:
 				_say("Налёт отбит — банда, что ломала вашу базу, перебита!", "good")
 			raid_gang = null
 		elif raid_gang.state != "siege":
-			_say("Бандиты ушли от вашей базы.", "info")
+			var ns: int = raid_gang.stolen_count()
+			if ns > 0:
+				_say("Бандиты ушли от вашей базы и унесли из ящиков вещей: %d. Догоните их — украденное выпадет из сумок!" % ns, "warn")
+			else:
+				_say("Бандиты ушли от вашей базы.", "info")
 			raid_gang = null
 
 # ---------------- все: небо, дым, сердце, предупреждения ----------------
@@ -83,6 +109,14 @@ func tick_visual(dt: float) -> void:
 		warned_day = day
 		g.hud.message("Луна наливается кровью... Этой ночью орда мертвецов придёт к вашему дому — укрепите стены!", "warn")
 		g.sfx.play("howl", 0.5)
+	# за минуту до темноты — вой: орда вот-вот выйдет
+	var to_night: float = (20.3 - hr) * DayNight.DAY_SEC / 14.7
+	if enabled and blood_night(day) and hr < 20.3 and to_night <= BLOOD_WARN and warned2_day != day:
+		warned2_day = day
+		g.hud.message("Над островом разносится вой... Через минуту кровавая луна — орда выйдет к вашему дому!", "warn")
+		g.sfx.play("howl", 1.0, 0.02)
+		g.after(1.4, func(): g.sfx.play("howl", 0.7, 0.1))
+		g.after(3.0, func(): g.sfx.play("growl", 0.6))
 	if is_blood_moon() and blood_msg_day != day:
 		blood_msg_day = day
 		g.hud.message("КРОВАВАЯ ЛУНА! Мертвецов вдвое больше, и они идут прямо на вашу базу!", "warn")
@@ -96,6 +130,7 @@ func tick_visual(dt: float) -> void:
 	g.sky.blood = move_toward(g.sky.blood, want, dt * 0.25)
 	_tick_planes(dt)
 	_tick_chutes(dt)
+	_tick_warn_smoke(dt)
 	# дым над сброшенным грузом
 	smoke_t -= dt
 	if smoke_t <= 0.0:
@@ -237,6 +272,30 @@ func spawn_horde() -> int:
 	return made
 
 # ---------------- налёт на базу ----------------
+## Может ли сейчас собраться налёт (проверка за RAID_WARN секунд до него)
+func raid_ready() -> bool:
+	var g = game
+	if int(g.day) < 3 or g.is_night() or g.base_mon.is_empty():
+		return false
+	if raid_gang != null and raid_gang.is_alive():
+		return false
+	var c = g.base_center()
+	return c is Vector3 and g.builds_near(c, 25.0) >= RAID_MIN_PIECES
+
+## Предупреждение о налёте: дым над лагерем бандитов у всех, сообщение со стороной света, метка на карте
+func warn_raid() -> void:
+	var g = game
+	var bm: Dictionary = g.base_mon
+	if bm.is_empty():
+		return
+	var camp := Vector3(float(bm["x"]), g.world.h(float(bm["x"]), float(bm["z"])), float(bm["z"]))
+	_fx_all("raid_warn", [camp, RAID_WARN + 30.0])
+	var dir := ""
+	var c = g.base_center()
+	if c is Vector3:
+		dir = ", со стороны: %s" % _dir_name(camp - (c as Vector3))
+	_say("Над лагерем бандитов поднялся дым — банда собирается в набег на вашу базу! Будут примерно через полторы минуты%s. Метка на карте." % dir, "warn")
+
 func start_raid():
 	var g = game
 	if g.base_mon.is_empty():
@@ -262,8 +321,22 @@ func start_raid():
 	return gang
 
 ## Банда налёта дошла до базы
-func on_raid_arrived(_gang) -> void:
-	_say("Бандиты у вашей базы — ломают стены и двери!", "warn")
+func on_raid_arrived(gang) -> void:
+	if gang != null and gang.absent:
+		_say("Бандиты хозяйничают на вашей базе, пока вас нет, — обчищают ящики! Через пару минут уйдут с добычей.", "warn")
+	else:
+		_say("Бандиты у вашей базы — ломают стены и двери!", "warn")
+
+## Хозяин вернулся на базу во время налёта без него
+func on_owner_back(_gang) -> void:
+	_say("Бандиты заметили хозяина — теперь они ломают стены всерьёз!", "warn")
+
+## Бандит вынес стопку из ящика базы
+func on_box_robbed(_box) -> void:
+	if game.elapsed < rob_msg_t:
+		return
+	rob_msg_t = game.elapsed + 30.0
+	_say("Бандиты выносят вещи из вашего ящика!", "warn")
 
 static func _dir_name(v: Vector3) -> String:
 	var a := fposmod(rad_to_deg(atan2(v.x, -v.z)), 360.0)
@@ -287,6 +360,9 @@ func _collect_marks() -> Array:
 	for pp in g.net.puppet_list():
 		if pp.has_state and pp.alive and pp.downed:
 			out.append({"x": pp.position.x, "z": pp.position.z, "shape": "cross", "col": 0, "name": "Ранен: %s" % pp.net_name, "ev": true})
+	for w in warn_smoke:
+		var wp: Vector3 = w[0]
+		out.append({"x": wp.x, "z": wp.z, "shape": "danger", "col": 0, "name": "Банда собирается в набег", "ev": true})
 	if raid_gang != null and raid_gang.is_alive() and raid_gang.state == "siege":
 		var L = raid_gang.leader()
 		if L != null:
@@ -307,6 +383,13 @@ func play_fx(kind: String, args: Array) -> void:
 			var n := _plane_model()
 			g.game3d.add_child(n)
 			planes.append([n, args[0], args[1], float(args[2]), 0.0, false])
+		"raid_warn":
+			var sm := _smoke_column()
+			g.game3d.add_child(sm)
+			sm.position = args[0]
+			warn_smoke.append([args[0], float(args[1]), sm])
+			marks_t = 0.0
+			g.sfx.play("bell", 0.55, 0.0)
 		"chute":
 			var n := _chute_model()
 			g.game3d.add_child(n)
@@ -362,6 +445,49 @@ func _tick_chutes(dt: float) -> void:
 			if randf() < dt * 8.0:
 				game.fx.smoke(n.position + Vector3(0, 0.3, 0))
 		i -= 1
+
+## Столб дыма над лагерем бандитов: виден издалека, медленно клубится, через RAID_WARN+30 с тает
+func _tick_warn_smoke(dt: float) -> void:
+	var i := warn_smoke.size() - 1
+	while i >= 0:
+		var e: Array = warn_smoke[i]
+		e[1] = float(e[1]) - dt
+		var n: Node3D = e[2]
+		if float(e[1]) <= 0.0 or not is_instance_valid(n):
+			if is_instance_valid(n):
+				n.queue_free()
+			warn_smoke.remove_at(i)
+			marks_t = 0.0
+		else:
+			var fade := clampf(float(e[1]) / 15.0, 0.0, 1.0)
+			var k := 0
+			for c in n.get_children():
+				var mi := c as MeshInstance3D
+				if mi == null:
+					continue
+				var t: float = float(game.elapsed) * 0.35 + float(k) * 0.9
+				var y0 := 4.0 + float(k) * 5.5
+				mi.position = Vector3(sin(t) * (1.0 + k * 0.5) + k * 1.2, y0 + fmod(game.elapsed * 0.8, 5.5), cos(t * 0.8) * (1.0 + k * 0.4))
+				mi.scale = Vector3.ONE * (1.0 + 0.12 * sin(t * 1.7)) * fade
+				k += 1
+			if game.player != null and n.position.distance_to(game.player.position) < 250.0 and randf() < dt * 6.0:
+				game.fx.smoke(n.position + Vector3(0, 1.5, 0), Color(0.3, 0.29, 0.28))
+		i -= 1
+
+static func _smoke_column() -> Node3D:
+	var n := Node3D.new()
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.22, 0.21, 0.2, 0.55)
+	for k in 9:
+		var sp := SphereMesh.new()
+		sp.radius = 2.2 + k * 0.55
+		sp.height = sp.radius * 1.7
+		sp.radial_segments = 10
+		sp.rings = 5
+		_mesh(n, sp, m, Vector3(0, 4.0 + k * 5.5, 0))
+	return n
 
 static func _mesh(parent: Node3D, m: Mesh, mat: Material, pos: Vector3, rot: Vector3 = Vector3.ZERO, nm: String = "") -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -456,7 +582,8 @@ func _say(text: String, kind: String) -> void:
 
 # ---------------- сохранение ----------------
 func save_state() -> Dictionary:
-	return {"drop_t": drop_t, "raid_t": raid_t, "horde_day": horde_day, "warned_day": warned_day, "blood_msg_day": blood_msg_day}
+	return {"drop_t": drop_t, "raid_t": raid_t, "horde_day": horde_day, "warned_day": warned_day, "blood_msg_day": blood_msg_day,
+		"raid_pending": raid_pending, "warned2_day": warned2_day}
 
 func load_state(d: Dictionary) -> void:
 	drop_t = float(d.get("drop_t", drop_t))
@@ -464,3 +591,5 @@ func load_state(d: Dictionary) -> void:
 	horde_day = int(d.get("horde_day", -1))
 	warned_day = int(d.get("warned_day", -1))
 	blood_msg_day = int(d.get("blood_msg_day", -1))
+	warned2_day = int(d.get("warned2_day", -1))
+	raid_pending = bool(d.get("raid_pending", false))

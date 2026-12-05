@@ -46,6 +46,8 @@ ORDER = [
     "keycard_green", "keycard_blue", "keycard_red",
     # фонарик, обвесы на оружие, кейс и элитный ящик
     "flashlight", "att_silencer", "att_laser", "att_flashlight", "att_holo", "att_extmag", "cont_case", "cont_elite",
+    # шкаф строителя
+    "cupboard",
 ]
 
 

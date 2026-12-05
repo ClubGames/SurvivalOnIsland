@@ -6,6 +6,10 @@ const SUNRISE := 5.5
 const SUNSET := 20.0
 const NIGHT_START := 20.3
 const NIGHT_END := 5.6
+## Длина дня и ночи в секундах (0.15.2: день длиннее — 10 минут, ночь короче — 3 минуты).
+## День — 14,7 игровых часа (5:36–20:18), ночь — 9,3 часа
+const DAY_SEC := 600.0
+const NIGHT_SEC := 180.0
 
 var env: Environment
 var sky_mat: ShaderMaterial

@@ -129,7 +129,7 @@ func ai(dt: float) -> void:
 				var wb: Dictionary = wall
 				set_pending(0.3, func():
 					if alive and not wb.get("removed", false):
-						g.damage_build(wb, damage, brute)
+						g.damage_build(wb, damage, brute, "", position)
 				)
 			return
 		if d > 1.3:
@@ -177,7 +177,7 @@ func _march(dt: float) -> void:
 			var wb: Dictionary = wall
 			set_pending(0.3, func():
 				if alive and not wb.get("removed", false):
-					g.damage_build(wb, damage, brute)
+					g.damage_build(wb, damage, brute, "", position)
 			)
 		return
 	move_to(hg, speed * 1.2 if burning else speed, dt, 1.0, true)

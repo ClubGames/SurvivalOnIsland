@@ -1055,7 +1055,20 @@ func on_kill(actor, src: Object) -> void:
 		# добытчик бросает то, что нёс на базу
 		for k in actor.carry:
 			loot[k] = int(loot.get(k, 0)) + int(actor.carry[k])
-		drop_bag(actor.position, loot, "Сумка главаря" if actor.boss else "Сумка бандита")
+		var stolen: Array = actor.stolen
+		if stolen.is_empty():
+			drop_bag(actor.position, loot, "Сумка главаря" if actor.boss else "Сумка бандита")
+		else:
+			# налётчик, обчистивший ваш ящик, роняет украденное вместе со своей добычей
+			var arr := Inv.from_dict(loot, 6)
+			for st in stolen:
+				var fi := arr.find(null)
+				if fi >= 0:
+					arr[fi] = st
+				else:
+					arr.append(st)
+			actor.stolen = []
+			drop_bag(actor.position, arr, "Сумка бандита (с вашими вещами)")
 	elif actor.faction == "animal":
 		if by_player:
 			stats["animals"] = int(stats.get("animals", 0)) + 1
@@ -1498,6 +1511,10 @@ func prompt_for(it) -> String:
 					return "[E] Печь%s" % (" — горит" if it.get("lit", false) else "")
 				"campfire":
 					return "[E] Костёр%s" % (" — горит" if it.get("lit", false) else "")
+				"cupboard":
+					if Deploy.cup_has_res(it):
+						return "[E] Шкаф строителя — чинит дом в радиусе %d м" % int(Deploy.CUP_R)
+					return "[E] Шкаф строителя — пуст: положите дерево, камень или металл"
 				"sleeping_bag", "bed":
 					if not owns_spawn(it):
 						return "%s игрока %s" % [it["name"], it["owner"]]
@@ -1940,10 +1957,11 @@ func _tick_npc_doors() -> void:
 ## зомби почти всю ночь, камень ломает только громила. Звук удара по материалу, треск на последних
 ## трети прочности и предупреждение хозяину дома.
 var _siege_msg_t := 0.0
-func damage_build(b: Dictionary, amount: float, brute: bool = false, who_txt: String = "") -> void:
+## from — откуда бьют (для сильной и слабой стороны стены, см. Building.side_k); null — не учитывать
+func damage_build(b: Dictionary, amount: float, brute: bool = false, who_txt: String = "", from = null) -> void:
 	if b.get("removed", false):
 		return
-	var k := Building.siege_k(b) * (Building.BRUTE_SIEGE if brute else 1.0)
+	var k := Building.siege_k(b) * (Building.BRUTE_SIEGE if brute else 1.0) * Building.side_k(self, b, from)
 	var mx := Building.max_hp(String(b["piece"]), String(b["tier"]))
 	var before := float(b["hp"])
 	var pos: Vector3 = b.get("pos", b["base"])
@@ -2096,6 +2114,15 @@ func _tick_crafting(dt: float) -> void:
 			if Deploy.is_fire(String(d["kind"])) and Deploy.tick_furnace(self, d, dt):
 				hud.container_changed(d)
 				world.mark(d)
+			elif Deploy.is_cupboard(String(d["kind"])) and Deploy.tick_cupboard(self, d, dt) > 0:
+				hud.container_changed(d)
+				world.mark(d)
+	# лампочка шкафа строителя: горит, пока в нём есть материалы для ремонта (у всех — по содержимому)
+	for d in deploys:
+		if Deploy.is_cupboard(String(d["kind"])):
+			var lamp: Node3D = (d["model"] as Node3D).get_node_or_null("Glow")
+			if lamp != null:
+				lamp.visible = Deploy.cup_has_res(d)
 	if player.alive:
 		var done := Crafting.tick(player, dt)
 		if done != "":
@@ -2496,7 +2523,7 @@ func _physics_process(dt: float) -> void:
 func update(dt: float, input_active: bool) -> void:
 	var client := net.mode == "client" or client_world
 	elapsed += dt
-	var rate := 9.3 / 240.0 if is_night() else 14.7 / 430.0
+	var rate := 9.3 / DayNight.NIGHT_SEC if is_night() else 14.7 / DayNight.DAY_SEC
 	var prev := hour
 	hour += dt * rate
 	if hour >= 24.0:
@@ -3989,6 +4016,9 @@ func _test_v15() -> bool:
 		gang.update(0.1)
 		if not gang.searching:
 			errs.append("банда у базы не начала ломать")
+		if not gang.absent:
+			errs.append("игрок в 150 м, а налёт считает, что хозяин дома")
+		gang.absent = false     # 0.15.2: без хозяина банда ленится; здесь проверяем настоящую осаду
 		for i in 240:
 			for m in gang.members.duplicate():
 				if is_instance_valid(m) and m.alive:
@@ -4076,6 +4106,282 @@ func _test_v15() -> bool:
 	for e in errs:
 		_log("V15 ERR: " + str(e))
 	_log("v15: ошибок %d" % errs.size())
+	return errs.is_empty()
+
+## v0.15.2 «Крепость»: длинный день, шкаф строителя, сильная и слабая сторона стены,
+## предупреждения о налёте и кровавой луне, налёт без хозяина
+func _test_v152() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.downed = false
+	var keep_pos := player.position
+	var keep_day := day
+	var keep_hour := hour
+	player.hp = 100000.0
+	# 1. день 10 минут, ночь 3 минуты
+	hour = 12.0
+	var h0 := hour
+	update(0.5, false)
+	var day_rate := (hour - h0) / 0.5
+	hour = 23.0
+	h0 = hour
+	update(0.5, false)
+	var night_rate := (hour - h0) / 0.5
+	_log("  сутки: день %.0f с, ночь %.0f с" % [14.7 / day_rate, 9.3 / night_rate])
+	if absf(14.7 / day_rate - DayNight.DAY_SEC) > 5.0 or absf(9.3 / night_rate - DayNight.NIGHT_SEC) > 5.0 or DayNight.DAY_SEC < 550.0 or DayNight.NIGHT_SEC > 200.0:
+		errs.append("длина суток: день %.0f с, ночь %.0f с" % [14.7 / day_rate, 9.3 / night_rate])
+	# место под базу: ровная суша без монументов
+	var bc := Vector3.ZERO
+	for t in 60:
+		var a := randf() * TAU
+		var c := keep_pos + Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 70.0)
+		var ok := true
+		for k in [Vector3(-4.5, 0, -4.5), Vector3(4.5, 0, 4.5), Vector3(0, 0, 0), Vector3(-4.5, 0, 4.5), Vector3(4.5, 0, -4.5), Vector3(0, 0, 9.0)]:
+			if world.h(c.x + k.x, c.z + k.z) < 1.2 or not world.near_monument(c.x + k.x, c.z + k.z, 8.0).is_empty():
+				ok = false
+		if ok:
+			bc = c
+			break
+	if bc == Vector3.ZERO:
+		bc = keep_pos + Vector3(12, 0, 12)
+	var old_builds: Array = builds
+	builds = []
+	var tb: Array = []
+	var fy := Building._ground_top(self, bc, 0.0)
+	for k in [Vector3(0, 0, 0), Vector3(3, 0, 0), Vector3(-3, 0, 0), Vector3(0, 0, -3)]:
+		tb.append(Building.spawn(self, {"piece": "foundation", "pos": Vector3(bc.x + k.x, fy, bc.z + k.z), "rot": 0.0, "tier": "wood"}))
+	var f0: Dictionary = tb[0]
+	# наружная стена на краю f0 (+Z — снаружи пусто), внутренняя — между f0 и f(0,0,-3)
+	var w_out := Building.spawn(self, {"piece": "wall", "pos": (f0["base"] as Vector3) + Vector3(0, 0, 1.5), "rot": 0.0, "tier": "wood"})
+	var w_mid := Building.spawn(self, {"piece": "wall", "pos": (f0["base"] as Vector3) + Vector3(0, 0, -1.5), "rot": 0.0, "tier": "wood"})
+	tb.append(w_out)
+	tb.append(w_mid)
+	# 2. сильная и слабая сторона стены
+	var wb: Vector3 = w_out["base"]
+	var p_out := wb + Vector3(0, 1.0, 1.2)
+	var p_in := wb + Vector3(0, 1.0, -1.2)
+	var so := Building.wall_side(self, w_out, p_out)
+	var si := Building.wall_side(self, w_out, p_in)
+	var sm := Building.wall_side(self, w_mid, (w_mid["base"] as Vector3) + Vector3(0, 1.0, 1.0))
+	var hp := float(w_out["hp"])
+	damage_build(w_out, 10.0, false, "", p_out)
+	var d_out := hp - float(w_out["hp"])
+	hp = float(w_out["hp"])
+	damage_build(w_out, 10.0, false, "", p_in)
+	var d_in := hp - float(w_out["hp"])
+	hp = float(w_mid["hp"])
+	damage_build(w_mid, 10.0, false, "", (w_mid["base"] as Vector3) + Vector3(0, 1.0, 1.0))
+	var d_mid := hp - float(w_mid["hp"])
+	# удар топором игрока изнутри и снаружи
+	player.position = p_in - Vector3(0, 1.0, 0)
+	hp = float(w_out["hp"])
+	Building.melee_hit(self, w_out, Items.WEAPONS["hatchet"], "hatchet", wb + Vector3(0, 1.5, -0.1))
+	var m_in := hp - float(w_out["hp"])
+	player.position = p_out - Vector3(0, 1.0, 0)
+	hp = float(w_out["hp"])
+	Building.melee_hit(self, w_out, Items.WEAPONS["hatchet"], "hatchet", wb + Vector3(0, 1.5, 0.1))
+	var m_out := hp - float(w_out["hp"])
+	_log("  стороны стены: снаружи %d, изнутри %d, между клетками %d; зомби %.2f / %.2f / %.2f, топор игрока изнутри %.1f, снаружи %.1f" % [so, si, sm, d_out, d_in, d_mid, m_in, m_out])
+	if so != 1 or si != -1 or sm != 0:
+		errs.append("стороны стены определены неверно: %d %d %d" % [so, si, sm])
+	if absf(d_out - 1.2 * Building.SIDE_OUT_K) > 0.01 or absf(d_in - 1.2 * Building.SIDE_IN_K) > 0.01 or absf(d_mid - 1.2) > 0.01:
+		errs.append("урон по сторонам стены: %.2f %.2f %.2f" % [d_out, d_in, d_mid])
+	if m_in < m_out * 3.0:
+		errs.append("изнутри стена разбирается не быстрее: %.1f против %.1f" % [m_in, m_out])
+	# 3. шкаф строителя
+	var cup := spawn_deploy_local("cupboard", (f0["base"] as Vector3) + Vector3(0.6, 0, -0.5), 0.0)
+	if not cup.has("items") or (cup["items"] as Array).size() != int(Deploy.SLOTS["cupboard"]):
+		errs.append("у шкафа нет ячеек")
+	w_out["hp"] = 100.0
+	w_out["hit_t"] = elapsed - 100.0
+	f0["hp"] = 200.0
+	f0["hit_t"] = elapsed - 100.0
+	var far_f := Building.spawn(self, {"piece": "foundation", "pos": bc + Vector3(40, 0, 0), "rot": 0.0, "tier": "twig"})
+	tb.append(far_f)
+	far_f["hp"] = 10.0
+	# пустой шкаф ничего не чинит
+	Deploy.tick_cupboard(self, cup, Deploy.CUP_TICK + 0.1)
+	if float(w_out["hp"]) != 100.0:
+		errs.append("пустой шкаф починил стену")
+	Inv.add(cup["items"], "wood", 1000)
+	Deploy.tick_cupboard(self, cup, Deploy.CUP_TICK + 0.1)
+	var wood_left := Inv.count(cup["items"], "wood")
+	var hp_w1 := float(w_out["hp"])
+	var hp_f1 := float(f0["hp"])
+	if hp_w1 <= 100.0 or wood_left >= 1000:
+		errs.append("шкаф не чинит стену: hp %.1f, дерево %d" % [hp_w1, wood_left])
+	if hp_f1 <= 200.0:
+		errs.append("шкаф не чинит деревянный фундамент: %.1f" % hp_f1)
+	if float(far_f["hp"]) != 10.0:
+		errs.append("шкаф чинит деталь в 40 м")
+	# по стене только что били — ждёт
+	build_op(w_out, "damage", 5.0)
+	var hp_w2 := float(w_out["hp"])
+	Deploy.tick_cupboard(self, cup, Deploy.CUP_TICK + 0.1)
+	if float(w_out["hp"]) > hp_w2 + 0.01:
+		errs.append("шкаф чинит стену прямо во время удара")
+	# каменную деталь деревом не починить
+	f0["tier"] = "stone"
+	f0["hp"] = 100.0
+	f0["hit_t"] = elapsed - 100.0
+	Deploy.tick_cupboard(self, cup, Deploy.CUP_TICK + 0.1)
+	var hp_s1 := float(f0["hp"])
+	Inv.add(cup["items"], "stones", 500)
+	Deploy.tick_cupboard(self, cup, Deploy.CUP_TICK + 0.1)
+	_log("  шкаф: стена 100 → %.1f за порцию (дерево 1000 → %d), камень без камней %.1f, с камнями %.1f" % [hp_w1, wood_left, hp_s1, float(f0["hp"])])
+	if hp_s1 > 100.01 or float(f0["hp"]) <= 100.0:
+		errs.append("ремонт камня: без камней %.1f, с камнями %.1f" % [hp_s1, float(f0["hp"])])
+	f0["tier"] = "wood"
+	f0["hp"] = Building.max_hp("foundation", "wood")
+	# в шкаф кладут только материалы; лампочка горит; шкаф сохраняется
+	hud.inv_ui.cont = cup
+	if hud.inv_ui._can_place("cont", 0, "pistol") or not hud.inv_ui._can_place("cont", 0, "metal_frag"):
+		errs.append("шкаф принимает не те предметы")
+	hud.inv_ui.cont = {}
+	_tick_crafting(0.01)
+	var lamp: Node3D = (cup["model"] as Node3D).get_node_or_null("Glow")
+	if lamp == null or not lamp.visible:
+		errs.append("лампочка шкафа не горит")
+	var wd := SaveGame.collect_world(self, false)
+	var saved: Array = (wd["deploys"] as Array).filter(func(x): return String(x["kind"]) == "cupboard")
+	if saved.is_empty() or Inv.count(saved[0]["items"], "wood") <= 0:
+		errs.append("шкаф не попадает в сохранение")
+	if not Crafting.RECIPES.has("cupboard") or not Items.ITEMS.has("cupboard") or not Icons.has("cupboard"):
+		errs.append("у шкафа нет рецепта, предмета или иконки")
+	if not prompt_for(cup).contains("чинит"):
+		errs.append("подсказка шкафа: " + prompt_for(cup))
+	remove_deploy(cup)
+	# 4. предупреждение о налёте: дым над лагерем, метка, потом сам налёт
+	events.enabled = true
+	events.drop_t = 99999.0
+	events.raid_gang = null
+	events.raid_pending = false
+	day = 5
+	hour = 10.0
+	sky.update(hour)
+	player.position = bc + Vector3(150, 0, 0)
+	player.position.y = maxf(world.h(player.position.x, player.position.z), 0.0) + 1.0
+	events.raid_t = WorldEvents.RAID_WARN - 1.0
+	events.tick(0.1)
+	events.tick_visual(0.6)
+	var mk: Array = events._collect_marks()
+	var mk_ok := not mk.filter(func(m): return String(m["name"]).contains("собирается")).is_empty()
+	_log("  предупреждение о налёте: ждём %s, дым %d, метка %s" % [events.raid_pending, events.warn_smoke.size(), mk_ok])
+	if not events.raid_pending or events.warn_smoke.is_empty() or not mk_ok:
+		errs.append("нет предупреждения о налёте: %s, дым %d, метка %s" % [events.raid_pending, events.warn_smoke.size(), mk_ok])
+	spawn_gang("raid")
+	events.raid_t = 0.05
+	events.tick(0.1)
+	var gang = events.raid_gang
+	if gang == null or events.raid_pending:
+		errs.append("после предупреждения налёт не начался")
+	# 5. хозяина нет дома: банда обчищает ящик и уходит с добычей
+	var bxp := bc + Vector3(1.0, 0, 6.0)
+	bxp.y = world.h(bxp.x, bxp.z)
+	var box := spawn_deploy_local("box", bxp, 0.0)
+	Inv.add(box["items"], "scrap", 300)
+	Inv.add(box["items"], "cloth", 50)
+	Inv.add(box["items"], "medkit", 2)
+	var made_bags: Array = []
+	if gang != null:
+		var i0 := 0
+		for m in gang.members:
+			if is_instance_valid(m) and m.alive:
+				var a := TAU * float(i0) / 6.0
+				var q: Vector3 = bc + Vector3(cos(a) * 7.0, 0, 6.0 + sin(a) * 4.0)
+				m.position = Vector3(q.x, world.h(q.x, q.z) + 0.1, q.z)
+				m.target = null
+				m.alert_t = 0.0
+				i0 += 1
+		gang.wp = bc
+		gang.update(0.1)
+		if not gang.searching or not gang.absent or absf(gang.timer - WorldEvents.ABSENT_TIME) > 1.0:
+			errs.append("налёт без хозяина: searching=%s absent=%s timer=%.0f" % [gang.searching, gang.absent, gang.timer])
+		var hp0 := 0.0
+		for b in tb:
+			hp0 += float(b["hp"]) if not b.get("removed", false) else 0.0
+		for i in 260:
+			for m in gang.members.duplicate():
+				if is_instance_valid(m) and m.alive:
+					m.target = null
+					m.alert_t = 0.0
+					m.tick(0.05, 3.0)
+			await get_tree().physics_frame
+		var hp1 := 0.0
+		for b in tb:
+			hp1 += float(b["hp"]) if not b.get("removed", false) else 0.0
+		var ns: int = gang.stolen_count()
+		_log("  налёт без хозяина: украдено стопок %d, в ящике осталось %d, прочность базы %.0f → %.0f" % [ns, (box["items"] as Array).filter(func(x): return x != null).size(), hp0, hp1])
+		if ns < 1:
+			errs.append("бандиты не обчищают ящик без хозяина")
+		# хозяин вернулся — налёт настоящий
+		var keep_p := player.position
+		player.position = bc + Vector3(0, 1.0, 20.0)
+		gang.update(0.1)
+		if gang.absent:
+			errs.append("хозяин вернулся, а бандиты всё ещё «без хозяина»")
+		player.position = keep_p
+		# снова без хозяина и время вышло — уходят с добычей домой
+		gang.absent = true
+		gang.timer = 0.0
+		gang.update(0.1)
+		if gang.state != "return":
+			errs.append("банда с добычей не ушла домой: %s" % gang.state)
+		# убитый налётчик роняет украденное
+		var thief = null
+		for m in gang.members:
+			if is_instance_valid(m) and m.alive and not (m.stolen as Array).is_empty():
+				thief = m
+		if thief != null:
+			var nb := world.interactables.size()
+			damage_actor(thief, 99999.0, player, Vector3.FORWARD)
+			for it in world.interactables.slice(nb):
+				if String(it.get("name", "")).contains("вашими"):
+					made_bags.append(it)
+			if made_bags.is_empty():
+				errs.append("убитый вор не уронил украденное")
+		for m in gang.members.duplicate():
+			if is_instance_valid(m):
+				m.remove()
+		gangs.erase(gang)
+		events.raid_gang = null
+		actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+	for it in made_bags:
+		remove_interactable(it)
+	remove_deploy(box)
+	# 6. за минуту до кровавой луны — вой
+	day = 8
+	hour = 20.3 - 50.0 * 14.7 / DayNight.DAY_SEC
+	events.warned2_day = -1
+	events.tick_visual(0.1)
+	if events.warned2_day != 8:
+		errs.append("нет воя за минуту до кровавой луны")
+	var st := events.save_state()
+	events.raid_pending = true
+	events.load_state(st)
+	if events.raid_pending:
+		errs.append("ожидание налёта не сохраняется")
+	# уборка
+	for w in events.warn_smoke:
+		if is_instance_valid(w[2]):
+			(w[2] as Node3D).queue_free()
+	events.warn_smoke.clear()
+	events.raid_t = 99999.0
+	events.enabled = false
+	for b in tb:
+		if not b.get("removed", false):
+			Building.remove(self, b)
+	builds = old_builds
+	sky.blood = 0.0
+	day = keep_day
+	hour = keep_hour
+	sky.update(hour)
+	player.position = keep_pos
+	player.hp = 100000.0
+	for e in errs:
+		_log("V152 ERR: " + str(e))
+	_log("v0.15.2: ошибок %d" % errs.size())
 	return errs.is_empty()
 
 ## v0.11: сцены монументов для редактора — перенос в сцену, сохранение, правка и сборка по ней
@@ -6146,6 +6452,12 @@ func _run_autotest() -> void:
 		_log("V15 FAIL")
 		await _frames(2)
 		get_tree().quit(16)
+		return
+	var v152_ok: bool = await _test_v152()
+	if not v152_ok:
+		_log("V152 FAIL")
+		await _frames(2)
+		get_tree().quit(17)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

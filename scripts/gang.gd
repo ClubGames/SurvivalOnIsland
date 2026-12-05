@@ -31,6 +31,8 @@ var searching := false       # банда прочёсывает место до
 var report_cool := 0.0
 # добытчики
 var res: Dictionary = {}     # ресурс, который сейчас добывают
+# налёт
+var absent := false          # хозяев нет дома: банда обчищает ящики, а не ломает стены (WorldEvents.ABSENT_*)
 
 static func rand_size(t: String) -> int:
 	return randi_range(int(TYPES[t]["min"]), int(TYPES[t]["max"]))
@@ -144,6 +146,7 @@ func send_to(p: Vector3, t: float = 160.0) -> void:
 func send_siege(p: Vector3) -> void:
 	state = "siege"
 	searching = false
+	absent = false
 	spot_pos = p
 	wp = p          # база стоит там, где её построили (хоть у самой воды) — не сдвигаем точку вглубь острова
 	wp_is_gate = false
@@ -163,6 +166,14 @@ func go_gather() -> void:
 	wp = rp
 	wp_is_gate = false
 	timer = 120.0
+
+## Сколько стопок вынесли из ящиков игроков
+func stolen_count() -> int:
+	var n := 0
+	for m in members:
+		if is_instance_valid(m) and m.alive:
+			n += (m.stolen as Array).size()
+	return n
 
 func carried() -> int:
 	var n := 0
@@ -246,15 +257,32 @@ func update(dt: float) -> void:
 				wp = _on_land(c + Vector3(cos(a) * 14.0, 0, sin(a) * 14.0))
 		"siege":
 			if timer <= 0.0:
-				state = "patrol"
 				searching = false
-				pick_waypoint()
+				var had_loot := stolen_count() > 0
+				absent = false
+				if had_loot:
+					# с добычей — домой, на базу разбойников (там украденное пропадёт)
+					state = "return"
+					wp = base["gate"]
+					wp_is_gate = true
+					timer = 260.0
+				else:
+					state = "patrol"
+					pick_waypoint()
 			elif not searching and L.dist_to(wp) < 18.0:
-				# дошли: каждый ломает ближайшую к себе деталь базы (Bandit._siege)
+				# дошли: каждый ломает ближайшую к себе деталь базы (Bandit._siege),
+				# а если хозяев нет поблизости — обчищает ящики и через пару минут уходит
 				searching = true
-				timer = 150.0
+				absent = g.nearest_player_dist(wp) > WorldEvents.ABSENT_R
+				timer = WorldEvents.ABSENT_TIME if absent else 150.0
 				if g.events != null:
 					g.events.on_raid_arrived(self)
+			elif searching and absent and g.nearest_player_dist(wp) < WorldEvents.BACK_R:
+				# хозяин вернулся — теперь бандиты взялись за стены всерьёз
+				absent = false
+				timer = maxf(timer, 120.0)
+				if g.events != null:
+					g.events.on_owner_back(self)
 		"hunt":
 			var v = hunt_target
 			if not Actor.ok(v) or v.state == "captive" or v.state == "caged" or v.state == "hidden" or timer <= 0.0:
@@ -277,6 +305,9 @@ func update(dt: float) -> void:
 		"return":
 			if L.dist_to(wp) < 5.0 and wp_is_gate:
 				_cage_captives(g)
+				for m in members:
+					if is_instance_valid(m) and m.alive:
+						m.stolen = []
 				state = "patrol"
 				pick_waypoint()
 			if timer <= 0.0:

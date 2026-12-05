@@ -21,6 +21,11 @@ const SIEGE := {"twig": 1.0, "wood": 0.12, "stone": 0.012, "metal": 0.005}
 const DOOR_SIEGE := 0.1
 const BRUTE_SIEGE := 7.0
 const DOOR_REPAIR := {"wood": 150}
+## Сильная и слабая сторона стены (0.15.2). Внутренняя сторона — та, где стоит фундамент или перекрытие
+## (пол дома), внешняя — где пусто. Удары снаружи ослаблены (стена сделана, чтобы держать),
+## изнутри стену легко разобрать (снести лишнее или прорубить выход). Стены между двумя клетками — обычные.
+const SIDE_OUT_K := 0.75
+const SIDE_IN_K := 3.0
 ## Колючки: рама с заострёнными кольями на земле. Ранят и замедляют всех, кто в них зашёл, и понемногу
 ## изнашиваются сами. Не улучшаются; чинятся киянкой.
 const SPIKES_HP := 300.0
@@ -110,6 +115,31 @@ static func siege_k(b: Dictionary) -> float:
 	if String(b["piece"]) == "spikes":
 		return SPIKES_SIEGE
 	return float(SIEGE.get(String(b["tier"]), 1.0))
+
+## Множитель урона по стене от удара из точки from: SIDE_OUT_K снаружи, SIDE_IN_K изнутри, 1 — для остального
+static func side_k(g, b: Dictionary, from) -> float:
+	var s := wall_side(g, b, from)
+	return SIDE_OUT_K if s == 1 else (SIDE_IN_K if s == -1 else 1.0)
+
+## С какой стороны стены точка from: 1 — снаружи (пол дома по ту сторону), -1 — изнутри, 0 — непонятно
+## (не стена, стена между двумя клетками или вовсе без пола)
+static func wall_side(g, b: Dictionary, from) -> int:
+	if not (from is Vector3) or not is_edge(String(b["piece"])):
+		return 0
+	var base: Vector3 = b["base"]
+	var n: Vector3 = Basis(Vector3.UP, float(b["rot"])) * Vector3(0, 0, 1)
+	var dd: float = n.dot((from as Vector3) - base)
+	if absf(dd) < 0.02:
+		return 0
+	var sg := signf(dd)
+	var lift := Vector3(0, 0.05, 0)
+	var mine := not cell_at(g, base + n * sg * CELL * 0.5 + lift, 0.45).is_empty()
+	var other := not cell_at(g, base - n * sg * CELL * 0.5 + lift, 0.45).is_empty()
+	if other and not mine:
+		return 1
+	if mine and not other:
+		return -1
+	return 0
 
 ## Камень или металл: обычный мертвец у такой стены долго не стоит и идёт искать слабое место
 static func is_stone_like(b: Dictionary) -> bool:
@@ -921,7 +951,11 @@ static func melee_hit(g, b: Dictionary, def: Dictionary, weapon: String, point: 
 		p.vm.hit_kick(0.7)
 		g.build_op(b, "repair", amount)
 		return
-	var dmg := float(def["damage"]) * armor_of(b)
+	var sk := side_k(g, b, p.position)
+	var dmg := float(def["damage"]) * armor_of(b) * sk
+	if sk > 1.0 and not bool(b.get("_soft_told", false)):
+		b["_soft_told"] = true
+		g.hud.message("Изнутри стена разбирается быстро — это её слабая сторона", "info")
 	g.fx.impact(point, _hit_color(b), 8)
 	g.sfx.play("hit_stone" if is_stone_like(b) else "hit_wood", 0.7)
 	p.vm.hit_kick(0.8)
@@ -992,6 +1026,7 @@ static func apply_op(g, b: Dictionary, op: String, arg: Variant, who: String) ->
 			g.sound_at("click", b["pos"], 0.06)
 		"damage":
 			b["hp"] = float(b["hp"]) - float(arg)
+			b["hit_t"] = float(g.elapsed)      # шкаф строителя не чинит деталь, по которой только что били
 			if float(b["hp"]) <= 0.0:
 				destroy(g, b)
 				return ""

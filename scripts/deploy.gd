@@ -1,17 +1,86 @@
 class_name Deploy
 extends RefCounted
-## Размещаемые постройки: ящик, печь, верстаки, спальник и кровать. Модели, коллизия, работа печи.
+## Размещаемые постройки: ящик, печь, верстаки, спальник, кровать и шкаф строителя. Модели, коллизия, работа печи и шкафа.
 
 const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
-	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр"}
+	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя"}
 const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
-	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1)}
+	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1),
+	"cupboard": Vector3(0.95, 1.8, 0.55)}
 ## Спальные места: на них можно возродиться после смерти; число — перезарядка в секундах после возрождения
 const SPAWN_COOL := {"sleeping_bag": 120.0, "bed": 60.0}
 
 static func is_spawn(kind: String) -> bool:
 	return SPAWN_COOL.has(kind)
-const SLOTS := {"box": 18, "furnace": 6, "campfire": 4}
+const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12}
+
+## Шкаф строителя (0.15.2): пока в нём есть дерево, камень или металл, все детали дома в радиусе
+## CUP_R понемногу чинятся сами — за счёт ресурса своего материала (как ремонт киянкой).
+## Деталь, по которой били последние CUP_HIT_DELAY секунд, не чинится: шкаф не спасает от штурма,
+## но после него сам латает дыры, пока хозяина нет дома.
+const CUP_RES := ["wood", "stones", "metal_frag"]
+const CUP_R := 25.0
+const CUP_TICK := 2.0          # раз в столько секунд — порция ремонта
+const CUP_FRAC := 0.025        # доля прочности детали за порцию (2,5% за 2 с ≈ полная починка за 80 с)
+const CUP_PIECES := 3          # сколько деталей чинится за порцию (самые побитые)
+const CUP_HIT_DELAY := 12.0
+
+static func is_cupboard(kind: String) -> bool:
+	return kind == "cupboard"
+
+## Есть ли в шкафу хоть что-то для ремонта
+static func cup_has_res(d: Dictionary) -> bool:
+	for id in CUP_RES:
+		if Inv.count(d["items"], id) > 0:
+			return true
+	return false
+
+## Хозяин: порция ремонта от шкафа d. Возвращает число починенных деталей
+static func tick_cupboard(game, d: Dictionary, dt: float) -> int:
+	d["t"] = float(d.get("t", 0.0)) + dt
+	if float(d["t"]) < CUP_TICK:
+		return 0
+	d["t"] = 0.0
+	var items: Array = d["items"]
+	var c: Vector3 = d["base"]
+	var now: float = float(game.elapsed)
+	var hurt: Array = []
+	for b in game.builds:
+		if b.get("removed", false):
+			continue
+		var q: Vector3 = b["base"]
+		if Vector2(q.x - c.x, q.z - c.z).length() > CUP_R or absf(q.y - c.y) > 15.0:
+			continue
+		var mx := Building.max_hp(String(b["piece"]), String(b["tier"]))
+		if float(b["hp"]) >= mx - 0.01:
+			continue
+		if now - float(b.get("hit_t", -999.0)) < CUP_HIT_DELAY:
+			continue
+		hurt.append([float(b["hp"]) / mx, b, mx])
+	if hurt.is_empty():
+		d["working"] = false
+		return 0
+	hurt.sort_custom(func(x, y): return float(x[0]) < float(y[0]))
+	var n := 0
+	for e in hurt:
+		if n >= CUP_PIECES:
+			break
+		var b: Dictionary = e[1]
+		var mx: float = e[2]
+		var amount := minf(mx * CUP_FRAC, mx - float(b["hp"]))
+		var cost := Building.repair_cost(b, amount)
+		var ok := true
+		for id in cost:
+			if Inv.count(items, String(id)) < int(cost[id]):
+				ok = false
+		if not ok:
+			continue
+		for id in cost:
+			Inv.remove(items, String(id), int(cost[id]))
+		Building.apply_op(game, b, "repair", amount, "")
+		n += 1
+	d["working"] = n > 0
+	return n
 
 ## Печь и костёр: горят на дровах (слот 0), печь плавит руду и жарит еду, костёр только жарит
 static func is_fire(kind: String) -> bool:
@@ -116,6 +185,32 @@ static func model(kind: String) -> Node3D:
 			# откинутый уголок с подкладкой у изголовья
 			_mi(Models.box(Vector3(0.56, 0.03, 0.8)), lining, Vector3(-0.62, 0.075, 0), g)
 			_mi(Models.box(Vector3(0.3, 0.11, 0.52)), pillow, Vector3(-0.68, 0.14, 0), g, Vector3(0, 0, 0.12))
+		"cupboard":
+			# высокий узкий шкаф из досок с железными уголками; на дверце — молоток и пила
+			_mi(Models.box(Vector3(0.9, 1.7, 0.5)), dark_wood, Vector3(0, 0.9, 0), g)
+			_mi(Models.box(Vector3(0.95, 0.06, 0.55)), planks, Vector3(0, 1.78, 0), g)
+			for x2 in [-0.48, 0.48]:
+				_mi(Models.box(Vector3(0.06, 1.8, 0.06)), planks, Vector3(x2, 0.9, 0.25), g)
+				_mi(Models.box(Vector3(0.06, 1.8, 0.06)), planks, Vector3(x2, 0.9, -0.25), g)
+			# две створки и щель между ними
+			for x3 in [-0.22, 0.22]:
+				_mi(Models.box(Vector3(0.42, 1.5, 0.03)), planks, Vector3(x3, 0.95, 0.26), g)
+				for y3 in [0.45, 1.45]:
+					_mi(Models.box(Vector3(0.2, 0.05, 0.02)), rust, Vector3(x3 + (0.1 if x3 < 0 else -0.1) * -1.0, y3, 0.285), g)
+			_mi(Models.box(Vector3(0.02, 1.5, 0.035)), Tex.color_mat(Color(0.08, 0.06, 0.05)), Vector3(0, 0.95, 0.265), g)
+			for x4 in [-0.05, 0.05]:
+				_mi(Models.box(Vector3(0.03, 0.12, 0.04)), metal, Vector3(x4, 1.0, 0.29), g)
+			# уголки
+			for x5 in [-0.45, 0.45]:
+				for y5 in [0.12, 1.72]:
+					_mi(Models.box(Vector3(0.1, 0.1, 0.03)), rust, Vector3(x5, y5, 0.28), g)
+			# молоток на крюке сбоку
+			_mi(Models.cyl(0.02, 0.02, 0.36, 6), planks, Vector3(0.5, 1.15, 0.05), g)
+			_mi(Models.box(Vector3(0.05, 0.06, 0.16)), metal, Vector3(0.5, 1.33, 0.05), g)
+			# лампочка-индикатор: горит, пока шкаф чинит дом
+			var lamp := _mi(Models.sphere(0.04, 6, 4), Tex.color_mat(Color(0.4, 1.0, 0.4), {"emission": Color(0.3, 1.0, 0.3), "emission_energy": 2.5}), Vector3(0, 1.62, 0.29), g)
+			lamp.name = "Glow"
+			lamp.visible = false
 		"bed":
 			var frame := Tex.mat("planks", Color(0.62, 0.48, 0.34), false, 1.5)
 			var mattress := Tex.mat("canvas", Color(0.7, 0.66, 0.58), false, 2.0)
@@ -164,6 +259,8 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 		d["lit"] = false
 		d["t"] = 0.0
 		d["burn"] = 0
+	if is_cupboard(kind):
+		d["t"] = 0.0
 	return d
 
 ## Половина размера предмета в плане (x — ширина, y — глубина)

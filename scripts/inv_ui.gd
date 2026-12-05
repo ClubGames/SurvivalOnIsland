@@ -431,6 +431,10 @@ func _refresh_cont() -> void:
 			cont_status.add_theme_color_override("font_color", Hud.C_DIM)
 		else:
 			cont_status.add_theme_color_override("font_color", Hud.C_ACC)
+	elif Deploy.is_cupboard(String(cont.get("kind", ""))):
+		var has := Deploy.cup_has_res(cont)
+		cont_status.text = "чинит дом" if has else "положите материалы"
+		cont_status.add_theme_color_override("font_color", Hud.C_ACC if has else Hud.C_DIM)
 
 func _refresh_detail() -> void:
 	for c in detail.get_children():
@@ -622,7 +626,11 @@ func _kind_name(id: String) -> String:
 func _can_place(key: String, j: int, id: String) -> bool:
 	if key == "wear":
 		return String(Items.ITEMS.get(id, {}).get("wear", "")) == String(Inv.WEAR_SLOTS[j])
+	if key == "cont" and not cont.is_empty() and Deploy.is_cupboard(String(cont.get("kind", ""))) and not Deploy.CUP_RES.has(id):
+		return false
 	return true
+
+const CUP_REFUSE := "В шкаф строителя кладут только дерево, камень и металл"
 
 ## Перенос n штук из ячейки (fk, i) в (tk, j): в пустую, в такую же стопку или обмен местами
 func move(fk: String, i: int, tk: String, j: int, n: int) -> bool:
@@ -635,6 +643,8 @@ func move(fk: String, i: int, tk: String, j: int, n: int) -> bool:
 		return false
 	n = clampi(n, 1, int(src["n"]))
 	if not _can_place(tk, j, src["id"]):
+		if tk == "cont":
+			hud.message(CUP_REFUSE, "warn")
 		return false
 	var dst = B[j]
 	# модуль, брошенный на оружие в инвентаре, ставится на него
@@ -718,6 +728,9 @@ func quick_move(key: String, i: int) -> void:
 		hud.message("Нет места в инвентаре", "warn")
 		return
 	if not cont.is_empty():
+		if not _can_place("cont", 0, String(s["id"])):
+			hud.message(CUP_REFUSE, "warn")
+			return
 		var left2 := Inv.add_stack(cont["items"], s)
 		if left2 >= int(s["n"]):
 			hud.message("В «%s» нет места" % String(cont["name"]), "warn")

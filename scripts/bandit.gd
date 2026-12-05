@@ -17,6 +17,11 @@ var siege_b: Dictionary = {}   # налёт: деталь базы, котору
 var siege_tt := 0.0
 var siege_chk := 0.0
 var siege_touch := false       # деталь прямо перед носом (луч упёрся)
+var stolen: Array = []         # налёт без хозяина: стопки, вынесенные из ящиков базы
+var loot_box: Dictionary = {}  # ящик, который сейчас обчищает
+var loot_t := 0.0
+const STEAL_MAX := 4           # сколько стопок унесёт один бандит
+const STEAL_EVERY := 2.2       # секунд на одну стопку
 
 func setup_bandit(g, pos: Vector3, gng, guard = null, force_wid: String = "", is_boss: bool = false) -> void:
 	boss = is_boss
@@ -113,9 +118,13 @@ func ai(dt: float) -> void:
 			stop()
 			yaw += sin(g.elapsed * 0.3 + id) * dt * 0.4
 
-## Налёт на базу: подходит к ближайшей детали и рубит её; по пути ломает то, что преграждает дорогу
+## Налёт на базу: подходит к ближайшей детали и рубит её; по пути ломает то, что преграждает дорогу.
+## Если хозяев нет дома (gang.absent) — ищет ящики и выносит из них вещи, а стены рубит лениво
 func _siege(dt: float) -> void:
 	var g = game
+	if gang.absent:
+		if _loot_raid(dt):
+			return
 	siege_tt -= dt
 	if siege_b.is_empty() or siege_b.get("removed", false) or siege_tt <= 0.0:
 		siege_b = g.nearest_build(position, 40.0)
@@ -144,11 +153,76 @@ func _siege(dt: float) -> void:
 		cool = 1.6
 		attack_anim = 1.0
 		var wb: Dictionary = siege_b
-		var dmg := float(w["damage"]) * dmg_k * WorldEvents.SIEGE_DMG_K
+		var dmg := float(w["damage"]) * dmg_k * WorldEvents.SIEGE_DMG_K * (WorldEvents.ABSENT_DMG_K if gang.absent else 1.0)
 		set_pending(0.3, func():
 			if alive and not wb.get("removed", false):
-				g.damage_build(wb, dmg, false, "Бандиты ломают")
+				g.damage_build(wb, dmg, false, "Бандиты ломают", position)
 		)
+
+## Ближайший к бандиту непустой ящик базы (не печь и не шкаф строителя) в радиусе 30 м от цели налёта
+func _pick_box() -> Dictionary:
+	var best: Dictionary = {}
+	var bd := INF
+	var c: Vector3 = gang.wp
+	for d in game.deploys:
+		if String(d["kind"]) != "box" or Inv.is_empty(d["items"]):
+			continue
+		var q: Vector3 = d["base"]
+		if Vector2(q.x - c.x, q.z - c.z).length() > 30.0:
+			continue
+		var dd := q.distance_to(position)
+		if dd < bd:
+			bd = dd
+			best = d
+	return best
+
+## Налёт без хозяина: идёт к ящику и по одной стопке выносит вещи. Мешает стена — рубит её (вполсилы,
+## см. WorldEvents.ABSENT_DMG_K). false — ящиков нет или руки заняты: тогда обычная (ленивая) осада
+func _loot_raid(dt: float) -> bool:
+	var g = game
+	if stolen.size() >= STEAL_MAX:
+		stop()
+		return true
+	if loot_box.is_empty() or not g.deploys.has(loot_box) or Inv.is_empty(loot_box["items"]):
+		loot_box = _pick_box()
+		if loot_box.is_empty():
+			return false
+	var bp: Vector3 = loot_box["base"]
+	var hd := Vector2(bp.x - position.x, bp.z - position.z).length()
+	if hd > 1.5:
+		siege_chk -= dt
+		if siege_chk <= 0.0:
+			siege_chk = 0.35
+			var nw: Dictionary = g.build_in_way(self, bp)
+			siege_touch = not nw.is_empty()
+			if siege_touch:
+				siege_b = nw
+				siege_tt = 6.0
+		if siege_touch and not siege_b.is_empty() and not siege_b.get("removed", false):
+			return false      # путь к ящику закрыт — ломаем то, что мешает
+		move_to(bp, run_speed * 0.8, dt, 1.0, true)
+		return true
+	stop()
+	face_to(bp, dt)
+	loot_t -= dt
+	if loot_t <= 0.0:
+		loot_t = STEAL_EVERY
+		attack_anim = 0.6
+		var items: Array = loot_box["items"]
+		var idx: Array = []
+		for i in items.size():
+			if items[i] != null:
+				idx.append(i)
+		if not idx.is_empty():
+			var i2: int = idx[randi() % idx.size()]
+			stolen.append(items[i2])
+			items[i2] = null
+			g.world.mark(loot_box)
+			g.hud.container_changed(loot_box)
+			g.sound_at("bag", position, 0.08, 0.6)
+			if g.events != null:
+				g.events.on_box_robbed(loot_box)
+	return true
 
 ## Добытчик у ресурса: подходит к своему месту и рубит/колет
 func _work(dt: float) -> void:
