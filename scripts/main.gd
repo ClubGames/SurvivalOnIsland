@@ -4829,6 +4829,12 @@ func _test_v16() -> bool:
 		have0 = 0
 	if quests.is_ready(qd):
 		errs.append("задание на доставку готово без вещей")
+	# после прежних проверок рюкзак бывает полон — освобождаем пару ячеек под вещи для доставки
+	for i in range(maxi(0, player.main.size() - 3), player.main.size()):
+		var sl0 = player.main[i]
+		if sl0 != null and String(sl0["id"]) != item:
+			player.main[i] = null
+	player.changed()
 	player.give(item, int(qd["need"]) - have0, true)
 	if quests.turn_in(quests.active.size() - 1, vn) != "" or player.count(item) != 0:
 		errs.append("доставка не сдана (осталось %s ×%d)" % [item, player.count(item)])
