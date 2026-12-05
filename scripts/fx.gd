@@ -19,6 +19,8 @@ class Pool:
 	func _init(m: MultiMesh) -> void:
 		mm = m
 
+	const SMOKE_WIND := Vector3(0.9, 0.0, 0.35)
+
 	func add(p: Vector3, v: Vector3, l: float, s: float, g: float, c: Color) -> void:
 		if count >= 1600:
 			return
@@ -42,11 +44,16 @@ class Pool:
 			v *= (1.0 - minf(1.0, dt * 1.5))
 			vel[i] = v
 			pos[i] += v * dt
+			if size[i] < 0.0:
+				pos[i] += SMOKE_WIND * dt     # дым сносит ветром
 			i += 1
 		mm.visible_instance_count = count
 		for k in count:
 			var t := life[k] / maxl[k]
 			var s := size[k] * (t if shrink else 1.0)
+			if size[k] < 0.0:
+				# дым (отрицательный размер): клубы растут и тают по мере подъёма
+				s = -size[k] * (0.35 + (1.0 - t) * 1.25) * minf(1.0, t * 4.0)
 			mm.set_instance_transform(k, Transform3D(Basis.IDENTITY.scaled(Vector3(s, s, s)), pos[k]))
 			var c := col[k]
 			if not shrink:
@@ -136,8 +143,8 @@ func campfire(p: Vector3) -> void:
 
 ## Сигнальный дым (сброшенный груз): клубы поднимаются столбом метров на 10–15
 func smoke(p: Vector3, c: Color = Color(0.88, 0.32, 0.22)) -> void:
-	var col := c.lerp(Color(0.62, 0.6, 0.58), randf() * 0.45)
-	lit.add(p + rv(0.2), Vector3(randf_range(-0.4, 0.4), randf_range(1.5, 2.5), randf_range(-0.4, 0.4)), randf_range(3.5, 5.0), randf_range(0.45, 0.8), -4.5, col)
+	var col := c.lerp(Color(0.55, 0.53, 0.52), randf_range(0.15, 0.75))
+	lit.add(p + rv(0.25), Vector3(randf_range(-1.6, 1.6), randf_range(1.0, 2.0), randf_range(-1.6, 1.6)), randf_range(4.0, 6.0), -randf_range(0.4, 0.75), -2.2, col)
 
 func flash(p: Vector3) -> void:
 	for i in 6:
