@@ -1182,7 +1182,9 @@ func c_test(what: String, arg: int) -> void:
 			for a in game.actors:
 				if is_instance_valid(a) and int(a.id) == arg:
 					a.remove()
+					game.actors.erase(a)   # сразу из списка: иначе следующий тик NPC наткнётся на удалённого
 					res = true
+					break
 		"burning":
 			res = false
 			for a in game.actors:
