@@ -4682,10 +4682,14 @@ func _test_v16() -> bool:
 			errs.append("игрок ранит своего стражника")
 		comp.position = far + Vector3(18, 0.3, 0)
 		comp.position.y = world.h(comp.position.x, comp.position.z) + 0.1
+		comp.target = null
+		comp.alert_t = 0.0
 		var d0 := comp.dist_to(player.position)
-		await _sim(6.0)
+		for i in 150:
+			comp.tick(0.05)
+			await get_tree().physics_frame
 		var d1 := comp.dist_to(player.position)
-		_log("  стражник: до хозяина %.1f → %.1f м" % [d0, d1])
+		_log("  стражник: до хозяина %.1f → %.1f м (цель %s, режим %s)" % [d0, d1, str(comp.target.kind) if Actor.ok(comp.target) else "нет", comp.mode])
 		if d1 > d0 - 3.0:
 			errs.append("стражник не идёт за хозяином: %.1f → %.1f м" % [d0, d1])
 		# отстал — появляется рядом
