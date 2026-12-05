@@ -508,6 +508,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	add_child(game3d)
 	sky = DayNight.new(game3d, settings["quality"])
 	print("Небо: %d мс" % (Time.get_ticks_msec() - t0))
+	_mon_objs = null
 	world = World.new(game3d, sd)
 	print("Мир: %d мс" % (Time.get_ticks_msec() - t0))
 	hud.map_tex = ImageTexture.create_from_image(world.map_image)
@@ -940,6 +941,8 @@ func _take_or_request(it: Dictionary) -> void:
 func alert_guards(t: Object) -> void:
 	for a in actors:
 		if a is Bandit and a.gang == null and a.alive:
+			if a.mon_post and t is Node3D and a.position.distance_to((t as Node3D).position) > 70.0:
+				continue
 			a.target = t
 			a.alert_t = 20.0
 
@@ -1281,9 +1284,15 @@ func prompt_for(it) -> String:
 		return "[E] Освободить пленника (%s)" % it.display_name
 	match String(it["type"]):
 		"container":
+			if it.has("hack") and int(it["hack_state"]) < 2 and not it["empty"]:
+				if int(it["hack_state"]) == 1:
+					return "%s — идёт взлом, ещё %d с" % [it["name"], ceili(float(it["hack_t"]))]
+				return "[E] Взломать замок: %s (%d с, на шум придут мародёры)" % [it["name"], int(it["hack"])]
 			if it["empty"] or Inv.is_empty(it["items"]):
 				return "%s — пусто" % it["name"]
 			return "[E] Обыскать: %s" % it["name"]
+		"mondoor", "switch":
+			return mon_prompt(it)
 		"plant":
 			return "[E] Собрать: %s" % it["name"]
 		"collect":
@@ -1329,7 +1338,12 @@ func interact() -> void:
 		hud.message(res["msg"], "good")
 		return
 	match String(it["type"]):
+		"mondoor", "switch":
+			_mon_use(it)
 		"container":
+			if it.has("hack") and int(it["hack_state"]) < 2 and not it["empty"]:
+				_mon_use(it)
+				return
 			if it["empty"] or Inv.is_empty(it["items"]):
 				if float(it.get("respawn", 0.0)) > 0.0 and net.mode != "client":
 					hud.message("Пусто. Новый лут появится примерно через %d мин." % maxi(1, ceili(float(it["timer"]) / 60.0)), "info")
@@ -1353,6 +1367,230 @@ func interact() -> void:
 				if not _open_busy_check(it):
 					return
 				hud.open_loot(it)
+
+# ---------------- монументы: двери с картами, рубильники, взлом ----------------
+var _mon_objs = null      # интерактивные объекты монументов (двери, рубильники, запертые ящики)
+var _mon_dir_t := 0.0
+
+func mon_prompt(it: Dictionary) -> String:
+	if String(it["type"]) == "switch":
+		var on := bool(it["on"])
+		if String(it["kind"]) == "generator":
+			if on:
+				return "Генератор работает — питание ещё %d с" % ceili(float(it["timer"]))
+			return "[E] Запустить генератор (питание дверей на 5 мин; шум привлечёт мародёров)"
+		return "[E] %s: %s" % [it["name"], "погасить" if on else "зажечь"]
+	if it.has("exit_of"):
+		var d: Dictionary = it["exit_of"]
+		return "Дверь открыта" if bool(d["open"]) else "[E] Кнопка выхода — открыть дверь"
+	if bool(it["open"]):
+		return "%s открыта · закроется через %d с" % [it["name"], ceili(float(it["timer"]))]
+	var need := String(it["need"])
+	var cn := String(Monuments.CARD_NAMES.get(need, need))
+	if not Monuments.door_powered(it):
+		return "%s — считыватель без питания (запусти генератор)" % it["name"]
+	if player.count(need) <= 0:
+		return "%s заперта — нужна %s" % [it["name"], cn]
+	return "[E] %s: приложить %s" % [it["name"], cn]
+
+## Игрок нажал E у двери / рубильника / запертого ящика монумента
+func _mon_use(it: Dictionary) -> void:
+	var card := ""
+	if String(it["type"]) == "mondoor" and not it.has("exit_of"):
+		var need := String(it["need"])
+		if bool(it["open"]):
+			return
+		if not Monuments.door_powered(it):
+			hud.message("Считыватель без питания — найди и запусти генератор.", "warn")
+			return
+		if player.count(need) <= 0:
+			hud.message("Нужна %s." % String(Monuments.CARD_NAMES.get(need, need)), "warn")
+			return
+		card = need
+	if net.mode == "client":
+		if card != "":
+			player.take(card, 1)
+		net.send_monop(it, card)
+		return
+	var r := mon_op(it, player, card != "")
+	if card != "" and bool(r.get("used", false)):
+		player.take(card, 1)
+	if String(r.get("msg", "")) != "":
+		hud.message(String(r["msg"]), String(r.get("kind", "info")))
+
+## Действие у хозяина (или в одиночной игре). who — кто нажал; card — карта у него есть (и будет отдана при used)
+func mon_op(it: Dictionary, who, card: bool) -> Dictionary:
+	match String(it["type"]):
+		"mondoor":
+			var d: Dictionary = it.get("exit_of", it)
+			if bool(d["open"]):
+				return {"msg": "Дверь уже открыта"}
+			var by_card := not it.has("exit_of")
+			if by_card:
+				if not Monuments.door_powered(d):
+					return {"msg": "Считыватель без питания — запусти генератор", "kind": "warn"}
+				if not card:
+					return {"msg": "Нужна %s" % String(Monuments.CARD_NAMES.get(String(d["need"]), "ключ-карта")), "kind": "warn"}
+			d["open"] = true
+			d["timer"] = Monuments.DOOR_OPEN_TIME
+			Monuments.apply_door(d)
+			world.mark(d)
+			sound_at("door_open", d["center"], 0.05)
+			sound_at("click", d["pos"], 0.08, 0.7)
+			if by_card:
+				return {"msg": "Карта принята — %s открыта на 10 минут" % String(d["name"]).to_lower(), "kind": "good", "used": true}
+			return {"msg": "Дверь открыта"}
+		"switch":
+			if String(it["kind"]) == "generator":
+				if bool(it["on"]):
+					return {"msg": "Генератор уже работает (ещё %d с)" % ceili(float(it["timer"]))}
+				it["on"] = true
+				it["timer"] = 300.0
+				Monuments.apply_switch(it)
+				world.mark(it)
+				sound_at("rise", it["pos"], 0.03)
+				_mon_raid(it["pos"], 2, who)
+				return {"msg": "Генератор запущен: питание есть на 5 минут. Шум услышали мародёры!", "kind": "warn"}
+			it["on"] = not bool(it["on"])
+			Monuments.apply_switch(it)
+			world.mark(it)
+			sound_at("click", it["pos"], 0.05)
+			return {"msg": "%s %s" % [it["name"], "зажжён" if it["on"] else "погашен"], "kind": "info"}
+		"container":
+			if not it.has("hack"):
+				return {}
+			if int(it["hack_state"]) == 1:
+				return {"msg": "Идёт взлом — ещё %d с" % ceili(float(it["hack_t"]))}
+			if int(it["hack_state"]) == 0:
+				it["hack_state"] = 1
+				it["hack_t"] = float(it["hack"])
+				it["hack_wave"] = 0
+				world.mark(it)
+				sound_at("tick", it["pos"], 0.05)
+				_mon_raid(it["pos"], 3, who)
+				return {"msg": "Взлом начат: %d с. Держи оборону — мародёры уже идут!" % int(it["hack"]), "kind": "warn"}
+	return {}
+
+## Отряд мародёров идёт к точке монумента и нападает на игрока
+func _mon_raid(at: Vector3, n: int, tgt) -> void:
+	var made := 0
+	for t in 30:
+		if made >= n:
+			break
+		var a := randf() * TAU
+		var dd := randf_range(30.0, 42.0)
+		var x := at.x + cos(a) * dd
+		var z := at.z + sin(a) * dd
+		var hh := world.h(x, z)
+		if hh < 0.8 or nearest_player_dist(Vector3(x, 0, z)) < 22.0:
+			continue
+		var b := _spawn_post_bandit(Vector3(x, hh, z), at)
+		if tgt != null and is_instance_valid(tgt):
+			b.target = tgt
+			b.alert_t = 90.0
+		made += 1
+
+func _spawn_post_bandit(pos: Vector3, post: Vector3) -> Bandit:
+	var b := Bandit.new()
+	b.setup_bandit(self, pos, null, post)
+	b.mon_post = true
+	b.title = "Мародёр"
+	b.max_hp *= 1.3
+	b.hp = b.max_hp
+	actors.append(b)
+	return b
+
+## Таймеры: дверь закрывается сама, генератор глохнет, идёт взлом (переходы — только у хозяина)
+func _mon_tick(dt: float, authority: bool) -> void:
+	if _mon_objs == null:
+		_mon_objs = []
+		for it in world.interactables:
+			var tp := String(it["type"])
+			if (tp == "mondoor" and not it.has("exit_of")) or tp == "switch" or it.has("hack"):
+				_mon_objs.append(it)
+	for it in _mon_objs:
+		match String(it["type"]):
+			"mondoor":
+				if not bool(it["open"]):
+					continue
+				it["timer"] = maxf(0.0, float(it["timer"]) - dt)
+				if authority and float(it["timer"]) <= 0.0:
+					# в проёме кто-то стоит — подождём
+					var c: Vector3 = it["center"]
+					var busy := false
+					for p in all_players():
+						if p.alive and Vector2(p.position.x - c.x, p.position.z - c.z).length() < 1.1:
+							busy = true
+					if busy:
+						it["timer"] = 2.0
+						continue
+					it["open"] = false
+					Monuments.apply_door(it)
+					world.mark(it)
+					sound_at("door_close", c, 0.05)
+			"switch":
+				if not bool(it["on"]) or String(it["kind"]) != "generator":
+					continue
+				it["timer"] = maxf(0.0, float(it["timer"]) - dt)
+				if authority and float(it["timer"]) <= 0.0:
+					it["on"] = false
+					Monuments.apply_switch(it)
+					world.mark(it)
+			"container":
+				if int(it["hack_state"]) != 1:
+					continue
+				it["hack_t"] = maxf(0.0, float(it["hack_t"]) - dt)
+				if not authority:
+					continue
+				if int(it.get("hack_wave", 0)) == 0 and float(it["hack_t"]) < float(it["hack"]) * 0.5:
+					it["hack_wave"] = 1
+					_mon_raid(it["pos"], 2, nearest_player(it["pos"], 80.0))
+					if net.mode != "":
+						net.announce("К взламываемому ящику идёт вторая волна мародёров!", "warn")
+					else:
+						hud.message("К ящику идёт вторая волна мародёров!", "warn")
+				if float(it["hack_t"]) <= 0.0:
+					it["hack_state"] = 2
+					world.mark(it)
+					sound_at("open", it["pos"], 0.05)
+					if net.mode != "":
+						net.announce("%s взломан!" % it["name"], "good")
+					else:
+						hud.message("%s взломан — забирай добычу!" % it["name"], "good")
+
+## Жизнь монументов (у хозяина): мародёры на постах, мертвецы из могил у руин ночью
+func _mon_director(dt: float) -> void:
+	_mon_dir_t -= dt
+	if _mon_dir_t > 0.0:
+		return
+	_mon_dir_t = 4.0
+	for a in actors:
+		if a is Bandit and a.mon_post and a.alive and nearest_player_dist(a.position) > 230.0:
+			a.remove()
+	for m in world.monuments:
+		var c := Vector3(m["x"], m["baseY"], m["z"])
+		var pd := nearest_player_dist(c)
+		if m.has("graves") and is_night() and pd < 32.0:
+			var near := 0
+			for a in actors:
+				if a is Zombie and a.alive and a.position.distance_to(c) < 40.0:
+					near += 1
+			if near < 3 and randf() < 0.45:
+				var gl: Array = m["graves"]
+				var gp: Vector3 = gl[randi() % gl.size()]
+				var zb := Zombie.new()
+				zb.setup_zombie(self, gp, day)
+				actors.append(zb)
+				sound_at("groan", gp, 0.04)
+		if m.has("guards") and not is_same(m, base_mon) and pd > 75.0 and pd < 170.0 and elapsed > float(m.get("guard_t", 0.0)):
+			var alive := 0
+			for a in actors:
+				if a is Bandit and a.mon_post and a.alive and a.guard_pos is Vector3 and (a.guard_pos as Vector3).distance_to(c) < 30.0:
+					alive += 1
+			if alive == 0:
+				m["guard_t"] = elapsed + 480.0
+				for gp in m["guards"]:
+					_spawn_post_bandit(gp, gp)
 
 ## Сетевая игра: ящик одновременно обыскивает только один игрок
 func _open_busy_check(it: Dictionary) -> bool:
@@ -1884,7 +2122,7 @@ func director(dt: float) -> void:
 	if not base_mon.is_empty():
 		var guards := 0
 		for a in actors:
-			if a is Bandit and a.gang == null and a.alive and not a.boss:
+			if a is Bandit and a.gang == null and a.alive and not a.boss and not a.mon_post:
 				guards += 1
 		if find_boss() == null:
 			boss_timer -= dt
@@ -1912,6 +2150,7 @@ func director(dt: float) -> void:
 				vl.setup_villager(self, v, v["homePoints"][0])
 				actors.append(vl)
 	_animal_director(dt)
+	_mon_director(dt)
 	# стража деревень пополняется, пока игрок далеко
 	vguard_timer -= dt
 	if vguard_timer <= 0.0:
@@ -2007,6 +2246,7 @@ func update(dt: float, input_active: bool) -> void:
 	sky.update(hour)
 	world.player_pos = player.position
 	world.update(dt, elapsed, sky.daylight, not client)
+	_mon_tick(dt, not client)
 	_world_events()
 	world.water_mat.set_shader_parameter("sky_color", sky.horizon)
 	world.water_mat.set_shader_parameter("light_k", lerpf(0.25, 1.0, sky.daylight))
@@ -2624,6 +2864,9 @@ func _stub_monument(t: String, layout: Node, holder: Node3D) -> Array:
 	m.build(layout)
 	return [m, w]
 
+static func _conts(list: Array) -> Array:
+	return list.filter(func(it): return String(it["type"]) == "container")
+
 static func _mesh_verts(root: Node) -> int:
 	var n := 0
 	for c in root.get_children():
@@ -2632,6 +2875,180 @@ static func _mesh_verts(root: Node) -> int:
 			for s in am.get_surface_count():
 				n += am.surface_get_array_len(s)
 	return n
+
+## v0.12: монументы — двери с ключ-картами, генератор, взлом ящика, фонарь маяка, мародёры, обзорные точки
+func _test_v12() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.hp = 100.0
+	var doors: Array = []
+	var gens: Array = []
+	var lamp_sw: Array = []
+	var hacks: Array = []
+	var exits := 0
+	for it in world.interactables:
+		match String(it["type"]):
+			"mondoor":
+				if it.has("exit_of"):
+					exits += 1
+				else:
+					doors.append(it)
+			"switch":
+				if String(it["kind"]) == "generator":
+					gens.append(it)
+				else:
+					lamp_sw.append(it)
+			"container":
+				if it.has("hack"):
+					hacks.append(it)
+	_log("монументы v12: дверей %d (кнопок выхода %d), генераторов %d, фонарей %d, запертых ящиков %d" % [doors.size(), exits, gens.size(), lamp_sw.size(), hacks.size()])
+	if exits != doors.size():
+		errs.append("кнопок выхода %d при %d дверях" % [exits, doors.size()])
+	# 1. цепочка карт: радиовышка (зелёная) → блокпост (синяя) → база бандитов (красная)
+	var need_of := {"radio": "keycard_green", "military": "keycard_blue", "bandit_base": "keycard_red"}
+	for t in need_of:
+		var ml := world.monuments_of(String(t))
+		if ml.is_empty():
+			continue
+		var found := false
+		for d in doors:
+			if is_same(d["mon"], ml[0]) and String(d["need"]) == String(need_of[t]):
+				found = true
+		if not found:
+			errs.append("%s: нет двери под %s" % [t, need_of[t]])
+	for k in ["green", "blue", "red"]:
+		var id := "keycard_" + String(k)
+		if not Items.ITEMS.has(id) or not ResourceLoader.exists("res://assets/icons/%s.png" % id):
+			errs.append("нет предмета или иконки " + id)
+		if not Items.roll_loot("card_" + String(k)).has(id):
+			errs.append("в кейсе card_%s нет карты" % k)
+	var el := Items.roll_loot("elite")
+	if int(el.get("scrap", 0)) < 40 or el.size() < 4:
+		errs.append("бедный лут запертого ящика: " + str(el))
+	# 2. дверь серверной: без питания и без карты закрыта; генератор → карта → открыта → сама закрывается
+	var rd: Dictionary = {}
+	for d in doors:
+		if d.has("power"):
+			rd = d
+	if not world.monuments_of("radio").is_empty() and rd.is_empty():
+		errs.append("у двери радиовышки нет питания от генератора")
+	if not rd.is_empty():
+		var gen: Dictionary = rd["power"]
+		while player.count("keycard_green") > 0:
+			player.take("keycard_green", 1)
+		mon_op(rd, player, false)
+		if bool(rd["open"]):
+			errs.append("дверь открылась без карты")
+		player.give("keycard_green", 1, true)
+		_mon_use(rd)
+		if bool(rd["open"]) or player.count("keycard_green") != 1:
+			errs.append("дверь открылась без питания или карта пропала")
+		if not prompt_for(rd).contains("питания"):
+			errs.append("подсказка двери без питания: " + prompt_for(rd))
+		var na := actors.size()
+		mon_op(gen, player, false)
+		if not bool(gen["on"]) or not Monuments.door_powered(rd):
+			errs.append("генератор не дал питание")
+		if actors.size() - na < 1:
+			errs.append("на шум генератора никто не пришёл")
+		if not prompt_for(rd).contains("приложить"):
+			errs.append("подсказка двери с картой: " + prompt_for(rd))
+		_mon_use(rd)
+		if not bool(rd["open"]) or player.count("keycard_green") != 0:
+			errs.append("карта не открыла дверь или не потратилась")
+		await _frames(2)
+		if not (rd["shape"] as CollisionShape3D).disabled:
+			errs.append("коллизия открытой двери не отключилась")
+		var wd := SaveGame.collect_world(self, false)
+		var so: Dictionary = (wd["objs"] as Dictionary).get(int(rd["uid"]), {})
+		if not bool(so.get("open", false)):
+			errs.append("открытая дверь не попала в сохранение")
+		var far := player.position
+		player.position = Vector3(rd["center"]) + Vector3(0, 0, 40)
+		_mon_tick(Monuments.DOOR_OPEN_TIME + 1.0, true)
+		player.position = far
+		if bool(rd["open"]):
+			errs.append("дверь не закрылась сама через 10 минут")
+		if bool(gen["on"]):
+			errs.append("генератор не заглох")
+		var ex: Dictionary = {}
+		for it in world.interactables:
+			if it.has("exit_of") and is_same(it["exit_of"], rd):
+				ex = it
+		if ex.is_empty():
+			errs.append("нет кнопки выхода у серверной")
+		else:
+			mon_op(ex, player, false)
+			if not bool(rd["open"]):
+				errs.append("кнопка выхода не открыла дверь без питания")
+			rd["timer"] = 0.01
+			_mon_tick(0.1, true)
+	# 3. взлом ящика у самолёта: мародёры идут волнами, после таймера ящик открыт
+	if not hacks.is_empty():
+		var hc: Dictionary = hacks[0]
+		var na2 := actors.size()
+		var r := mon_op(hc, player, false)
+		if int(hc["hack_state"]) != 1 or actors.size() - na2 < 2:
+			errs.append("взлом не начался или никто не пришёл: %s, мародёров %d" % [str(r), actors.size() - na2])
+		if not prompt_for(hc).contains("взлом"):
+			errs.append("подсказка взлома: " + prompt_for(hc))
+		_mon_tick(float(hc["hack"]) * 0.6, true)
+		if int(hc.get("hack_wave", 0)) != 1:
+			errs.append("вторая волна мародёров не пришла")
+		_mon_tick(float(hc["hack"]), true)
+		if int(hc["hack_state"]) != 2:
+			errs.append("ящик не взломался")
+	elif not world.monuments_of("plane").is_empty():
+		errs.append("у самолёта нет запертого ящика")
+	# 4. фонарь маяка гасится и зажигается
+	for sw in lamp_sw:
+		var bd: Dictionary = sw["beam"]
+		mon_op(sw, player, false)
+		var off := not bool(bd["on"])
+		world.update(0.1, elapsed, 0.0, true)
+		var hidden_beam := not (bd["node"] as Node3D).visible
+		mon_op(sw, player, false)
+		world.update(0.1, elapsed, 0.0, true)
+		if not off or not hidden_beam or not bool(bd["on"]) or not (bd["node"] as Node3D).visible:
+			errs.append("фонарь маяка не переключается")
+	# 5. мародёры занимают блокпост, когда игрок подходит
+	var mil := world.monuments_of("military")
+	if not mil.is_empty():
+		for a in actors:
+			if a is Bandit and a.mon_post:
+				a.remove()
+		actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+		var keep := player.position
+		var mp := Vector3(mil[0]["x"], 0, mil[0]["z"])
+		player.position = mp + Vector3(100, 0, 0)
+		player.position.y = world.h(player.position.x, player.position.z) + 1.0
+		mil[0]["guard_t"] = 0.0
+		_mon_dir_t = 0.0
+		_mon_director(0.1)
+		var posts := 0
+		for a in actors:
+			if a is Bandit and a.mon_post and a.alive:
+				posts += 1
+		player.position = keep
+		if posts != (mil[0]["guards"] as Array).size():
+			errs.append("на блокпосту %d мародёров вместо %d" % [posts, (mil[0]["guards"] as Array).size()])
+	# 6. виды изнутри для обзора и мертвецы из могил у руин
+	for t in ["wreck", "lighthouse", "radio", "military", "plane", "bandit_base"]:
+		var ml := world.monuments_of(t)
+		if not ml.is_empty() and (ml[0].get("views", []) as Array).is_empty():
+			errs.append("у монумента %s нет видов изнутри" % t)
+	var ru := world.monuments_of("ruins")
+	if not ru.is_empty() and (ru[0].get("graves", []) as Array).is_empty():
+		errs.append("у руин нет могил")
+	for a in actors:
+		if a is Bandit and a.mon_post:
+			a.remove()
+	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+	for e in errs:
+		_log("  ОШИБКА V12: " + str(e))
+	_log("монументы v0.12: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
+	return errs.is_empty()
 
 ## v0.11: сцены монументов для редактора — перенос в сцену, сохранение, правка и сборка по ней
 func _test_v11() -> bool:
@@ -2666,15 +3083,16 @@ func _test_v11() -> bool:
 	var rw = ref[1]
 	var ref_shapes: int = rm.body.get_child_count()
 	var ref_verts := _mesh_verts(rm.root)
+	var rconts := _conts(rw.interactables)
 	var ms2 := MonumentScene.new()
 	ms2.monument_type = "military"
 	ms2.bake_all()
 	var geo := ms2.get_node("Geometry")
 	var crates := ms2.get_node("Crates")
 	_log("сцена монумента: деталей %d, ящиков %d, фонарей %d (в коде: ящиков %d, фонарей %d, коллизий %d, вершин %d)" % [geo.get_child_count(), crates.get_child_count(),
-		ms2.get_node("Lamps").get_child_count(), rw.interactables.size(), rw.lamps.size(), ref_shapes, ref_verts])
-	if crates.get_child_count() != rw.interactables.size():
-		errs.append("ящиков в сцене %d, в коде %d" % [crates.get_child_count(), rw.interactables.size()])
+		ms2.get_node("Lamps").get_child_count(), rconts.size(), rw.lamps.size(), ref_shapes, ref_verts])
+	if crates.get_child_count() != rconts.size():
+		errs.append("ящиков в сцене %d, в коде %d" % [crates.get_child_count(), rconts.size()])
 	if ms2.get_node("Lamps").get_child_count() != rw.lamps.size():
 		errs.append("фонарей в сцене %d, в коде %d" % [ms2.get_node("Lamps").get_child_count(), rw.lamps.size()])
 	# правка: сдвинуть первый ящик, удалить одну твёрдую деталь, добавить свою коробку
@@ -2718,15 +3136,16 @@ func _test_v11() -> bool:
 			if e is StaticBody3D:
 				shapes += (e as Node).get_child_count()
 		var verts := _mesh_verts(bm.root)
-		_log("по сцене: коллизий %d (в коде %d), вершин %d (в коде %d), ящиков %d, фонарей %d, своих узлов %d" % [shapes, ref_shapes, verts, ref_verts, bw.interactables.size(), bw.lamps.size(), bm.extra_nodes.size()])
+		var bconts := _conts(bw.interactables)
+		_log("по сцене: коллизий %d (в коде %d), вершин %d (в коде %d), ящиков %d, фонарей %d, своих узлов %d" % [shapes, ref_shapes, verts, ref_verts, bconts.size(), bw.lamps.size(), bm.extra_nodes.size()])
 		if shapes != ref_shapes - 1:
 			errs.append("коллизий по сцене %d, ожидалось %d" % [shapes, ref_shapes - 1])
 		if verts >= ref_verts or verts < ref_verts * 0.95:
 			errs.append("вершин по сцене %d при %d в коде" % [verts, ref_verts])
-		if bw.interactables.size() != rw.interactables.size() or bw.lamps.size() != rw.lamps.size():
-			errs.append("ящиков/фонарей по сцене %d/%d" % [bw.interactables.size(), bw.lamps.size()])
-		elif ((bw.interactables[0]["pos"] as Vector3) - (rw.interactables[0]["pos"] as Vector3) - Vector3(3, 0, 0)).length() > 0.05:
-			errs.append("сдвинутый ящик не на месте: %s vs %s" % [str(bw.interactables[0]["pos"]), str(rw.interactables[0]["pos"])])
+		if bconts.size() != rconts.size() or bw.lamps.size() != rw.lamps.size() or bw.interactables.size() != rw.interactables.size():
+			errs.append("ящиков/фонарей по сцене %d/%d" % [bconts.size(), bw.lamps.size()])
+		elif ((bconts[0]["pos"] as Vector3) - (rconts[0]["pos"] as Vector3) - Vector3(3, 0, 0)).length() > 0.05:
+			errs.append("сдвинутый ящик не на месте: %s vs %s" % [str(bconts[0]["pos"]), str(rconts[0]["pos"])])
 		if bm.root.get_node_or_null("MyBox") == null:
 			errs.append("своя коробка из сцены не добавилась")
 		# материалы восстановились по метаданным: у слитого меша есть текстуры
@@ -2800,12 +3219,12 @@ func _mon_review() -> void:
 				a.visible = false
 		var r := float(m["r"])
 		var views := [
-			[Vector3(r * 0.9, r * 0.6, r * 0.9), Vector3(0, 1, 0)], [Vector3(-r * 0.9, r * 0.6, r * 0.9), Vector3(0, 1, 0)],
-			[Vector3(-r * 0.9, r * 0.6, -r * 0.9), Vector3(0, 1, 0)], [Vector3(r * 0.9, r * 0.6, -r * 0.9), Vector3(0, 1, 0)],
+			[Vector3(r * 0.9, r * 0.6, r * 0.9), Vector3(0, 1, 0)], [Vector3(-r * 0.9, r * 0.6, -r * 0.9), Vector3(0, 1, 0)],
 			[Vector3(0.5, r * 1.5, 1.0), Vector3(0, 0, 0)],
-			[Vector3(r * 0.5, 1.7, r * 0.55), Vector3(0, 1.5, 0)], [Vector3(-r * 0.55, 1.7, -r * 0.4), Vector3(0, 1.5, 0)],
-			[Vector3(-r * 0.45, 1.7, r * 0.5), Vector3(r * 0.1, 1.2, -r * 0.2)],
 		]
+		# виды изнутри, которые задал сам монумент (Monuments.view): лестницы, комнаты за дверями
+		for v in m.get("views", []):
+			views.append(v)
 		var i := 0
 		for v in views:
 			await _mon_shot_at(m, v[0], v[1], "m_%s_%d" % [key, i], 800)
@@ -4651,6 +5070,12 @@ func _run_autotest() -> void:
 		_log("V11 FAIL")
 		await _frames(2)
 		get_tree().quit(12)
+		return
+	var v12_ok: bool = await _test_v12()
+	if not v12_ok:
+		_log("V12 FAIL")
+		await _frames(2)
+		get_tree().quit(13)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

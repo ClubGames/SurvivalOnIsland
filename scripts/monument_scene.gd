@@ -321,6 +321,8 @@ func _bake(geo: bool, crates: bool, lamps: bool) -> void:
 			var o: Dictionary = c[2]
 			mc.loot = String(o.get("loot", "same"))
 			mc.no_respawn = bool(o.get("no_respawn", false))
+			mc.title = String(o.get("name", ""))
+			mc.hack_time = float(o.get("hack", 0.0))
 			var tc: Transform3D = c[1]
 			mc.transform = tc.orthonormalized()
 			mc.name = "%s_%d" % [String(c[0]), k]

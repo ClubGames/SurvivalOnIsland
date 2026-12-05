@@ -113,8 +113,20 @@ static func box_mesh(size: Vector3) -> BoxMesh:
 		_box_cache[k] = Models.box(size)
 	return _box_cache[k]
 
+## Насколько уходят в землю детали, стоящие на земле монумента: на неровном рельефе стены
+## и столбы не висят в воздухе, а «врастают» в грунт (opts sink — своя глубина, 0 — не углублять)
+const SINK := 1.0
+
+## Деталь стоит на земле монумента: текущая система координат не поднята и не наклонена
+func _on_ground(ly: float) -> bool:
+	return absf(ly + xf.origin.y) < 0.02 and xf.basis.y.is_equal_approx(Vector3.UP)
+
 func box(w: float, hh: float, d: float, lx: float, ly: float, lz: float, m: Material, o: Dictionary = {}) -> void:
 	var rot := Vector3(o.get("rx", 0.0), o.get("ry", 0.0), o.get("rz", 0.0))
+	var sink: float = o.get("sink", SINK if hh >= 0.3 else 0.0)
+	if sink > 0.0 and rot.x == 0.0 and rot.z == 0.0 and _on_ground(ly):
+		hh += sink
+		ly -= sink
 	var t := xf * Transform3D(Basis.from_euler(rot), Vector3(lx, ly + hh / 2.0, lz))
 	var collide: bool = o.get("collide", (rot.x == 0.0 and rot.z == 0.0) or o.get("force_collide", false))
 	# 4-й элемент — твёрдая ли деталь (при переносе в сцену коллизия строится по ней самой)
@@ -148,6 +160,13 @@ func cyl(rt: float, rb: float, hh: float, lx: float, ly: float, lz: float, m: Ma
 	if not _cyl_cache.has(k):
 		_cyl_cache[k] = Models.cyl(rt, rb, hh, seg)
 	var rot := Vector3(o.get("rx", 0.0), o.get("ry", 0.0), o.get("rz", 0.0))
+	var sink: float = o.get("sink", SINK if hh >= 0.3 else 0.0)
+	if sink > 0.0 and not o.has("center") and rot.x == 0.0 and rot.z == 0.0 and _on_ground(ly):
+		hh += sink
+		ly -= sink
+		k = "%s|%s|%s|%s" % [rt, rb, hh, seg]
+		if not _cyl_cache.has(k):
+			_cyl_cache[k] = Models.cyl(rt, rb, hh, seg)
 	var t := xf * Transform3D(Basis.from_euler(rot), Vector3(lx, ly + hh / 2.0, lz))
 	if o.has("center"):
 		t = xf * Transform3D(Basis.from_euler(rot), o["center"])
@@ -184,8 +203,10 @@ func wall_z(L: float, hh: float, t: float, lx: float, ly: float, lz: float, m: M
 		box(t, hh - gap_h, gap, lx, ly + gap_h, lz, m)
 
 ## Контейнеры по ценности: бочка < ящик < сундук < военный ящик (Items.roll_loot)
-const CRATE_NAMES := {"barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля"}
-const CRATE_RESPAWN := {"barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0}
+const CRATE_NAMES := {"barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля",
+	"elite": "Запертый ящик", "card_green": "Кейс смотрителя", "card_blue": "Кейс связиста", "card_red": "Кейс офицера"}
+const CRATE_RESPAWN := {"barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0, "elite": 1200.0,
+	"card_green": 900.0, "card_blue": 900.0, "card_red": 900.0}
 ## Размер коллизии контейнера
 static func crate_size(kind: String) -> Vector3:
 	match kind:
@@ -227,10 +248,16 @@ func crate_at(kind: String, t: Transform3D, opts: Dictionary = {}) -> Dictionary
 		loot_kind = kind
 	var gpos: Vector3 = root.transform * (t * Vector3(0, hh * 0.6, 0))
 	var cont := {
-		"type": "container", "kind": loot_kind, "name": CRATE_NAMES.get(loot_kind, "Ящик"), "node": node,
+		"type": "container", "kind": loot_kind, "name": String(opts.get("name", CRATE_NAMES.get(loot_kind, "Ящик"))), "node": node,
 		"pos": gpos, "items": Inv.from_dict(Items.roll_loot(loot_kind), 12), "respawn": 0.0 if opts.get("no_respawn", false) else float(CRATE_RESPAWN.get(loot_kind, 420.0)),
 		"timer": 0.0, "empty": false,
 	}
+	# запертый ящик: сначала взлом (секунды), во время взлома к нему идут враги
+	if float(opts.get("hack", 0.0)) > 0.0:
+		cont["hack"] = float(opts["hack"])
+		cont["hack_state"] = 0
+		cont["hack_t"] = 0.0
+		cont["mon"] = mon
 	world.interactables.append(cont)
 	return cont
 
@@ -258,7 +285,7 @@ func tower(lx: float, lz: float, hh: float = 4.5) -> void:
 	var wood := M("planks")
 	for dd: Vector2 in [Vector2(-1.2, -1.2), Vector2(1.2, -1.2), Vector2(-1.2, 1.2), Vector2(1.2, 1.2)]:
 		box(0.2, hh + 2.0, 0.2, lx + dd.x, 0, lz + dd.y, wood)
-	box(2.8, 0.2, 2.8, lx, hh, lz, wood, {"collide": false})
+	box(2.8, 0.2, 2.8, lx, hh, lz, wood)
 	box(2.8, 0.9, 0.1, lx, hh + 0.2, lz - 1.35, wood, {"collide": false})
 	box(2.8, 0.9, 0.1, lx, hh + 0.2, lz + 1.35, wood, {"collide": false})
 	box(0.1, 0.9, 2.8, lx - 1.35, hh + 0.2, lz, wood, {"collide": false})
@@ -345,6 +372,9 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 	wall_open_z(d - t * 2.0, hh, t, -w / 2.0 + t / 2.0, 0, 0, wall_m, side, fr)
 	wall_open_z(d - t * 2.0, hh, t, w / 2.0 - t / 2.0, 0, 0, wall_m, side, fr)
 	box(w - 0.1, 0.12, d - 0.1, 0, 0, 0, M("planks"))
+	# каменный цоколь уходит в землю: дом не висит над склоном
+	if lift <= 0.0:
+		box(w + 0.24, 1.2, d + 0.24, 0, -1.1, 0, M("stone"), {"collide": false})
 	# угловые брёвна
 	for cx: float in [-w / 2.0, w / 2.0]:
 		for cz: float in [-d / 2.0, d / 2.0]:
@@ -358,8 +388,8 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 	if o.get("chimney", false):
 		box(0.65, hh + 1.6, 0.65, w * 0.3, 0, -d * 0.25, M("stone"), {"collide": false})
 		box(0.8, 0.15, 0.8, w * 0.3, hh + 1.6, -d * 0.25, M("stone"), {"collide": false})
-	# приоткрытая дверь
-	if dw < 2.0:
+	# приоткрытая дверь (no_leaf — в проёме своя дверь, например стальная с ключ-картой)
+	if dw < 2.0 and not o.get("no_leaf", false):
 		var ang := 1.15
 		box(dw - 0.08, 2.0, 0.06, -dw / 2.0 + cos(ang) * (dw / 2.0), 0.12, d / 2.0 + sin(ang) * (dw / 2.0), M("wood_dark"), {"ry": -ang, "collide": false})
 	if o.get("porch", false):
@@ -400,6 +430,15 @@ func _interior(w: float, d: float, kind: String) -> void:
 			barrel_deco(w / 2.0 - 0.6, -d / 2.0 + 0.6, 0.12)
 			barrel_deco(w / 2.0 - 0.6, -d / 2.0 + 1.4, 0.12)
 			shelf(-w / 2.0 + 0.3, 0.6, PI / 2.0)
+		"armory":
+			# оружейные стойки вдоль стен и ящики с патронами
+			for sd: float in [-1.0, 1.0]:
+				box(0.25, 1.8, d - 1.2, sd * (w / 2.0 - 0.35), 0.12, -0.2, M("olive"), {"collide": false})
+				for k in 4:
+					box(0.06, 1.1, 0.12, sd * (w / 2.0 - 0.5), 0.5, -d / 2.0 + 0.9 + k * 0.55, M("dark"), {"collide": false, "rz": sd * 0.12})
+				collider_box(Vector3(0.5, 1.8, d - 1.2), Vector3(sd * (w / 2.0 - 0.4), 1.0, -0.2))
+			crate_deco(0.0, -d / 2.0 + 0.55, 0.12, 0.0, true)
+			crate_deco(0.0, -d / 2.0 + 0.55, 0.74, 0.2, true)
 		"office":
 			table(-w / 2.0 + 1.0, -d / 2.0 + 0.7, 0.0, true)
 			chair(-w / 2.0 + 1.0, -d / 2.0 + 1.35, 0.0)
@@ -649,6 +688,154 @@ func smolder(lx: float, lz: float) -> void:
 		cyl(0.09, 0.09, 1.1, 0, 0, 0, M("soot"), {"rz": PI / 2.0, "ry": i * 1.1, "collide": false, "center": Vector3(lx, 0.1, lz)})
 	world.fires.append(wpos(lx, 0, lz))
 
+
+# =================== Интерактив: двери с ключ-картой, рубильники, лестницы ===================
+const CARD_NAMES := {"keycard_green": "зелёная ключ-карта", "keycard_blue": "синяя ключ-карта", "keycard_red": "красная ключ-карта"}
+const CARD_COLORS := {"keycard_green": Color(0.25, 0.8, 0.35), "keycard_blue": Color(0.3, 0.5, 1.0), "keycard_red": Color(0.95, 0.25, 0.2)}
+const DOOR_OPEN_TIME := 600.0   # открытая картой дверь сама закрывается через 10 минут
+
+## Стальная дверь в проёме: петля в (lx - w/2), полотно вдоль локальной X, лицевая сторона (+Z) — где считыватель.
+## need — какая карта нужна; power — рубильник, без питания которого считыватель не работает.
+## Внутри (по -Z) — кнопка выхода: изнутри дверь открывается без карты.
+func mon_door(lx: float, lz: float, ly: float, ry: float, w: float, hh: float, need: String, nm: String, power: Dictionary = {}) -> Dictionary:
+	var t := xf * Transform3D(Basis(Vector3.UP, ry), Vector3(lx, ly, lz))
+	var hinge := t * Transform3D(Basis.IDENTITY, Vector3(-w / 2.0, 0, 0))
+	var pivot := Node3D.new()
+	pivot.name = "MonDoor"
+	pivot.transform = hinge
+	root.add_child(pivot)
+	var door_m := tinted("metal", Color(0.42, 0.45, 0.48), {"metallic": 0.55, "roughness": 0.45})
+	var slab := MeshInstance3D.new()
+	slab.mesh = box_mesh(Vector3(w - 0.04, hh - 0.02, 0.09))
+	slab.material_override = door_m
+	slab.position = Vector3(w / 2.0, hh / 2.0, 0)
+	pivot.add_child(slab)
+	# полоса цвета карты и ручка
+	var stripe := MeshInstance3D.new()
+	stripe.mesh = box_mesh(Vector3(w - 0.1, 0.12, 0.1))
+	stripe.material_override = Tex.color_mat(CARD_COLORS.get(need, Color.WHITE))
+	stripe.position = Vector3(w / 2.0, hh * 0.72, 0)
+	pivot.add_child(stripe)
+	var handle := MeshInstance3D.new()
+	handle.mesh = box_mesh(Vector3(0.05, 0.05, 0.22))
+	handle.material_override = M("dark")
+	handle.position = Vector3(w - 0.14, 1.05, 0)
+	pivot.add_child(handle)
+	# коробка дверной рамы — в общий меш
+	var fr := M("steel")
+	push(Vector3(lx, ly, lz), ry)
+	box(0.1, hh + 0.08, 0.3, -w / 2.0 - 0.05, 0, 0, fr, {"collide": false, "sink": 0.0})
+	box(0.1, hh + 0.08, 0.3, w / 2.0 + 0.05, 0, 0, fr, {"collide": false, "sink": 0.0})
+	box(w + 0.2, 0.08, 0.3, 0, hh, 0, fr, {"collide": false})
+	# считыватель снаружи и кнопка выхода изнутри
+	box(0.2, 0.3, 0.06, w / 2.0 + 0.35, 1.15, 0.2, M("dark"), {"collide": false})
+	box(0.16, 0.16, 0.06, -w / 2.0 - 0.3, 1.15, -0.2, M("red"), {"collide": false})
+	pop()
+	var led := MeshInstance3D.new()
+	led.mesh = box_mesh(Vector3(0.12, 0.07, 0.03))
+	led.position = t * Vector3(w / 2.0 + 0.35, 1.38, 0.24)
+	led.rotation.y = ry + xf.basis.get_euler().y
+	root.add_child(led)
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(w, hh, 0.14)
+	cs.shape = sh
+	cs.transform = t * Transform3D(Basis.IDENTITY, Vector3(0, hh / 2.0, 0))
+	body.add_child(cs)
+	var d := {"type": "mondoor", "name": nm, "need": need, "open": false, "timer": 0.0, "node": pivot, "shape": cs, "led": led,
+		"pos": root.transform * (t * Vector3(w / 2.0 + 0.35, 1.3, 0.25)), "center": root.transform * (t * Vector3(0, 1.0, 0)),
+		"rest": hinge.basis.get_euler().y, "mon": mon}
+	if not power.is_empty():
+		d["power"] = power
+	world.interactables.append(d)
+	var ex := {"type": "mondoor", "name": "Кнопка выхода", "exit_of": d, "pos": root.transform * (t * Vector3(-w / 2.0 - 0.3, 1.25, -0.25)), "mon": mon}
+	world.interactables.append(ex)
+	apply_door(d)
+	return d
+
+## Вид двери по состоянию: полотно, коллизия, огонёк считывателя
+static func apply_door(d: Dictionary) -> void:
+	var open := bool(d.get("open", false))
+	var pv: Node3D = d["node"]
+	if is_instance_valid(pv):
+		pv.rotation.y = float(d["rest"]) + (1.75 if open else 0.0)
+	var cs: CollisionShape3D = d["shape"]
+	if is_instance_valid(cs):
+		cs.set_deferred("disabled", open)
+	var led: MeshInstance3D = d["led"]
+	if is_instance_valid(led):
+		var c := Color(0.2, 1.0, 0.3) if open else (Color(1.0, 0.75, 0.1) if door_powered(d) else Color(1.0, 0.12, 0.08))
+		led.material_override = Tex.color_mat(c, {"emission": c, "emission_energy": 2.5})
+
+static func door_powered(d: Dictionary) -> bool:
+	if not d.has("power"):
+		return true
+	return bool((d["power"] as Dictionary).get("on", false))
+
+## Рубильник/механизм: generator — питание на время, lamp — фонарь маяка (вкл/выкл)
+func mon_switch(kind: String, lx: float, ly: float, lz: float, nm: String) -> Dictionary:
+	var d := {"type": "switch", "kind": kind, "name": nm, "on": false, "timer": 0.0, "pos": _xw(lx, ly, lz), "mon": mon, "lights": []}
+	world.interactables.append(d)
+	return d
+
+## Огонёк, который горит, пока рубильник включён
+func switch_light(sw: Dictionary, lx: float, ly: float, lz: float, c: Color, rng_v: float = 0.0) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = box_mesh(Vector3(0.12, 0.12, 0.12))
+	mi.material_override = Tex.color_mat(c, {"emission": c, "emission_energy": 3.0})
+	mi.position = xf * Vector3(lx, ly, lz)
+	mi.visible = false
+	root.add_child(mi)
+	(sw["lights"] as Array).append(mi)
+	if rng_v > 0.0:
+		var l := OmniLight3D.new()
+		l.light_color = c
+		l.omni_range = rng_v
+		l.light_energy = 1.2
+		l.position = xf * Vector3(lx, ly + 0.3, lz)
+		l.visible = false
+		root.add_child(l)
+		(sw["lights"] as Array).append(l)
+
+static func apply_switch(sw: Dictionary) -> void:
+	var on := bool(sw.get("on", false))
+	for n in sw.get("lights", []):
+		if is_instance_valid(n):
+			(n as Node3D).visible = on
+	if sw.has("beam"):
+		(sw["beam"] as Dictionary)["on"] = on
+	if sw.has("on_change"):
+		(sw["on_change"] as Callable).call()
+
+## Прямой лестничный марш: низ в (lx, ly, lz), подъём на rise вдоль локальной +X (с поворотом ry) на длине run.
+## Видны ступени и тетивы, ходят по наклонной коллизии (как у лестниц-построек).
+func stair(lx: float, ly: float, lz: float, ry: float, rise: float, run: float, w: float, m: Material, rail: bool = true) -> void:
+	push(Vector3(lx, ly, lz), ry)
+	var n := maxi(2, ceili(rise / 0.24))
+	var sr := rise / n
+	var sd := run / n
+	for i in n:
+		box(sd + 0.04, 0.08, w, (i + 0.5) * sd, (i + 1) * sr - 0.08, 0, m, {"collide": false})
+	var ang := atan2(rise, run)
+	var ln := sqrt(rise * rise + run * run)
+	for sz: float in [-1.0, 1.0]:
+		box(ln, 0.22, 0.08, run / 2.0, rise / 2.0 - 0.2, sz * (w / 2.0 + 0.04), M("wood_dark") if m != M("steel") else M("dark"), {"rz": ang, "collide": false})
+		if rail:
+			box(ln, 0.06, 0.06, run / 2.0, rise / 2.0 + 0.85, sz * (w / 2.0 + 0.04), M("dark"), {"rz": ang, "collide": false})
+			for k in 3:
+				var u := (k + 0.5) / 3.0
+				box(0.05, 0.95, 0.05, run * u, rise * u - 0.05, sz * (w / 2.0 + 0.04), M("dark"), {"collide": false, "sink": 0.0})
+	# наклонная плита — по ней и ходят
+	var nrm := Vector3(-sin(ang), cos(ang), 0)
+	_box_shape(Vector3(ln, 0.2, w), xf * Transform3D(Basis(Vector3.FORWARD, -ang), Vector3(run / 2.0, rise / 2.0, 0) - nrm * 0.08))
+	pop()
+
+## Точки для обзорных снимков монумента в CI: [глаз, цель] в координатах монумента
+func view(eye: Vector3, target: Vector3) -> void:
+	if not mon.has("views"):
+		mon["views"] = []
+	(mon["views"] as Array).append([eye, target])
+
 # =================== Конкретные монументы ===================
 ## Имя сцены монумента: тип, а рыбацкая деревня — отдельно от обычной
 static func scene_key(m: Dictionary) -> String:
@@ -695,53 +882,89 @@ func _wreck() -> void:
 	var rust := M("rust")
 	var steel := M("steel")
 	ground(26, 14, -2, 2, Tex.color_mat(Color(0.12, 0.1, 0.09), {"roughness": 0.3}), 0.2)   # мазут на песке
-	# кормовая часть
+	# кормовая часть: трюм (вход с кормы и через разлом), над ним верхняя палуба с рубкой
 	box(14, 0.3, 8, -8, 0, 0, deck)
 	box(14, 4.5, 0.4, -8, 0, -4, hull)
 	box(14, 4.5, 0.4, -8, 0, 4, hull)
 	wall_z(8, 4.5, 0.4, -15, 0, 0, hull, 1.8, 2.4)
+	# верхняя палуба с люком над трапом
+	box(9.4, 0.3, 8.4, -10.3, 4.2, 0, deck)
+	box(1.4, 0.3, 8.4, -1.7, 4.2, 0, deck)
+	box(3.2, 0.3, 5.6, -4.0, 4.2, 1.4, deck)
+	box(3.2, 0.06, 0.06, -4.0, 5.3, -1.4, steel, {"collide": false})       # ограждение люка
+	for i in 3:
+		box(0.06, 0.8, 0.06, -5.5 + i * 1.5, 4.5, -1.4, steel, {"collide": false})
+	collider_box(Vector3(3.2, 1.0, 0.1), Vector3(-4.0, 5.0, -1.4))
+	# трап из трюма на палубу
+	stair(-8.5, 0.3, -2.6, 0.0, 4.2, 6.0, 2.0, steel)
+	# переборка трюма и лампа
+	for i in 3:
+		box(0.25, 4.2, 0.25, -12.5 + i * 3.6, 0.3, 3.6, rust, {"collide": false})
+	lamp(-9.0, 3.6, 2.5, 9.0, Color(1.0, 0.75, 0.45))
 	# ватерлиния и иллюминаторы
 	for sd: float in [-1.0, 1.0]:
 		box(14.05, 0.5, 0.42, -8, 1.0, sd * 4.0, M("red"), {"collide": false})
 		for i in 5:
 			cyl(0.3, 0.3, 0.1, 0, 0, 0, M("window"), {"rx": PI / 2.0, "collide": false, "center": Vector3(-13.5 + i * 2.6, 3.0, sd * 4.22), "seg": 10})
 			ring(0.28, 0.38, Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3(-13.5 + i * 2.6, 3.0, sd * 4.25)), steel)
-		# леер по борту
+		# леер по борту — стоит на верхней палубе
 		for i in 8:
 			box(0.06, 0.9, 0.06, -14.6 + i * 1.95, 4.5, sd * 3.85, steel, {"collide": false})
 		box(14, 0.06, 0.06, -8, 5.35, sd * 3.85, steel, {"collide": false})
-	# рубка с окнами и трубой
-	box(6, 3, 6, -11, 4.5, 0, rust, {"collide": false})
-	box(0.06, 0.9, 4.8, -7.97, 6.1, 0, M("window"), {"collide": false})
-	for sd: float in [-1.0, 1.0]:
-		box(3.6, 0.8, 0.06, -11, 6.1, sd * 3.02, M("window"), {"collide": false})
-	box(6.4, 0.25, 6.4, -11, 7.5, 0, hull, {"collide": false})
-	cyl(0.25, 0.25, 3, -11, 7.7, 0, M("metal"), {"collide": false})
-	cyl(0.85, 0.95, 3.2, -12.8, 7.75, 0, M("dark"), {"collide": false, "seg": 14})
-	cyl(0.9, 0.9, 0.6, -12.8, 9.6, 0, M("red"), {"collide": false, "seg": 14})
-	box(0.6, 0.6, 1.4, -8.3, 7.75, 0, steel, {"collide": false})   # прожектор
+		collider_box(Vector3(14, 1.0, 0.1), Vector3(-8, 5.0, sd * 3.85))
+	# рубка капитана: дверь к люку, окна, внутри стол и сейф
+	var rx0 := -11.6
+	var rw := M("rust")
+	push(Vector3(rx0, 4.5, 0), 0.0)
+	wall_open(6, 3, 0.2, 0, 0, -2.9, rw, [[-1.2, 1.4, 1.1, 2.1], [1.2, 1.4, 1.1, 2.1]], steel)
+	wall_open(6, 3, 0.2, 0, 0, 2.9, rw, [[-1.2, 1.4, 1.1, 2.1], [1.2, 1.4, 1.1, 2.1]], steel)
+	wall_open_z(5.6, 3, 0.2, -2.9, 0, 0, rw, [[0.0, 2.6, 1.0, 2.1]], steel)
+	wall_open_z(5.6, 3, 0.2, 2.9, 0, 0, rw, [[0.0, 1.1, 0.0, 2.1], [-1.8, 0.9, 1.1, 2.0], [1.8, 0.9, 1.1, 2.0]], steel)
+	box(6.4, 0.25, 6.4, 0, 3.0, 0, hull)
+	box(5.6, 0.12, 5.6, 0, 0, 0, M("wood_dark"))
+	table(-1.6, 1.4, 0.0, true)
+	chair(-1.6, 0.7, 0.0)
+	box(1.2, 1.0, 0.5, -2.4, 0, -1.6, steel)                       # штурвал на тумбе
+	cyl(0.45, 0.45, 0.06, 0, 0, 0, M("wood_dark"), {"rx": PI / 2.0, "collide": false, "center": Vector3(-2.4, 1.45, -1.3), "seg": 10})
+	box(0.9, 0.06, 0.02, -2.4, 1.42, -1.3, M("wood_dark"), {"collide": false})
+	box(0.06, 0.9, 0.02, -2.4, 1.0, -1.3, M("wood_dark"), {"collide": false})
+	lamp(0.0, 2.6, 0.0, 7.0)
+	pop()
+	crate("chest", rx0 + 1.5, -2.2, 4.62, PI, {"name": "Сейф капитана"})
+	crate("military", rx0 - 0.6, 2.3, 4.62, 0.0, {"loot": "card_green"})
+	# труба, мачта, прожектор — на крыше рубки
+	cyl(0.25, 0.25, 3, rx0, 7.75, 0, M("metal"), {"collide": false})
+	cyl(0.85, 0.95, 3.2, rx0 - 1.8, 7.75, 0, M("dark"), {"collide": false, "seg": 14})
+	cyl(0.9, 0.9, 0.6, rx0 - 1.8, 9.6, 0, M("red"), {"collide": false, "seg": 14})
+	box(0.6, 0.6, 1.4, rx0 + 2.5, 7.75, 0, steel, {"collide": false})
+	# рваные края разлома
 	for i in 4:
 		box(0.4, 1.0 + i * 0.7, 0.8 + (i % 2), -0.8, 0, -3.5 + i * 2.3, hull, {"rz": 0.2 * (1 if i % 2 else -1), "force_collide": true})
-	# голые шпангоуты в разломе
+	# голые шпангоуты в разломе: стоят на днище и сходятся балкой поверху
 	for i in 4:
-		var rx := 0.3 + i * 1.1
-		box(0.25, 0.25, 7.6, rx, 0, 0, rust, {"collide": false})
+		var fx := 0.3 + i * 1.1
+		var fh := 3.6 - i * 0.6
+		box(0.25, 0.3, 8.0, fx, 0, 0, rust, {"collide": false})
 		for sd: float in [-1.0, 1.0]:
-			box(0.25, 3.6 - i * 0.6, 0.25, rx, 0.1, sd * 3.8, rust, {"collide": false, "rx": -sd * 0.12})
-	# нос, развёрнутый и наклонённый
+			box(0.25, fh, 0.25, fx, 0.0, sd * 3.8, rust, {"collide": false})
+		if i < 2:
+			box(0.25, 0.25, 7.85, fx, fh - 0.25, 0, rust, {"collide": false})
+	# нос, развёрнутый и наклонённый: борта врыты в песок, форштевень сходится клином
 	push(Vector3(9, 0, 1), 0.35, 0.06)
 	box(9, 0.3, 8, 0, 0, 0, deck)
-	box(9, 5, 0.4, 0, 0, -4, hull)
-	box(9, 5, 0.4, 0, 0, 4, hull)
-	box(5.5, 5, 0.4, 6.2, 0, -2.1, hull, {"ry": 0.75})
-	box(5.5, 5, 0.4, 6.2, 0, 2.1, hull, {"ry": -0.75})
+	box(9, 6.2, 0.4, 0, -1.2, -4, hull)
+	box(9, 6.2, 0.4, 0, -1.2, 4, hull)
 	for sd: float in [-1.0, 1.0]:
+		box(6.7, 6.2, 0.4, 7.0, -1.2, sd * 2.0, hull, {"ry": sd * 0.675, "force_collide": true})
 		box(9.05, 0.5, 0.42, 0, 1.0, sd * 4.0, M("red"), {"collide": false})
+	box(5.0, 0.3, 4.6, 6.6, 0, 0, deck)
+	box(2.4, 0.3, 1.8, 9.0, 0, 0, deck)
+	box(0.5, 6.2, 0.5, 9.75, -1.2, 0, hull)
 	cyl(0.35, 0.35, 0.6, 2, 0.3, -2, steel, {"seg": 10})   # кнехты
 	cyl(0.35, 0.35, 0.6, 2, 0.3, 2, steel, {"seg": 10})
 	box(1.4, 1.0, 1.4, 5.0, 0.3, 0, steel)                # брашпиль
 	pop()
-	# упавшая мачта
+	# упавшая мачта — мостик с песка на борт кормы
 	cyl(0.25, 0.3, 16, 0, 0, 0, deck, {"rz": PI / 2.0 - 0.06, "ry": 0.3, "collide": false, "center": Vector3(2, 0.7, 9)})
 	push(Vector3(2, 0, 9), 0.3)
 	collider_box(Vector3(16, 1.2, 0.6), Vector3(0, 0.6, 0))
@@ -783,44 +1006,112 @@ func _wreck() -> void:
 	crate("wood", 10, 1, 0.3, -0.3)
 	crate("barrel", 16.5, -6.5)
 	mon["spawn"] = wpos(-4, 0.5, 15)
+	view(Vector3(-0.5, 1.7, 2.5), Vector3(-8.0, 2.5, -2.6))
+	view(Vector3(-2.5, 6.3, 1.5), Vector3(-11.6, 5.5, 0.0))
+	view(Vector3(-9.6, 6.2, 0.6), Vector3(-13.5, 5.2, -1.0))
 
 func _lighthouse() -> void:
 	label("Маяк")
 	cyl(4.0, 4.2, 0.6, 0, 0, 0, M("stone"), {"seg": 18})
+	# башня из 16 граней: внутри пусто, дверь со стороны +Z, винтовая лестница наверх
+	const N := 16
+	var step := TAU / N
 	for i in 6:
-		var r0 := 3.2 - i * 0.15
-		var r1 := 3.2 - (i + 1) * 0.15
-		cyl(r1, r0, 3.5, 0, 0.6 + i * 3.5, 0, M("white") if i % 2 else M("red"), {"seg": 18, "collide": i == 0})
-	_box_shape(Vector3(4.4, 26, 4.4), Transform3D(Basis.IDENTITY, Vector3(0, 13, 0)))
-	# окна башни по спирали
+		var y0 := 0.6 + i * 3.5
+		var r_out := 3.2 - (i + 0.5) * 0.15
+		var rc := r_out - 0.175
+		var segw := 2.0 * r_out * tan(PI / N) + 0.06
+		var wm := M("white") if i % 2 else M("red")
+		for k in N:
+			var a := k * step
+			if i == 0 and k == 0:
+				box(segw, 1.1, 0.35, 0, y0 + 2.4, rc, wm, {"ry": a})
+				continue
+			box(segw, 3.5, 0.35, sin(a) * rc, y0, cos(a) * rc, wm, {"ry": a})
+	# окна по спирали
 	for i in 5:
-		var a := 0.4 + i * 1.7
+		var kw: int = [3, 6, 10, 13, 1][i]
+		var a := kw * step
 		var yy := 4.5 + i * 3.6
-		var rr := 3.2 - (yy - 0.6) / 3.5 * 0.15
-		push(Vector3(sin(a) * rr, yy, cos(a) * rr), a)
-		box(0.7, 1.1, 0.18, 0, 0, 0, M("window"), {"collide": false})
-		box(0.9, 0.1, 0.3, 0, -0.1, 0.02, M("white"), {"collide": false})
-		pop()
-	# галерея с перилами, фонарь, крыша
-	cyl(3.4, 3.2, 0.3, 0, 21.6, 0, M("dark"), {"collide": false, "seg": 18})
-	for k in 16:
-		var a := k * TAU / 16.0
-		box(0.06, 1.0, 0.06, sin(a) * 3.3, 21.9, cos(a) * 3.3, M("dark"), {"collide": false})
-		box(1.32, 0.06, 0.06, sin(a + TAU / 32.0) * 3.28, 22.85, cos(a + TAU / 32.0) * 3.28, M("dark"), {"collide": false, "ry": a + TAU / 32.0 + PI / 2.0})
-	var glass := Tex.color_mat(Color(1.0, 0.95, 0.7), {"emission": Color(1.0, 0.82, 0.38), "emission_energy": 0.6}).duplicate() as StandardMaterial3D
-	cyl(1.8, 1.8, 2.4, 0, 21.9, 0, glass, {"collide": false})
+		var rr := 3.2 - (yy - 0.6) / 3.5 * 0.15 - 0.17
+		box(0.7, 1.1, 0.42, sin(a) * rr, yy, cos(a) * rr, M("window"), {"ry": a, "collide": false})
+		box(0.9, 0.1, 0.5, sin(a) * (rr + 0.05), yy - 0.1, cos(a) * (rr + 0.05), M("white"), {"ry": a, "collide": false})
+	# винтовая лестница вокруг столба: 85 ступеней по 25 см, 16 на оборот
+	cyl(0.35, 0.35, 21.3, 0, 0.6, 0, M("stone"), {"seg": 10})
+	var ang := atan(0.25 / (1.15 * step))
+	for k in 85:
+		var ac := (3 + k + 0.5) * step
+		var yt := 0.6 + (k + 1) * 0.25
+		box(0.66, 0.12, 1.6, sin(ac) * 1.15, yt - 0.12, cos(ac) * 1.15, M("wood_dark") if k % 2 else M("planks"), {"ry": ac, "collide": false})
+		var yc := yt - 0.125 - 0.1 / cos(ang)
+		_box_shape(Vector3(0.62 / cos(ang), 0.2, 1.6), Transform3D(Basis(Vector3.UP, ac) * Basis(Vector3.FORWARD, -ang), Vector3(sin(ac) * 1.15, yc, cos(ac) * 1.15)))
+		# перила у стены
+		if k % 2 == 0:
+			box(0.05, 1.0, 0.05, sin(ac) * 1.9, yt, cos(ac) * 1.9, M("dark"), {"collide": false})
+	# освещение внутри башни (горит всегда — там темно и днём)
+	for ly: float in [3.5, 10.5, 17.5]:
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.85, 0.6)
+		l.omni_range = 6.5
+		l.light_energy = 0.8
+		l.shadow_enabled = false
+		l.position = xf * Vector3(0.9, ly, 0.9)
+		root.add_child(l)
+	# верх: пол фонарной комнаты (над последним витком — проём) и галерея вокруг
+	var ytop := 21.9
+	for k in N:
+		var a := (k + 0.5) * step
+		if k >= 8 and k <= 14:
+			box(2.0 * 2.05 * tan(PI / N) + 0.05, 0.3, 1.7, sin(a) * 1.2, ytop - 0.3, cos(a) * 1.2, M("dark"), {"ry": a})
+		box(2.0 * 3.45 * tan(PI / N) + 0.05, 0.3, 1.4, sin(a) * 2.75, ytop - 0.3, cos(a) * 2.75, M("dark"), {"ry": a})
+		# перила галереи
+		var ra := k * step
+		box(0.06, 1.0, 0.06, sin(ra) * 3.35, ytop, cos(ra) * 3.35, M("dark"), {"collide": false})
+		box(1.32, 0.06, 0.06, sin(a) * 3.33, ytop + 0.95, cos(a) * 3.33, M("dark"), {"collide": false, "ry": a})
+		collider_box(Vector3(1.34, 1.1, 0.08), Vector3(sin(a) * 3.33, ytop + 0.55, cos(a) * 3.33), a)
+	# ограждение проёма лестницы
+	var ra0 := 15 * step
+	box(0.05, 1.0, 0.05, sin(ra0) * 2.0, ytop, cos(ra0) * 2.0, M("dark"), {"collide": false})
+	box(0.06, 0.06, 1.65, sin(ra0) * 1.2, ytop + 0.95, cos(ra0) * 1.2, M("dark"), {"collide": false, "ry": ra0})
+	collider_box(Vector3(0.08, 1.1, 1.7), Vector3(sin(ra0) * 1.2, ytop + 0.55, cos(ra0) * 1.2), ra0)
+	# фонарная комната: восьмигранное остекление с дверью на галерею
+	var pane := StandardMaterial3D.new()
+	pane.albedo_color = Color(0.75, 0.9, 1.0, 0.22)
+	pane.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pane.roughness = 0.05
+	pane.metallic = 0.3
 	for k in 8:
-		var a := k * TAU / 8.0
-		box(0.08, 2.4, 0.08, sin(a) * 1.82, 21.9, cos(a) * 1.82, M("dark"), {"collide": false})
-	cyl(0.0, 2.4, 1.8, 0, 24.3, 0, M("red"), {"collide": false})
-	cyl(0.08, 0.08, 1.2, 0, 26.0, 0, M("dark"), {"collide": false, "seg": 6})
-	# дверь с крыльцом
-	box(1.3, 2.3, 0.3, 0, 0.6, 3.15, M("dark"), {"collide": false})
-	box(1.7, 0.15, 0.5, 0, 2.9, 3.25, M("white"), {"collide": false})
+		var a := (k + 0.5) * TAU / 8.0
+		var ra := k * TAU / 8.0
+		box(0.09, 2.4, 0.09, sin(ra) * 2.08, ytop, cos(ra) * 2.08, M("dark"), {"collide": false})
+		if k == 5:
+			box(1.7, 0.3, 0.07, sin(a) * 2.0, ytop + 2.1, cos(a) * 2.0, M("dark"), {"ry": a})
+			continue
+		box(1.7, 2.4, 0.04, sin(a) * 2.0, ytop, cos(a) * 2.0, pane, {"ry": a})
+		box(1.7, 0.5, 0.07, sin(a) * 2.0, ytop, cos(a) * 2.0, M("dark"), {"ry": a, "collide": false})
+	cyl(2.35, 2.35, 0.15, 0, ytop + 2.4, 0, M("dark"), {"seg": 8, "ry": PI / 8.0})
+	cyl(0.0, 2.7, 1.8, 0, ytop + 2.55, 0, M("red"), {"collide": false, "seg": 8, "ry": PI / 8.0})
+	cyl(0.08, 0.08, 1.2, 0, ytop + 4.3, 0, M("dark"), {"collide": false, "seg": 6})
+	# сам фонарь: тумба на столбе и линза; рядом рубильник
+	box(0.9, 0.5, 0.9, 0, ytop, 0, M("steel"))
+	var glass := Tex.color_mat(Color(1.0, 0.95, 0.7), {"emission": Color(1.0, 0.82, 0.38), "emission_energy": 0.6}).duplicate() as StandardMaterial3D
+	cyl(0.55, 0.55, 1.1, 0, ytop + 0.5, 0, glass, {"collide": false, "seg": 12})
+	cyl(0.6, 0.6, 0.1, 0, ytop + 1.6, 0, M("dark"), {"collide": false, "seg": 12})
+	var sw := mon_switch("lamp", 0.0, ytop + 0.45, 0.5, "Фонарь маяка")
+	box(0.25, 0.35, 0.08, 0.0, ytop + 0.1, 0.48, M("red"), {"collide": false})
+	# добыча за подъём: сундук на галерее и кейс с зелёной картой у фонаря
+	crate("chest", 2.75, 0.0, ytop, PI / 2.0, {"name": "Сундук смотрителя"})
+	crate("military", -0.95, -0.85, ytop, 4.0, {"loot": "card_green"})
+	# дверной проём внизу: козырёк и ступени
+	box(1.7, 0.15, 0.5, 0, 2.9, 3.3, M("white"), {"collide": false})
 	box(1.8, 0.3, 1.2, 0, 0.0, 4.3, M("stone"))
+	view(Vector3(0.2, 1.7, 2.4), Vector3(1.4, 2.6, -0.6))
+	view(Vector3(-2.1, 10.2, 0.6), Vector3(1.0, 11.0, 0.3))
+	view(Vector3(-0.9, ytop + 1.7, -1.2), Vector3(0.9, ytop + 0.4, 1.0))
+	view(Vector3(0.5, ytop + 1.7, 2.85), Vector3(2.9, ytop + 0.6, -1.0))
 	# вращающийся луч
 	var beam := Node3D.new()
-	beam.position = Vector3(0, 23.1, 0)
+	beam.position = Vector3(0, 23.0, 0)
 	root.add_child(beam)
 	var bm := StandardMaterial3D.new()
 	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -838,7 +1129,11 @@ func _lighthouse() -> void:
 		cone.rotation.z = s * PI / 2.0
 		cone.position.x = s * 35.0
 		beam.add_child(cone)
-	world.beams.append({"node": beam, "glass": glass})
+	# фонарь горит с самого начала; его можно погасить (и зажечь снова) рубильником наверху
+	var bd := {"node": beam, "glass": glass, "on": true}
+	world.beams.append(bd)
+	sw["beam"] = bd
+	sw["on"] = true
 	# дом смотрителя
 	var hx := 9.0
 	house(hx, 0, 0, 8, 6, 3, M("brick"), M("red"), {"chimney": true, "gable": M("white")})
@@ -901,8 +1196,8 @@ func _radio() -> void:
 	var bx := 10.0
 	var cn := M("concrete")
 	var fr := M("steel")
-	wall_open(10, 3.5, 0.5, bx, 0, -3.5, cn, [[-2.5, 1.4, 1.3, 2.3], [2.5, 1.4, 1.3, 2.3]], fr)
-	wall_open(10, 3.5, 0.5, bx, 0, 3.5, cn, [[0.0, 1.6, 0.0, 2.3], [-3.0, 1.4, 1.3, 2.3], [3.0, 1.4, 1.3, 2.3]], fr)
+	wall_open(10, 3.5, 0.5, bx, 0, -3.5, cn, [[-2.5, 1.4, 1.3, 2.3]], fr)
+	wall_open(10, 3.5, 0.5, bx, 0, 3.5, cn, [[-1.0, 1.6, 0.0, 2.3], [-3.6, 1.2, 1.3, 2.3]], fr)
 	wall_open_z(6.5, 3.5, 0.5, bx - 5, 0, 0, cn, [[0.0, 1.4, 1.3, 2.3]], fr)
 	wall_open_z(6.5, 3.5, 0.5, bx + 5, 0, 0, cn, [])
 	box(10.8, 0.4, 7.8, bx, 3.5, 0, cn)
@@ -915,14 +1210,28 @@ func _radio() -> void:
 	for i in 7:
 		box(0.6, 0.06, 0.05, bx + 5.35, 0.4 + i * 0.5, 2.6, fr, {"collide": false})
 	box(10.0, 0.08, 6.4, bx, 0, 0, M("tarmac"), {"collide": false})
-	# внутри: пульт с экранами, стол, полки, койка
+	# внутри: комната связистов и запертая серверная за стальной дверью (зелёная карта + питание от генератора)
 	table(bx - 2.5, -2.6, 0.0, true)
 	table(bx - 0.9, -2.6, 0.0, true)
 	chair(bx - 2.5, -1.9, PI)
-	box(1.5, 1.0, 0.6, bx + 2.5, 0, -2.6, M("metal"))
-	box(1.0, 0.35, 0.02, bx + 2.5, 0.7, -2.29, M("screen"), {"collide": false})
-	shelf(bx + 4.5, 0.6, -PI / 2.0)
 	box(0.8, 0.42, 1.9, bx - 4.2, 0.08, 1.6, M("olive"))
+	wall_open_z(6.5, 3.5, 0.3, bx + 2.0, 0, 0, cn, [[0.0, 1.2, 0.0, 2.3]])
+	box(1.5, 1.0, 0.6, bx + 3.4, 0, -2.6, M("metal"))
+	box(1.0, 0.35, 0.02, bx + 3.4, 0.7, -2.29, M("screen"), {"collide": false})
+	for i in 3:
+		box(0.6, 2.2, 0.9, bx + 4.45, 0, -0.6 + i * 1.0, M("dark"))
+		for k in 4:
+			box(0.02, 0.06, 0.5, bx + 4.14, 0.5 + k * 0.4, -0.6 + i * 1.0, M("screen"), {"collide": false})
+	box(1.2, 0.6, 0.03, bx + 1.82, 2.5, 0.0, M("yellow"), {"collide": false, "ry": PI / 2.0})   # табличка «серверная»
+	# генератор за бункером: даёт питание считывателю на 5 минут, но шумит — сбегаются враги
+	var gen := mon_switch("generator", bx - 2.5, 0.9, -5.35, "Генератор")
+	switch_light(gen, bx - 1.9, 1.3, -5.4, Color(0.3, 1.0, 0.4))
+	switch_light(gen, bx - 0.5, 3.0, 0.0, Color(1.0, 0.92, 0.75), 9.0)
+	switch_light(gen, bx + 3.4, 3.0, 0.5, Color(1.0, 0.92, 0.75), 7.0)
+	box(0.3, 0.4, 0.1, bx - 2.5, 0.75, -5.4, M("red"), {"collide": false})
+	var sdoor := mon_door(bx + 2.0, 0.0, 0.0, -PI / 2.0, 1.2, 2.3, "keycard_green", "Дверь серверной", gen)
+	# без ссылки рубильник → дверь (дверь уже ссылается на рубильник; цикл словарей ломает сравнение ==)
+	gen["on_change"] = func() -> void: Monuments.apply_door(sdoor)
 	# кабель от вышки к бункеру
 	for i in 6:
 		box(1.0, 0.08, 0.08, 2.2 + i * 0.9, 0.04, 0.6 + sin(i) * 0.2, M("dark"), {"collide": false, "ry": 0.15})
@@ -949,11 +1258,15 @@ func _radio() -> void:
 	for i in 6:
 		box(2, 0.9, 0.7, -8 + i * 3.5 * (1.0 if i % 2 else 0.6), 0, -9 + (i % 3) * 1.5, M("concrete"), {"ry": i * 0.7})
 	car_wreck(-9, 9, 0.6, Color(0.55, 0.6, 0.75))
-	crate("military", bx - 2.5, 1.5, 0.08, 0.2)
-	crate("wood", bx + 3, 1.5, 0.08, -0.3)
+	crate("wood", bx - 2.5, 1.5, 0.08, 0.2)
+	crate("military", bx + 3.0, 2.6, 0.08, 0.0)
+	crate("military", bx + 3.2, -1.4, 0.08, 0.3, {"loot": "card_blue"})
 	crate("barrel", -5, 6)
 	crate("barrel", -4.2, 6.6)
 	crate("chest", 4, -7, 0, 0.6)
+	view(Vector3(bx - 3.2, 1.7, 1.8), Vector3(bx + 2.0, 1.1, 0.0))
+	view(Vector3(bx + 2.5, 1.7, 2.7), Vector3(bx + 4.4, 0.8, -1.2))
+	view(Vector3(bx - 0.3, 1.7, -4.3), Vector3(bx - 2.5, 0.8, -6.0))
 
 func _ruins() -> void:
 	label("Заброшенная деревня")
@@ -1008,6 +1321,9 @@ func _ruins() -> void:
 		box(0.12, 1.0, 0.12, gx, 0, gz, M("wood_dark"), {"collide": false, "rz": world.rng.randf_range(-0.2, 0.2)})
 		box(0.6, 0.1, 0.12, gx, 0.65, gz, M("wood_dark"), {"collide": false})
 		box(0.7, 0.2, 1.6, gx, 0, gz + 0.9, M("dirt"), {"collide": false})
+		if not mon.has("graves"):
+			mon["graves"] = []
+		(mon["graves"] as Array).append(wpos(gx, 0, gz + 0.9))
 	fence(-17, -20, -9, -20, M("wood_dark"), 0.9)
 	fence(-17, -20, -17, -13, M("wood_dark"), 0.9)
 	# сухие деревья, телега, колодец
@@ -1080,17 +1396,18 @@ func _military() -> void:
 	_container(-9, -9, Color(0.45, 0.6, 0.45), 0)
 	_container(9, -10, Color(0.4, 0.5, 0.75), PI)
 	_container(-10, 8, Color(0.75, 0.45, 0.3), PI / 2.0)
-	# штаб с окнами
-	house(1.0, -12.0, 0.0, 6.0, 4.0, 2.7, M("olive"), M("olive"), {"flat": true, "kind": "office", "frame": M("steel")})
+	# оружейная: стальная дверь открывается синей картой (её добывают в серверной радиовышки)
+	house(1.0, -12.0, 0.0, 6.0, 4.0, 2.7, M("olive"), M("olive"), {"flat": true, "kind": "armory", "frame": M("steel"), "no_leaf": true})
+	mon_door(1.0, -10.1, 0.0, 0.0, 1.1, 2.15, "keycard_blue", "Дверь оружейной")
+	box(1.6, 0.5, 0.04, 1.0, 2.75, -9.88, M("yellow"), {"collide": false})
+	crate("military", -0.7, -13.2, 0.12, 0.0, {"loot": "card_red"})
+	crate("military", 1.0, -12.55, 0.12, 0.0, {"loot": "elite", "name": "Оружейный ящик"})
 	cyl(0.05, 0.05, 6.0, 3.6, 2.9, -13.5, M("steel"), {"collide": false, "seg": 6})
 	tower(10, 10, 4.5)
 	tower(-13.5, 13.5, 4.5)
-	# лестницы на вышки (для вида)
+	# лестницы на вышки: подходят к открытой стороне площадки (+X)
 	for tp: Vector2 in [Vector2(10, 10), Vector2(-13.5, 13.5)]:
-		for sx: float in [-0.25, 0.25]:
-			box(0.06, 4.6, 0.06, tp.x + sx, 0, tp.y + 1.45, wire, {"collide": false, "rx": -0.12})
-		for k in 9:
-			box(0.5, 0.04, 0.04, tp.x, 0.3 + k * 0.5, tp.y + 1.45 + k * 0.06, wire, {"collide": false})
+		stair(tp.x + 1.4 + 4.9, 0.0, tp.y, PI, 4.7, 4.9, 1.2, M("planks"), true)
 	tent(0, -4, 0, Color(0.6, 0.68, 0.45))
 	tent(-4.5, -3.5, 0, Color(0.55, 0.62, 0.42))
 	# маскировочная сеть над грузовиком
@@ -1131,6 +1448,9 @@ func _military() -> void:
 	crate("barrel", -2.3, 6.5)
 	cyl(0.06, 0.06, 7, 3, 0, -2, M("metal"))
 	box(1.6, 0.9, 0.02, 3.8, 6, -2, Tex.mat("cloth", Color(0.25, 0.4, 0.2), false, 1.0, {"double": true}), {"collide": false})
+	# мародёры занимают блокпост: появляются, когда игрок рядом
+	mon["guards"] = [wpos(-2.0, 0, -8.0), wpos(4.0, 0, -8.5), wpos(-6.0, 0, 4.0), wpos(10.0, 4.75, 10.0), wpos(-13.5, 4.75, 13.5)]
+	view(Vector3(1.0, 1.7, -6.5), Vector3(1.0, 1.2, -10.1))
 
 func _plane() -> void:
 	label("Разбившийся самолёт")
@@ -1141,7 +1461,7 @@ func _plane() -> void:
 	ground(10, 8, -4, 0, M("soot"), 0.1)
 	cyl(1.8, 1.8, 9, 0, 0, 0, al, {"rz": PI / 2.0, "seg": 16, "collide": false, "center": Vector3(-5, 1.7, 0)})
 	cyl(1.82, 1.82, 9, 0, 0, 0, stripe, {"rz": PI / 2.0, "seg": 16, "collide": false, "center": Vector3(-5, 1.25, 0)})
-	cyl(1.8, 0.6, 4, 0, 0, 0, al, {"rz": PI / 2.0, "seg": 16, "collide": false, "center": Vector3(-11.5, 2.0, 0)})
+	cyl(0.6, 1.8, 4, 0, 0, 0, al, {"rz": PI / 2.0, "seg": 16, "collide": false, "center": Vector3(-11.5, 1.9, 0)})
 	collider_box(Vector3(13, 3.5, 3.6), Vector3(-7, 1.75, 0))
 	# иллюминаторы
 	for sd: float in [-1.0, 1.0]:
@@ -1154,7 +1474,7 @@ func _plane() -> void:
 			box(0.12, 0.7, 0.55, -1.65 - i * 0.9, 0.95, sd * 0.7, M("cloth_red"), {"collide": false})
 	push(Vector3(6, 0, 1.5), 0.4)
 	cyl(1.8, 1.8, 7, 0, 0, 0, al, {"rz": PI / 2.0 - 0.1, "seg": 16, "collide": false, "center": Vector3(0, 1.6, 0)})
-	cyl(1.8, 0.3, 2.5, 0, 0, 0, al, {"rz": -PI / 2.0, "collide": false, "center": Vector3(4.6, 1.8, 0.2)})
+	cyl(0.3, 1.8, 2.5, 0, 0, 0, al, {"rz": -PI / 2.0, "collide": false, "center": Vector3(4.7, 1.25, 0)})
 	# кабина
 	for sd: float in [-1.0, 1.0]:
 		box(1.1, 0.5, 0.06, 4.3, 2.4, sd * 0.85, M("window"), {"collide": false, "ry": -sd * 0.5, "rz": -0.3})
@@ -1186,13 +1506,18 @@ func _plane() -> void:
 	for i in 8:
 		var c: Color = bag_c[i % 4]
 		box(0.7, 0.25, 0.5, world.rng.randf_range(-6, 10), 0, world.rng.randf_range(-7, 7), Tex.mat("canvas", c, true, 0.6), {"ry": world.rng.randf() * 3.0, "collide": false})
-	crate("military", 1, -3.3, 0, 0.5)
+	# груз самолёта: запертый ящик — 90 секунд взлома, а на шум идут враги
+	crate("military", 1.0, -0.3, 0, 0.3, {"loot": "elite", "hack": 90.0})
+	box(0.9, 0.06, 0.6, 1.0, 0.62, -0.3, M("yellow"), {"collide": false, "ry": 0.3})
+	crate("military", 1, -3.6, 0, 0.5)
 	crate("chest", -1, 4, 0, 0.2)
 	crate("wood", 3, 5, 0, 1.0)
 	crate("barrel", -14, 4)
 	crate("wood", 13, -3, 0, -0.3)
 	for i in 8:
 		box(0.5 + world.rng.randf(), 0.1, 0.5 + world.rng.randf(), (world.rng.randf() - 0.5) * 24.0, 0, (world.rng.randf() - 0.5) * 16.0, al, {"ry": world.rng.randf() * 3.0, "collide": false})
+	view(Vector3(3.6, 1.7, -3.2), Vector3(1.0, 0.4, -0.3))
+	view(Vector3(-15.5, 3.0, 4.5), Vector3(-10.0, 2.0, 0.0))
 
 func _spikes(L: float, lx: float, lz: float, along_x: bool, hh: float) -> void:
 	var cone := Models.cyl(0.0, 0.3, 0.8, 5)
@@ -1223,11 +1548,14 @@ func _bandit_base() -> void:
 	for seg in [[0.0, -S + 1.0, S * 2.0 - 2.0, true], [-S + 1.0, 0.0, S * 2.0 - 2.0, false], [S - 1.0, 0.0, S * 2.0 - 2.0, false]]:
 		var along: bool = seg[3]
 		var L: float = seg[2]
-		box(L if along else 1.2, 0.12, 1.2 if along else L, seg[0], 2.6, seg[1], M("planks"), {"collide": false})
+		box(L if along else 1.2, 0.12, 1.2 if along else L, seg[0], 3.0, seg[1], M("planks"))
 		var n := int(L / 4.0)
 		for i in n + 1:
 			var u := -L / 2.0 + i * L / n
-			box(0.18, 2.6, 0.18, seg[0] + (u if along else 0.5 * signf(-float(seg[0]))), 0, seg[1] + (0.0 if along else u) + (0.5 if along else 0.0), wd, {"collide": false})
+			box(0.18, 3.0, 0.18, seg[0] + (u if along else 0.5 * signf(-float(seg[0]))), 0, seg[1] + (0.0 if along else u) + (0.5 if along else 0.0), wd, {"collide": false})
+	# сходни на помост: с него видно, что за частоколом
+	stair(-14.0, 0.0, -S + 1.6 + 5.0, PI / 2.0, 3.0, 5.0, 1.4, M("planks"), false)
+	stair(-S + 1.6 + 5.0, 0.0, 10.0, PI, 3.0, 5.0, 1.4, M("planks"), false)
 	# черепа на кольях у ворот
 	for sx: float in [-5.0, 5.0, -7.0, 7.0]:
 		cyl(0.05, 0.06, 2.2, sx, 0, S + 1.8, wd, {"seg": 5, "collide": false})
@@ -1246,6 +1574,14 @@ func _bandit_base() -> void:
 	tent(12, 4, PI / 2.0, Color(0.6, 0.45, 0.3))
 	# длинный дом вожака
 	house(3.5, -17.0, 0.0, 8.0, 5.0, 2.8, logs, M("thatch"), {"kind": "store", "gable": logs})
+	# казна главаря за перегородкой: дверь открывается красной картой (она лежит в оружейной блокпоста)
+	push(Vector3(3.5, 0, -17.0), 0.0)
+	wall_open_z(4.6, 2.8, 0.2, 1.5, 0, 0, logs, [[0.0, 1.1, 0.0, 2.15]])
+	mon_door(1.5, 0.0, 0.0, -PI / 2.0, 1.1, 2.15, "keycard_red", "Дверь казны")
+	crate("chest", 2.8, 1.5, 0.12, 0.0, {"loot": "elite", "name": "Сундук главаря"})
+	pop()
+	view(Vector3(-1.0, 1.7, -15.5), Vector3(5.0, 1.0, -17.0))
+	view(Vector3(-14.0, 4.8, -19.8), Vector3(-14.0, 1.0, -13.0))
 	torch_post(0.8, -13.6)
 	torch_post(6.2, -13.6)
 	# костёр со скамьями из брёвен
@@ -1320,7 +1656,7 @@ func _bandit_base() -> void:
 	crate("military", 14, -16, 0, 0)
 	crate("military", -16, -16, 0, 0.3)
 	crate("military", 16, 16, 0, 0)
-	crate("wood", 5, -16, 0.12, 0.1)
+	crate("wood", 2.0, -16, 0.12, 0.1)
 	crate("chest", -6, 12, 0, 0.6)
 	crate("barrel", 17, -2)
 	crate("barrel", 17, -1.2)

@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 6   # 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 7   # 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -711,6 +711,13 @@ static func obj_state(it: Dictionary) -> Dictionary:
 	match String(it["type"]):
 		"container":
 			st = {"items": Inv.copy(it["items"]), "empty": bool(it["empty"]), "looted": bool(it.get("looted", false))}
+			if it.has("hack"):
+				st["hs"] = int(it["hack_state"])
+				st["ht"] = float(it["hack_t"])
+		"mondoor":
+			st = {"open": bool(it.get("open", false)), "timer": float(it.get("timer", 0.0))}
+		"switch":
+			st = {"on": bool(it["on"]), "timer": float(it["timer"])}
 		"deploy":
 			if it.has("items"):
 				st["items"] = Inv.copy(it["items"])
@@ -766,6 +773,18 @@ func h_objs(states: Array) -> void:
 				it["items"] = Inv.copy(st["items"])
 				it["empty"] = bool(st["empty"])
 				it["looted"] = bool(st["looted"])
+				if it.has("hack") and st.has("hs"):
+					it["hack_state"] = int(st["hs"])
+					it["hack_t"] = float(st["ht"])
+			"mondoor":
+				if not it.has("exit_of"):
+					it["open"] = bool(st["open"])
+					it["timer"] = float(st["timer"])
+					Monuments.apply_door(it)
+			"switch":
+				it["on"] = bool(st["on"])
+				it["timer"] = float(st["timer"])
+				Monuments.apply_switch(it)
 			"deploy":
 				if st.has("items") and it.has("items"):
 					it["items"] = Inv.copy(st["items"])
@@ -914,6 +933,24 @@ func c_take(key: int) -> void:
 		return
 	var got: Dictionary = game.take_obj(it)
 	rpc_id(s, "h_got", got, "pickup")
+
+## Монументы: дверь с картой, рубильник, взлом ящика. card — гость уже отдал карту (вернём, если не вышло)
+func send_monop(it: Dictionary, card: String) -> void:
+	rpc_id(1, "c_monop", key_of(it), card)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_monop(key: int, card: String) -> void:
+	if mode != "host":
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var it := find_it(key)
+	if it.is_empty():
+		return
+	var r: Dictionary = game.mon_op(it, puppets.get(s), card != "")
+	if card != "" and not bool(r.get("used", false)) and Items.ITEMS.has(card):
+		rpc_id(s, "h_got", {card: 1}, "")
+	if String(r.get("msg", "")) != "":
+		rpc_id(s, "h_msg", String(r["msg"]), String(r.get("kind", "info")))
 
 func send_harvest(e: Dictionary, gather: Dictionary, from: Vector3) -> void:
 	rpc_id(1, "c_harvest", int(e["hi"]), gather, from)

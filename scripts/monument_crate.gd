@@ -9,10 +9,14 @@ extends Node3D
 	set(v):
 		kind = v
 		_rebuild()
-## Таблица лута: same — по виду контейнера; wreck — лут с корабля; можно взять и таблицу другого вида
-@export_enum("same", "barrel", "wood", "chest", "military", "wreck") var loot: String = "same"
+## Таблица лута: same — по виду контейнера; wreck — лут с корабля; card_* — кейс с ключ-картой; elite — лучшая добыча
+@export_enum("same", "barrel", "wood", "chest", "military", "wreck", "card_green", "card_blue", "card_red", "elite") var loot: String = "same"
 ## Не пополняется после того, как его обыскали
 @export var no_respawn := false
+## Своё название (пусто — по таблице лута)
+@export var title := ""
+## Запертый ящик: секунд взлома (0 — открыт); во время взлома к нему идут мародёры
+@export var hack_time := 0.0
 
 func _ready() -> void:
 	if Engine.is_editor_hint():
@@ -36,4 +40,8 @@ func opts() -> Dictionary:
 		o["loot"] = loot
 	if no_respawn:
 		o["no_respawn"] = true
+	if title != "":
+		o["name"] = title
+	if hack_time > 0.0:
+		o["hack"] = hack_time
 	return o

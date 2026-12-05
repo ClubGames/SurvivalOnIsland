@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 6   # 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 7   # 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -169,6 +169,14 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 			match String(it["type"]):
 				"container":
 					objs[uid] = {"items": Inv.copy(it["items"]), "empty": it["empty"], "timer": it["timer"], "looted": bool(it.get("looted", false))}
+					if it.has("hack"):
+						objs[uid]["hs"] = int(it["hack_state"])
+						objs[uid]["ht"] = float(it["hack_t"])
+				"mondoor":
+					if not it.has("exit_of"):
+						objs[uid] = {"open": bool(it["open"]), "timer": float(it["timer"])}
+				"switch":
+					objs[uid] = {"on": bool(it["on"]), "timer": float(it["timer"])}
 				"bush", "plant", "collect":
 					objs[uid] = {"has": it["has"], "timer": it["timer"]}
 		elif String(it["type"]) == "container":
@@ -259,7 +267,7 @@ static func collect(g) -> Dictionary:
 			list.append({"t": "villager", "v": _mon_index(mons, a.village), "pos": a.position, "yaw": a.rotation.y, "hp": a.hp,
 				"name": a.display_name, "state": vst, "slot": a.cage_slot, "cage_pos": a.cage_pos,
 				"path": (a.path as Array).duplicate(), "gang": gi})
-		elif a is Bandit and a.gang == null:
+		elif a is Bandit and a.gang == null and not a.mon_post:
 			list.append({"t": "guard", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid, "guard": a.guard_pos, "boss": a.boss})
 		elif a is Animal:
 			var pk := -1
@@ -312,6 +320,17 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 					it["empty"] = o["empty"]
 					it["timer"] = o["timer"]
 					it["looted"] = bool(o.get("looted", false))
+					if it.has("hack") and o.has("hs"):
+						it["hack_state"] = int(o["hs"])
+						it["hack_t"] = float(o["ht"])
+				elif String(it["type"]) == "mondoor":
+					it["open"] = bool(o["open"])
+					it["timer"] = float(o["timer"])
+					Monuments.apply_door(it)
+				elif String(it["type"]) == "switch":
+					it["on"] = bool(o["on"])
+					it["timer"] = float(o["timer"])
+					Monuments.apply_switch(it)
 				elif String(it["type"]) == "bush":
 					it["has"] = o["has"]
 					it["timer"] = o["timer"]

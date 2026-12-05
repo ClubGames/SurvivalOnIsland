@@ -25,6 +25,10 @@ const ITEMS := {
 	"spring": {"name": "Пружина", "icon": "§", "desc": "Компонент для огнестрельного оружия.", "price": 12.0, "stack": 50},
 	"watch": {"name": "Золотые часы", "icon": "◷", "desc": "Ценная вещь: можно продать. Пока часы в инвентаре, на экране видно точное время.", "price": 35.0, "stack": 10},
 	"wristwatch": {"name": "Часы", "icon": "◴", "desc": "Самодельные наручные часы. Пока они в инвентаре, на экране видно точное время; без часов — только время суток на глаз.", "price": 10.0, "stack": 5},
+	# --- ключ-карты монументов: зелёная → синяя → красная ---
+	"keycard_green": {"name": "Зелёная ключ-карта", "icon": "▭", "desc": "Открывает стальную дверь с зелёной полосой — серверную радиовышки (нужно питание от генератора). Карта одноразовая.", "price": 15.0, "stack": 5},
+	"keycard_blue": {"name": "Синяя ключ-карта", "icon": "▭", "desc": "Открывает стальную дверь с синей полосой — оружейную военного блокпоста. Карта одноразовая.", "price": 30.0, "stack": 5},
+	"keycard_red": {"name": "Красная ключ-карта", "icon": "▭", "desc": "Открывает стальную дверь с красной полосой — казну главаря бандитов. Карта одноразовая.", "price": 50.0, "stack": 5},
 	# --- еда и медицина ---
 	"bandage": {"name": "Бинт", "icon": "✚", "desc": "Восстанавливает 25 здоровья.", "use": {"hp": 25}, "price": 6.0, "stack": 10},
 	"medkit": {"name": "Аптечка", "icon": "✙", "desc": "Восстанавливает 70 здоровья.", "use": {"hp": 70}, "price": 30.0, "stack": 3},
@@ -159,12 +163,37 @@ static func roll_loot(kind: String) -> Dictionary:
 				add.call(_roll_table(TABLES["common"]))
 			if randf() < 0.35:
 				add.call(_roll_table(TABLES["rare"]))
+			if randf() < 0.05:
+				add.call(["keycard_green", 1])
 		"military":
 			add.call(["scrap", randi_range(14, 28)])
 			add.call(_roll_table(TABLES["rare"]))
 			if randf() < 0.7:
 				add.call(_roll_table(TABLES["rare"]))
 			add.call(_roll_table(TABLES["common"]))
+			if randf() < 0.12:
+				add.call(["keycard_green", 1])
+		# кейсы с ключ-картами: карта следующего уровня наверняка
+		"card_green":
+			add.call(["scrap", randi_range(6, 12)])
+			add.call(["keycard_green", 1])
+			add.call(_roll_table(TABLES["common"]))
+		"card_blue":
+			add.call(["scrap", randi_range(10, 20)])
+			add.call(["keycard_blue", 1])
+			add.call(_roll_table(TABLES["rare"]))
+		"card_red":
+			add.call(["scrap", randi_range(15, 25)])
+			add.call(["keycard_red", 1])
+			add.call(_roll_table(TABLES["rare"]))
+		# запертые ящики (взлом, казна, оружейная): лучшая добыча острова
+		"elite":
+			add.call(["scrap", randi_range(40, 70)])
+			add.call([["rifle", "shotgun", "armor", "helmet", "pistol"][randi() % 5], 1])
+			add.call([["ammo_rifle", "ammo_shell", "ammo_pistol"][randi() % 3], randi_range(10, 20)])
+			add.call(["medkit", randi_range(1, 2)])
+			for i in 2:
+				add.call(_roll_table(TABLES["rare"]))
 		"boss":
 			add.call(["scrap", randi_range(40, 70)])
 			add.call(["sword", 1])
@@ -178,6 +207,8 @@ static func roll_loot(kind: String) -> Dictionary:
 		"zombie":
 			if randf() < 0.35:
 				add.call(["scrap", randi_range(1, 3)])
+			if randf() < 0.015:
+				add.call(["keycard_green", 1])
 		"fish":
 			add.call(_roll_table(TABLES["fish"]))
 		"fish_deep":

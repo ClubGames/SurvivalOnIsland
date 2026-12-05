@@ -12,6 +12,7 @@ var boss := false     # главарь базы: ему докладывают �
 var title := ""       # подпись над прицелом: «Разведчик», «Главарь»…
 var carry := {}       # добытчик: что несёт на базу
 var work_t := 0.0
+var mon_post := false  # мародёр на монументе (не охрана базы): поднимает тревогу только рядом
 
 func setup_bandit(g, pos: Vector3, gng, guard = null, force_wid: String = "", is_boss: bool = false) -> void:
 	boss = is_boss

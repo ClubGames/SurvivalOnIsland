@@ -42,6 +42,8 @@ ORDER = [
     "torch", "wristwatch",
     # колючки и контейнеры
     "wall_spikes", "cont_barrel", "cont_crate", "cont_chest", "cont_military",
+    # ключ-карты монументов
+    "keycard_green", "keycard_blue", "keycard_red",
 ]
 
 

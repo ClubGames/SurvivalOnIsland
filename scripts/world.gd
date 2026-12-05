@@ -926,9 +926,10 @@ func update(dt: float, elapsed: float, daylight: float, authority: bool = true) 
 	var night := 1.0 - daylight
 	for b in beams:
 		var node: Node3D = b["node"]
+		var on := bool(b.get("on", true))
 		node.rotation.y += dt * 0.6
-		node.visible = night > 0.3
-		(b["glass"] as StandardMaterial3D).emission_energy_multiplier = 0.3 + night * 2.5
+		node.visible = on and night > 0.3
+		(b["glass"] as StandardMaterial3D).emission_energy_multiplier = (0.3 + night * 2.5) if on else 0.05
 	var lamp_on := night > 0.35
 	for l in lamps:
 		(l as Node3D).visible = lamp_on
@@ -947,6 +948,9 @@ func _update_regrowth(dt: float) -> void:
 					it["items"] = Inv.from_dict(Items.roll_loot(String(it.get("loot", it["kind"]))), 12)
 					it["empty"] = false
 					it["looted"] = false
+					if it.has("hack"):
+						it["hack_state"] = 0   # новый груз — снова под замком
+						it["hack_t"] = 0.0
 					mark(it)
 		elif (tp == "plant" or tp == "collect" or tp == "bush") and not it["has"]:
 			it["timer"] = maxf(0.0, float(it["timer"]) - dt)
