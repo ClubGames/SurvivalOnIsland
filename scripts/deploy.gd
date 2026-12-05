@@ -179,7 +179,8 @@ static func set_lit(game, d: Dictionary, on: bool, quiet: bool = false) -> void:
 	if glow != null:
 		glow.visible = on
 	var fp: Vector3 = (d["base"] as Vector3) + Vector3(0, 0.15 if d.get("kind", "") == "campfire" else 0.6, 0)
-	game.world.fires.erase(fp)
+	while game.world.fires.has(fp):
+		game.world.fires.erase(fp)     # повторное «зажечь» не должно оставлять второй огонь
 	if on:
 		game.world.fires.append(fp)
 		if not quiet:
