@@ -173,6 +173,7 @@ class PreviewWorld:
 	var lamps: Array = []
 	var beams: Array = []
 	var blinkers: Array = []
+	var climbs: Array = []
 	var sea := false
 
 	## Рельеф: ровная земля; у рыбацкой деревни берег уходит в море по +Z

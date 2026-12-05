@@ -819,6 +819,7 @@ func player_melee(def: Dictionary) -> void:
 		player.vm.hit_kick(1.0)
 		sfx.play("hit")
 		hud.hit_marker(false)
+		player.wear_held(1.0)
 		return
 	_try_gather(def)
 
@@ -833,6 +834,7 @@ func _try_gather(def: Dictionary) -> void:
 	var col = r["collider"]
 	if col is Node and (col as Node).has_meta("build"):
 		Building.melee_hit(self, (col as Node).get_meta("build"), def, player.weapon, point)
+		player.wear_held(1.0)
 		return
 	if col is Node and (col as Node).has_meta("harvest"):
 		e = (col as Node).get_meta("harvest")
@@ -854,6 +856,7 @@ func _try_gather(def: Dictionary) -> void:
 	if int(gather.get("wood" if is_tree else "ore", 0)) <= 0:
 		hud.message("Нужен инструмент: булыжник, %s" % ("топор" if is_tree else "кирка"), "warn")
 		return
+	player.wear_held(1.0)
 	if net.mode == "client":
 		net.send_harvest(e, gather, player.position)
 		return
@@ -1811,6 +1814,14 @@ func set_furnace_lit(d: Dictionary, on: bool) -> void:
 		return
 	Deploy.set_lit(self, d, on)
 	world.mark(d)
+
+## Все пути наверх для NPC: лестницы и сходни монументов + лестницы построек
+func climb_links() -> Array:
+	var out: Array = world.climbs.duplicate()
+	for b in builds:
+		if String(b["piece"]) == "stairs" and not b.get("removed", false):
+			out.append(Building.stair_link(b))
+	return out
 
 ## Уровень ближайшего верстака (0 — рядом нет)
 func workbench_level() -> int:
@@ -3049,6 +3060,190 @@ func _test_v12() -> bool:
 		_log("  ОШИБКА V12: " + str(e))
 	_log("монументы v0.12: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
 	return errs.is_empty()
+
+## v0.13: лестницы для игрока и NPC, прочность вещей, баланс оружия и добыча
+func _test_v13() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.hp = 100000.0
+	var keep_pos := player.position
+	# 1. лестницы и сходни монументов
+	var ladders: Array = []
+	var stairs := 0
+	for L in world.climbs:
+		if String(L["kind"]) == "ladder":
+			ladders.append(L)
+		else:
+			stairs += 1
+	_log("лестницы v13: приставных %d, сходней и ступеней %d" % [ladders.size(), stairs])
+	if not world.monuments_of("radio").is_empty() and ladders.is_empty():
+		errs.append("у радиовышки нет лестницы")
+	if not world.monuments_of("military").is_empty() and stairs == 0:
+		errs.append("у вышек блокпоста нет сходней в списке путей")
+	if not ladders.is_empty():
+		var L: Dictionary = ladders[0]
+		for l2 in ladders:
+			if float(l2["h"]) > float(L["h"]):
+				L = l2
+		var line: Vector3 = L["line"]
+		var nn: Vector3 = L["n"]
+		var hh: float = L["h"]
+		# игрок: W у лестницы — наверх, на площадку
+		player.position = line - nn * 0.35 + Vector3(0, 0.05, 0)
+		player.velocity = Vector3.ZERO
+		player.yaw = atan2(-nn.x, -nn.z)
+		player.pitch = 0.3
+		player.climbing = false
+		await get_tree().physics_frame
+		Input.action_press("move_forward")
+		var t := 0.0
+		var max_y := player.position.y
+		while t < 16.0:
+			player.tick(0.05, true)
+			max_y = maxf(max_y, player.position.y)
+			t += 0.05
+			if int(t / 0.05) % 4 == 0:
+				await get_tree().physics_frame
+			if not player.climbing and player.position.y > line.y + hh - 0.3 and player.is_on_floor():
+				break
+		Input.action_release("move_forward")
+		_log("  игрок на лестнице: высота %.1f из %.1f за %.1f с" % [player.position.y - line.y, hh, t])
+		if player.position.y < line.y + hh - 0.4:
+			errs.append("игрок не поднялся по лестнице: %.1f из %.1f (макс. %.1f)" % [player.position.y - line.y, hh, max_y - line.y])
+		else:
+			# и вниз: шаг назад в люк — хватается за лестницу и спускается по S
+			Input.action_press("move_back")
+			t = 0.0
+			var hp0: float = player.hp
+			while t < 16.0:
+				player.tick(0.05, true)
+				t += 0.05
+				if int(t / 0.05) % 4 == 0:
+					await get_tree().physics_frame
+				if player.position.y < line.y + 0.8 and player.is_on_floor():
+					break
+			Input.action_release("move_back")
+			_log("  спуск: высота %.1f за %.1f с, урон %.1f" % [player.position.y - line.y, t, hp0 - player.hp])
+			if player.position.y > line.y + 1.0:
+				errs.append("игрок не спустился по лестнице: %.1f" % (player.position.y - line.y))
+			if hp0 - player.hp > 1.0:
+				errs.append("спуск по лестнице ранил игрока: %.1f" % (hp0 - player.hp))
+		player.climbing = false
+		# NPC: мертвец лезет наверх к цели на площадке и спускается обратно
+		var z := Zombie.new()
+		z.setup(self, "zombie", line + nn * -2.5, {"hp": 60.0})
+		var top: Vector3 = L["top"]
+		var ok_up := await _npc_go(z, top, 30.0)
+		_log("  NPC вверх по лестнице: %s, высота %.1f" % [str(ok_up), z.position.y - line.y])
+		if not ok_up:
+			errs.append("NPC не поднялся по лестнице: высота %.1f из %.1f" % [z.position.y - line.y, hh])
+		else:
+			var down: Vector3 = line - nn * 3.0
+			down.y = world.h(down.x, down.z)
+			var ok_dn := await _npc_go(z, down, 30.0)
+			_log("  NPC вниз по лестнице: %s, высота %.1f" % [str(ok_dn), z.position.y - line.y])
+			if not ok_dn:
+				errs.append("NPC не спустился по лестнице: высота %.1f" % (z.position.y - line.y))
+		z.remove()
+	# сходни вышки блокпоста: мародёр возвращается на пост
+	for L in world.climbs:
+		if String(L["kind"]) == "stair" and (L["path"] as Array).size() == 2 and (L["top"] as Vector3).y - (L["bot"] as Vector3).y > 4.0:
+			var z2 := Zombie.new()
+			var start: Vector3 = (L["bot"] as Vector3) + ((L["bot"] as Vector3) - (L["top"] as Vector3)).normalized() * 3.0
+			start.y = world.h(start.x, start.z)
+			z2.setup(self, "zombie", start, {"hp": 60.0})
+			var ok_st := await _npc_go(z2, L["top"], 25.0)
+			_log("  NPC по сходням: %s, высота %.1f" % [str(ok_st), z2.position.y - (L["bot"] as Vector3).y])
+			if not ok_st:
+				errs.append("NPC не поднялся по сходням")
+			z2.remove()
+			break
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	# 2. прочность
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.wear = Inv.make(3)
+	player.belt[0] = Inv.new_stack("hatchet", 1)
+	player.sel = 0
+	player.changed()
+	player.wear_held(10.0)
+	if absf(Items.dur_of(player.belt[0]) - (Items.max_dur("hatchet") - 10.0)) > 0.01:
+		errs.append("топор не изнашивается: %.1f" % Items.dur_of(player.belt[0]))
+	player.belt[0]["dur"] = 0.5
+	player.wear_held(1.0)
+	if player.belt[0] != null:
+		errs.append("сломанный топор не пропал")
+	player.wear[1] = Inv.new_stack("armor", 1)
+	player.damage(20.0, Vector3.ZERO)
+	if Items.dur_of(player.wear[1]) >= Items.max_dur("armor"):
+		errs.append("броня не изнашивается от урона")
+	player.belt[1] = Inv.new_stack("hatchet", 1)
+	player.belt[1]["dur"] = 100.0
+	var rc := Player.repair_cost(player.belt[1])
+	_log("  ремонт топора 100/%d: %s" % [int(Items.max_dur("hatchet")), Building.cost_text(rc)])
+	if rc.is_empty() or rc.has("pipe"):
+		errs.append("неверная цена ремонта: %s" % str(rc))
+	for r in rc:
+		player.give(String(r), int(rc[r]), true)
+	if player.repair_blocker(player.belt[1], 0) == "":
+		errs.append("ремонт без верстака разрешён")
+	if not player.repair_slot(player.belt[1], 1, 1) or Items.dur_of(player.belt[1]) < Items.max_dur("hatchet"):
+		errs.append("ремонт у верстака не сработал")
+	for r in rc:
+		if player.count(String(r)) != 0:
+			errs.append("ремонт не списал %s" % r)
+	for id in Items.DURABILITY:
+		if not Items.ITEMS.has(id):
+			errs.append("прочность у неизвестной вещи " + String(id))
+	for id in Items.WEAPONS:
+		if id != "fists" and not Items.DURABILITY.has(id):
+			errs.append("у оружия %s нет прочности" % id)
+	# 3. баланс: меч > мачете > дубина по урону в секунду, винтовка валит бандита одним выстрелом в корпус
+	var dps := func(id: String) -> float: return float(Items.WEAPONS[id]["damage"]) / float(Items.WEAPONS[id]["rate"])
+	if not (dps.call("sword") > dps.call("machete") and dps.call("machete") > dps.call("club") and dps.call("club") > dps.call("rock")):
+		errs.append("баланс ближнего боя: меч %.0f, мачете %.0f, дубина %.0f" % [dps.call("sword"), dps.call("machete"), dps.call("club")])
+	if float(Items.WEAPONS["rifle"]["damage"]) < 85.0:
+		errs.append("винтовка слабее бандита")
+	# 4. добыча: глыба камня — на печь с запасом, дерево — на деревянную стену
+	var best_stone := 0
+	var best_tree := 0
+	for e in world.harvest_all:
+		if e["kind"] == "ore" and e["ore"] == "stone":
+			best_stone = maxi(best_stone, int(e["max"]))
+		elif e["kind"] == "tree":
+			best_tree = maxi(best_tree, int(e["max"]))
+	_log("  добыча: глыба камня %d, дерево до %d, топор %d/удар, кирка %d/удар" % [best_stone, best_tree, int(Items.WEAPONS["hatchet"]["gather"]["wood"]), int(Items.WEAPONS["pickaxe"]["gather"]["ore"])])
+	if best_stone < 500 or best_tree < 250:
+		errs.append("ресурсов мало: камень %d, дерево %d" % [best_stone, best_tree])
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.wear = Inv.make(3)
+	player.sel = -1
+	player.changed()
+	player.hp = 100.0
+	for e in errs:
+		_log("  ОШИБКА V13: " + str(e))
+	_log("лестницы, прочность, баланс v0.13: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
+	return errs.is_empty()
+
+## NPC идёт к точке (с лестницами); true — дошёл по высоте и почти по месту
+func _npc_go(a: Actor, goal: Vector3, limit: float) -> bool:
+	var t := 0.0
+	var k := 0
+	while t < limit:
+		a.mv = Vector3.ZERO
+		a.climb_vel = Vector3.ZERO
+		a.move_to(goal, 3.0, 0.05, 0.6)
+		a.physics_step(0.05, 1.0)
+		t += 0.05
+		k += 1
+		if k % 4 == 0:
+			await get_tree().physics_frame
+		if absf(a.position.y - goal.y) < 0.7 and Actor._hd(a.position, goal) < 1.2 and not a.climbing:
+			return true
+	return false
 
 ## v0.11: сцены монументов для редактора — перенос в сцену, сохранение, правка и сборка по ней
 func _test_v11() -> bool:
@@ -5076,6 +5271,12 @@ func _run_autotest() -> void:
 		_log("V12 FAIL")
 		await _frames(2)
 		get_tree().quit(13)
+		return
+	var v13_ok: bool = await _test_v13()
+	if not v13_ok:
+		_log("V13 FAIL")
+		await _frames(2)
+		get_tree().quit(14)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

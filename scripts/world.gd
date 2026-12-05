@@ -15,6 +15,7 @@ var fires: Array = []
 var beams: Array = []
 var blinkers: Array = []
 var lamps: Array = []        # OmniLight3D фонарей монументов (горят ночью)
+var climbs: Array = []       # лестницы и сходни монументов: по ним лазают игроки и NPC (Monuments.ladder/stair)
 var monuments: Array = []
 var map_image: Image
 var veg_body: StaticBody3D
@@ -46,10 +47,10 @@ var events: Array = []       # {"t": "thud", "pos": Vector3} — main проиг
 var stump_mesh: Mesh
 var collect_meshes := {}
 const COLLECT := {
-	"stones": {"name": "Камни", "item": "stones", "amount": [20, 35], "respawn": 300.0},
-	"wood": {"name": "Хворост", "item": "wood", "amount": [25, 45], "respawn": 300.0},
-	"metal_ore": {"name": "Металлическая руда", "item": "metal_ore", "amount": [10, 18], "respawn": 450.0},
-	"sulfur_ore": {"name": "Серная руда", "item": "sulfur_ore", "amount": [10, 18], "respawn": 450.0},
+	"stones": {"name": "Камни", "item": "stones", "amount": [35, 60], "respawn": 300.0},
+	"wood": {"name": "Хворост", "item": "wood", "amount": [45, 75], "respawn": 300.0},
+	"metal_ore": {"name": "Металлическая руда", "item": "metal_ore", "amount": [18, 30], "respawn": 450.0},
+	"sulfur_ore": {"name": "Серная руда", "item": "sulfur_ore", "amount": [18, 30], "respawn": 450.0},
 	"mushroom": {"name": "Грибы", "item": "mushroom", "amount": [1, 3], "respawn": 360.0},
 	"coconut": {"name": "Кокос", "item": "coconut", "amount": [1, 2], "respawn": 480.0},
 }
@@ -368,7 +369,7 @@ func scatter_vegetation() -> void:
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh - 0.1, z))
 			var idx: int = add.call("palm", tf, 275.0)
 			counts["palm"] += 1
-			_add_tree("palm", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 110)
+			_add_tree("palm", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 220)
 			if rng.randf() < 0.25:
 				add_collect("coconut", x + rng.randf_range(-1.5, 1.5), z + rng.randf_range(-1.5, 1.5))
 		elif hh > 3 and hh < 26 and sl < 0.35 and counts["tree"] < limits["tree"] and r < 0.05 + T.forest(x, z) * 0.25 and near_monument(x, z, 5).is_empty():
@@ -376,13 +377,13 @@ func scatter_vegetation() -> void:
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.85, 1.2), s)), Vector3(x, hh - 0.2, z))
 			var idx: int = add.call("tree", tf, 275.0)
 			counts["tree"] += 1
-			_add_tree("tree", tf, idx, _add_collider(x, z, 0.35 * s, hh - 1.0, hh + 9.0), 150)
+			_add_tree("tree", tf, idx, _add_collider(x, z, 0.35 * s, hh - 1.0, hh + 9.0), 320)
 		elif hh > 18 and counts["pine"] < limits["pine"] and r < 0.25 and near_monument(x, z, 4).is_empty():
 			var s := rng.randf_range(0.8, 1.4)
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh - 0.2, z))
 			var idx: int = add.call("pine", tf, 275.0)
 			counts["pine"] += 1
-			_add_tree("pine", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 150)
+			_add_tree("pine", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 300)
 		elif counts["rock"] < limits["rock"] and r < 0.02 + sl * 0.1 and near_monument(x, z, 3).is_empty():
 			var s := rng.randf_range(0.4, 2.2)
 			var b := Basis.from_euler(Vector3(rng.randf() * 0.4, rng.randf() * TAU, rng.randf() * 0.4)).scaled(Vector3(s * rng.randf_range(0.8, 1.4), s, s * rng.randf_range(0.8, 1.4)))
@@ -792,7 +793,7 @@ func scatter_resources() -> void:
 			cs.shape = sh
 			cs.position.y = 0.1
 			body.add_child(cs)
-			var amount: int = {"stone": 260, "metal": 180, "sulfur": 160}[kind]
+			var amount: int = {"stone": 650, "metal": 420, "sulfur": 360}[kind]
 			var e := {"kind": "ore", "ore": kind, "pos": body.position, "r": 1.05 * s, "left": amount, "max": amount, "node": body, "mesh": mi, "cs": cs, "timer": 0.0, "s": s}
 			body.set_meta("harvest", e)
 			_grid_add(e)

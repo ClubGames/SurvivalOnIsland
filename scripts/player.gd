@@ -68,6 +68,11 @@ var shore_t := 0.0
 var sea_warn_t := 0.0
 var last_shore := Vector3.ZERO   # последняя точка на суше — сюда выбросит вещи утонувшего
 var death_cause := ""
+# лестницы (World.climbs): игрок держится за перекладины — без гравитации, W/S — вверх/вниз
+var climbing := false
+var climb_link: Dictionary = {}
+var climb_snd := 0.0
+var climb_hint := false
 
 func setup(g) -> void:
 	game = g
@@ -332,7 +337,9 @@ func quick_drink() -> void:
 func damage(amount: float, dir: Vector3) -> void:
 	if not alive:
 		return
+	var raw := amount
 	amount *= 1.0 - protection()
+	_wear_clothes(raw)
 	hp -= amount
 	hurt_t = 0.4
 	game.sfx.play("hurt")
@@ -356,6 +363,167 @@ func _step_sound(ground: float) -> String:
 		if col is Node and not (col as Node).has_meta("terrain"):
 			return "step_stone"     # бетон и камень монументов, валуны
 	return "step_dirt" if ground < 2.4 else "step"
+
+# ---------------- прочность ----------------
+## Износ вещи в руках: удар, выстрел, секунда горения факела. На нуле вещь ломается и пропадает.
+func wear_held(amount: float) -> void:
+	if sel >= 0 and sel < belt.size():
+		wear_slot(belt, sel, amount)
+
+## Износ вещи в ячейке; true — сломалась
+func wear_slot(arr: Array, i: int, amount: float) -> bool:
+	var s = arr[i]
+	if s == null or amount <= 0.0 or not Items.has_dur(String(s["id"])):
+		return false
+	var mx := Items.max_dur(String(s["id"]))
+	var before := Items.dur_of(s)
+	var d := before - amount
+	var hud_ok: bool = game != null and game.hud != null
+	if d > 0.0:
+		s["dur"] = d
+		if before > mx * 0.1 and d <= mx * 0.1 and hud_ok:
+			game.hud.message("«%s» вот-вот сломается — почините у верстака" % Items.item_name(String(s["id"])), "warn")
+		if hud_ok and int(ceil(before * 50.0 / mx)) != int(ceil(d * 50.0 / mx)):
+			game.hud.update_hotbar()
+		return false
+	arr[i] = null
+	if hud_ok:
+		game.hud.message("«%s» сломался" % Items.item_name(String(s["id"])), "warn")
+	if game != null and game.sfx != null:
+		game.sfx.play("break_wood", 0.7)
+	changed()
+	return true
+
+## Одежда изнашивается на столько, сколько урона она поглотила
+func _wear_clothes(raw: float) -> void:
+	for i in wear.size():
+		var s = wear[i]
+		if s != null:
+			wear_slot(wear, i, raw * float(Items.ITEMS[s["id"]].get("protect", 0.0)))
+
+## Цена ремонта: половина ресурсов рецепта (без компонентов) пропорционально износу.
+## Пусто — чинить нечего.
+static func repair_cost(s) -> Dictionary:
+	if s == null or not Items.has_dur(String(s["id"])):
+		return {}
+	var id := String(s["id"])
+	var miss := 1.0 - Items.dur_of(s) / Items.max_dur(id)
+	if miss <= 0.001:
+		return {}
+	var out := {}
+	var rec: Dictionary = Crafting.RECIPES.get(id, {})
+	var base: Dictionary = rec.get("cost", {})
+	for r in base:
+		if r in ["rope", "pipe", "spring", "gears"]:
+			continue
+		out[r] = maxi(1, ceili(float(base[r]) * 0.5 * miss))
+	if out.is_empty():
+		out["metal_frag"] = maxi(1, ceili(float(Items.ITEMS[id].get("price", 10.0)) * 0.5 * miss))
+	return out
+
+## Уровень верстака, нужный для ремонта (не ниже 1)
+static func repair_wb(id: String) -> int:
+	return maxi(1, int(Crafting.RECIPES.get(id, {}).get("wb", 1)))
+
+## Почему нельзя починить ("" — можно)
+func repair_blocker(s, wb: int) -> String:
+	var c := repair_cost(s)
+	if c.is_empty():
+		return "Вещь целая"
+	if wb < repair_wb(String(s["id"])):
+		return "Нужен верстак ур. %d рядом" % repair_wb(String(s["id"]))
+	for r in c:
+		if count(r) < int(c[r]):
+			return "Не хватает: %s" % Items.item_name(r)
+	return ""
+
+## Ремонт до полной прочности за ресурсы
+func repair_slot(arr: Array, i: int, wb: int) -> bool:
+	var s = arr[i]
+	if repair_blocker(s, wb) != "":
+		return false
+	var c := repair_cost(s)
+	for r in c:
+		take(r, int(c[r]))
+	s.erase("dur")
+	if game != null and game.sfx != null:
+		game.sfx.play("repair")
+	changed()
+	return true
+
+# ---------------- лестницы ----------------
+## Зона лестницы, у которой стоит игрок (пусто — рядом нет)
+func _ladder_zone() -> Dictionary:
+	if game == null or game.world == null:
+		return {}
+	for L in game.world.climbs:
+		if String(L["kind"]) != "ladder":
+			continue
+		var rel: Vector3 = position - (L["line"] as Vector3)
+		if rel.y < -0.5 or rel.y > float(L["h"]) + 0.5:
+			continue
+		var nn: Vector3 = L["n"]
+		var along := rel.x * nn.x + rel.z * nn.z
+		if along < -0.75 or along > float(L["top_off"]) + 0.3:
+			continue
+		var lat := rel.x * -nn.z + rel.z * nn.x
+		if absf(lat) > float(L["w"]) / 2.0 + 0.4:
+			continue
+		return L
+	return {}
+
+## Лазанье: W — вверх (глядя вниз — вниз), S — вниз, прыжок — отпустить. true — игрок на лестнице
+func _climb(dt: float, fz: float, wish: Vector3, walk: bool) -> bool:
+	var L := _ladder_zone()
+	if L.is_empty():
+		climbing = false
+		return false
+	var line: Vector3 = L["line"]
+	var nn: Vector3 = L["n"]
+	var hh: float = L["h"]
+	var rel := position - line
+	var y := rel.y
+	var along := rel.x * nn.x + rel.z * nn.z
+	var lat := rel.x * -nn.z + rel.z * nn.x
+	if not climbing:
+		var toward := wish.length() > 0.1 and (wish.x * nn.x + wish.z * nn.z) / wish.length() > 0.3
+		if y < hh - 0.35 and ((walk and fz > 0.1 and toward) or (not is_on_floor() and velocity.y < -0.5 and y > 0.3)):
+			climbing = true
+			climb_link = L
+			if not climb_hint and game.hud != null:
+				climb_hint = true
+				game.hud.message("Лестница: W — вверх, S — вниз (или W, глядя вниз), пробел — спрыгнуть", "info")
+		else:
+			return false
+	if walk and Input.is_action_just_pressed("jump"):
+		climbing = false
+		velocity = -nn * 3.0 + Vector3(0, 2.5, 0)
+		move_and_slide()
+		return true
+	var c := 0.0
+	if walk:
+		c = fz if pitch > -0.6 else -fz
+	var v := Vector3.ZERO
+	if y >= hh - 0.4 and c > 0.0:
+		# наверху: перешагиваем на площадку
+		v = nn * 2.4 + Vector3.UP * (2.6 if y < hh + 0.12 else 0.0)
+	else:
+		if c < 0.0 and is_on_floor() and y < 0.6:
+			climbing = false
+			return false
+		v = Vector3.UP * c * 3.2
+		# держимся линии лестницы, чтобы пролезать в люки
+		var lat_v := Vector3(-nn.z, 0, nn.x)
+		v -= nn * clampf(along * 6.0, -2.5, 2.5) + lat_v * clampf(lat * 6.0, -2.5, 2.5)
+	velocity = v
+	move_and_slide()
+	if is_on_floor() and y >= hh - 0.15 and along > 0.3:
+		climbing = false
+	climb_snd += absf(v.y) * dt
+	if climb_snd > 0.55:
+		climb_snd = 0.0
+		game.sfx.play("step_wood" if String(L.get("mat", "wood")) == "wood" else "step_stone", 0.45)
+	return true
 
 func _die() -> void:
 	hp = 0.0
@@ -482,8 +650,11 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
 	if _sea_check(dt, ground):
 		return
+	var on_ladder := not swimming and _climb(dt, fz, wish, walk)
 	var vy := velocity.y
-	if swimming:
+	if on_ladder:
+		pass
+	elif swimming:
 		vy = (WATER_Y - position.y) * 4.0
 		if stamina <= 0.0:
 			hp -= dt * 4.0
@@ -498,11 +669,15 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 				stamina -= 5.0
 		else:
 			vy -= GRAV * dt
-	velocity = Vector3(wish.x, vy, wish.z)
 	var pre_vy := velocity.y
-	move_and_slide()
+	if on_ladder:
+		pre_vy = 0.0
+	else:
+		velocity = Vector3(wish.x, vy, wish.z)
+		pre_vy = velocity.y
+		move_and_slide()
 	# простая "ступенька": залезаем на невысокие препятствия
-	if moving and is_on_wall() and not swimming:
+	if moving and is_on_wall() and not swimming and not on_ladder:
 		var motion := Vector3(wish.x, 0, wish.z) * dt * 2.0
 		var up := Transform3D(global_transform.basis, global_position + Vector3(0, 0.45, 0))
 		if not test_move(global_transform, Vector3(0, 0.45, 0)) and not test_move(up, motion):
@@ -512,7 +687,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		vm.landed(-fall_vy)
 	if is_on_floor() and not was_on_floor and fall_vy < -13.0:
 		damage((-fall_vy - 13.0) * 6.0, Vector3.ZERO)
-	was_on_floor = is_on_floor() or swimming
+	was_on_floor = is_on_floor() or swimming or on_ladder
 	fall_vy = pre_vy
 	# граница мира
 	var dc := Vector2(position.x, position.z).length()
@@ -541,6 +716,8 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 
 	# --- оружие ---
 	cool -= dt
+	if weapon == "torch" and walk:
+		wear_held(dt)
 	recoil = maxf(0.0, recoil - dt * 6.0)
 	swing_t = maxf(0.0, swing_t - dt * 3.5)
 	var def: Dictionary = Items.WEAPONS[weapon]
@@ -621,6 +798,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 			g.hud.update_hotbar()
 			if int(h["mag"]) == 0 and count(def["ammo"]) > 0:
 				auto_reload_t = 0.3
+			wear_held(1.0)
 		else:
 			reload()
 	if not active:

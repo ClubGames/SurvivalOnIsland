@@ -166,6 +166,7 @@ func _catch() -> void:
 	if loot.has("raw_fish"):
 		game.stats["fish"] = int(game.stats.get("fish", 0)) + 1
 	game.sfx.play("reel")
+	player.wear_held(2.0)   # удочка изнашивается: ~40 уловов
 	game.sfx.play("splash", 0.7)
 	game.fx.impact(pos, Color(0.75, 0.88, 0.95), 10)
 	game.hud.message("Улов: " + ", ".join(names), "good")

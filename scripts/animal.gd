@@ -37,6 +37,7 @@ func setup_animal(g, sp: String, pos: Vector3, yw: float = INF) -> void:
 		opts["yaw"] = yw
 	setup(g, species, pos, opts)
 	faction = "animal"
+	can_climb = false   # звери по лестницам не лазают
 	home = position
 	wait_t = randf_range(0.0, 6.0)
 	sound_t = randf_range(5.0, 25.0)
@@ -213,7 +214,7 @@ func _attack(dt: float) -> void:
 			if randf() < dt * 0.15:
 				g.sound_at("growl", position, 0.06, 0.7)
 			return
-	if d > reach:
+	if reach_d(tp) > reach:
 		var side := 0.0
 		if species == "wolf" and d > 4.0:
 			# волки заходят с разных сторон
@@ -230,7 +231,7 @@ func _attack(dt: float) -> void:
 			g.sound_at("growl" if species == "wolf" else "grunt", position, 0.06, 0.8)
 			var dmg := float(spec["dmg"])
 			set_pending(0.22, func():
-				if alive and Actor.ok(t) and dist_to(t.position) < reach + 0.7:
+				if alive and Actor.ok(t) and reach_d(t.position) < reach + 0.7:
 					g.damage_actor(t, dmg, self, Vector3.ZERO)
 			)
 

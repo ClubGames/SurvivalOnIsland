@@ -88,22 +88,52 @@ const ITEMS := {
 
 ## gather — добыча за удар: wood (деревья) и ore (камни/руда)
 const WEAPONS := {
-	"fists": {"name": "Кулаки", "melee": true, "damage": 9.0, "range": 2.0, "rate": 0.5},
-	"rock": {"name": "Булыжник", "melee": true, "damage": 12.0, "range": 2.0, "rate": 0.8, "gather": {"wood": 6, "ore": 6}},
-	"stone_hatchet": {"name": "Каменный топор", "melee": true, "damage": 18.0, "range": 2.3, "rate": 0.8, "gather": {"wood": 13, "ore": 3}},
-	"stone_pickaxe": {"name": "Каменная кирка", "melee": true, "damage": 18.0, "range": 2.3, "rate": 0.9, "gather": {"wood": 3, "ore": 13}},
-	"hatchet": {"name": "Топор", "melee": true, "damage": 26.0, "range": 2.4, "rate": 0.7, "gather": {"wood": 24, "ore": 4}},
-	"pickaxe": {"name": "Кирка", "melee": true, "damage": 26.0, "range": 2.4, "rate": 0.85, "gather": {"wood": 4, "ore": 24}},
-	"club": {"name": "Дубина", "melee": true, "damage": 24.0, "range": 2.5, "rate": 0.75, "gather": {"wood": 2, "ore": 1}},
-	"machete": {"name": "Мачете", "melee": true, "damage": 38.0, "range": 2.6, "rate": 0.55, "gather": {"wood": 5, "ore": 1}},
-	"torch": {"name": "Факел", "melee": true, "damage": 13.0, "range": 2.3, "rate": 0.7, "fire": 3.5},
-	"hammer": {"name": "Киянка", "melee": true, "damage": 10.0, "range": 2.4, "rate": 0.55},
-	"sword": {"name": "Самодельный меч", "melee": true, "damage": 46.0, "range": 2.7, "rate": 0.65, "gather": {"wood": 6, "ore": 1}},
-	"bow": {"name": "Лук", "melee": false, "damage": 40.0, "range": 80.0, "rate": 0.9, "mag": 1, "reload": 0.8, "ammo": "arrow", "spread": 0.01, "pellets": 1, "auto": false, "silent": true},
-	"pistol": {"name": "Самодельный пистолет", "melee": false, "damage": 28.0, "range": 90.0, "rate": 0.3, "mag": 8, "reload": 1.6, "ammo": "ammo_pistol", "spread": 0.018, "pellets": 1, "auto": false},
-	"shotgun": {"name": "Двустволка", "melee": false, "damage": 16.0, "range": 32.0, "rate": 0.9, "mag": 2, "reload": 2.2, "ammo": "ammo_shell", "spread": 0.085, "pellets": 8, "auto": false},
-	"rifle": {"name": "Винтовка", "melee": false, "damage": 70.0, "range": 250.0, "rate": 1.1, "mag": 5, "reload": 2.5, "ammo": "ammo_rifle", "spread": 0.003, "pellets": 1, "auto": false},
+	# баланс 0.13: инструменты бьют слабее оружия, мачете — быстрое, меч — тяжёлый и самый сильный в ближнем бою;
+	# огнестрел: пистолет — темп, двустволка — вблизи, винтовка — один выстрел в корпус валит бандита
+	"fists": {"name": "Кулаки", "melee": true, "damage": 8.0, "range": 2.0, "rate": 0.55},
+	"rock": {"name": "Булыжник", "melee": true, "damage": 11.0, "range": 2.0, "rate": 0.8, "gather": {"wood": 10, "ore": 10}},
+	"stone_hatchet": {"name": "Каменный топор", "melee": true, "damage": 15.0, "range": 2.3, "rate": 0.8, "gather": {"wood": 25, "ore": 6}},
+	"stone_pickaxe": {"name": "Каменная кирка", "melee": true, "damage": 15.0, "range": 2.3, "rate": 0.9, "gather": {"wood": 6, "ore": 25}},
+	"hatchet": {"name": "Топор", "melee": true, "damage": 22.0, "range": 2.4, "rate": 0.75, "gather": {"wood": 45, "ore": 8}},
+	"pickaxe": {"name": "Кирка", "melee": true, "damage": 22.0, "range": 2.4, "rate": 0.85, "gather": {"wood": 8, "ore": 45}},
+	"club": {"name": "Дубина", "melee": true, "damage": 21.0, "range": 2.5, "rate": 0.65, "gather": {"wood": 4, "ore": 2}},
+	"machete": {"name": "Мачете", "melee": true, "damage": 29.0, "range": 2.5, "rate": 0.5, "gather": {"wood": 10, "ore": 2}},
+	"torch": {"name": "Факел", "melee": true, "damage": 12.0, "range": 2.3, "rate": 0.7, "fire": 3.5},
+	"hammer": {"name": "Киянка", "melee": true, "damage": 9.0, "range": 2.4, "rate": 0.55},
+	"sword": {"name": "Самодельный меч", "melee": true, "damage": 52.0, "range": 2.8, "rate": 0.8, "gather": {"wood": 10, "ore": 2}},
+	"bow": {"name": "Лук", "melee": false, "damage": 45.0, "range": 80.0, "rate": 0.9, "mag": 1, "reload": 0.8, "ammo": "arrow", "spread": 0.008, "pellets": 1, "auto": false, "silent": true},
+	"pistol": {"name": "Самодельный пистолет", "melee": false, "damage": 24.0, "range": 70.0, "rate": 0.28, "mag": 10, "reload": 1.8, "ammo": "ammo_pistol", "spread": 0.02, "pellets": 1, "auto": false},
+	"shotgun": {"name": "Двустволка", "melee": false, "damage": 15.0, "range": 28.0, "rate": 0.8, "mag": 2, "reload": 2.4, "ammo": "ammo_shell", "spread": 0.08, "pellets": 8, "auto": false},
+	"rifle": {"name": "Винтовка", "melee": false, "damage": 90.0, "range": 250.0, "rate": 1.25, "mag": 5, "reload": 2.6, "ammo": "ammo_rifle", "spread": 0.003, "pellets": 1, "auto": false},
 }
+
+## Прочность (0.13): сколько износа выдерживает вещь. Инструменты и холодное оружие теряют 1 за удар,
+## огнестрел и лук — 1 за выстрел, факел — 1 в секунду горения, удочка — 1 за заброс,
+## одежда — сколько урона она поглотила. На нуле вещь ломается. Чинят у верстака.
+const DURABILITY := {
+	"rock": 90, "stone_hatchet": 160, "stone_pickaxe": 160, "hatchet": 360, "pickaxe": 360, "hammer": 400,
+	"torch": 480, "club": 150, "machete": 260, "sword": 320, "bow": 180, "pistol": 220, "shotgun": 140, "rifle": 200,
+	"fishing_rod": 80,
+	"burlap_hood": 100, "burlap_shirt": 100, "burlap_pants": 100, "hide_vest": 220, "wood_armor": 250, "helmet": 300, "armor": 400,
+}
+
+static func has_dur(id: String) -> bool:
+	return DURABILITY.has(id)
+
+static func max_dur(id: String) -> float:
+	return float(DURABILITY.get(id, 0))
+
+## Текущая прочность стопки (нет поля — новая вещь, полная прочность)
+static func dur_of(s) -> float:
+	if s == null or not DURABILITY.has(String(s["id"])):
+		return 0.0
+	return float(s.get("dur", DURABILITY[String(s["id"])]))
+
+## Доля прочности 0..1 (для полосок в слотах); -1 — у вещи нет прочности
+static func dur_frac(s) -> float:
+	if s == null or not DURABILITY.has(String(s["id"])):
+		return -1.0
+	return clampf(dur_of(s) / max_dur(String(s["id"])), 0.0, 1.0)
 
 const TABLES := {
 	"common": [["bandage", 10, 1, 2], ["canned", 10, 1, 2], ["water", 10, 1, 2], ["rope", 6, 1, 2], ["gears", 4, 1, 1],

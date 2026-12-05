@@ -266,6 +266,21 @@ func _make_slot(key: String, i: int) -> Panel:
 	tag.position = Vector2(6, 2)
 	tag.size = Vector2(40, 16)
 	w.add_child(tag)
+	var dbg := ColorRect.new()
+	dbg.name = "DurBg"
+	dbg.color = Color(0, 0, 0, 0.55)
+	dbg.position = Vector2(S * 0.08, S - 8)
+	dbg.size = Vector2(S * 0.84, 5)
+	dbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dbg.visible = false
+	w.add_child(dbg)
+	var dbar := ColorRect.new()
+	dbar.name = "Dur"
+	dbar.position = Vector2(S * 0.08 + 1, S - 7)
+	dbar.size = Vector2(S * 0.84 - 2, 3)
+	dbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dbar.visible = false
+	w.add_child(dbar)
 	w.set_meta("id", "-")
 	w.gui_input.connect(_slot_input.bind(key, i))
 	w.set_drag_forwarding(_drag.bind(key, i, w), _can_drop.bind(key, i), _drop.bind(key, i))
@@ -299,6 +314,16 @@ func _fill(w: Panel, s, ph: String = "") -> void:
 		if s.has("mag"):
 			tag.text = str(int(s["mag"]))
 		w.tooltip_text = "%s\n%s" % [Items.item_name(id), String(Items.ITEMS.get(id, {}).get("desc", ""))]
+		var fr := Items.dur_frac(s)
+		if fr >= 0.0:
+			w.tooltip_text += "\nПрочность: %d / %d" % [ceili(Items.dur_of(s)), int(Items.max_dur(id))]
+	var fr2 := Items.dur_frac(s)
+	var dbar2: ColorRect = w.get_node("Dur")
+	(w.get_node("DurBg") as Control).visible = fr2 >= 0.0
+	dbar2.visible = fr2 >= 0.0
+	if fr2 >= 0.0:
+		dbar2.size.x = maxf(1.0, (S * 0.84 - 2) * fr2)
+		dbar2.color = Hud.dur_color(fr2)
 
 # ================= открытие и обновление =================
 func open(c: Dictionary = {}) -> void:
@@ -443,6 +468,22 @@ func _refresh_detail() -> void:
 		if wd.has("gather"):
 			var gth: Dictionary = wd["gather"]
 			detail.add_child(hud._stat_row("Добыча за удар", "дерево %d · камень %d" % [int(gth["wood"]), int(gth["ore"])]))
+	if Items.has_dur(id):
+		var fr := Items.dur_frac(s)
+		var dl2: Control = hud._stat_row("Прочность", "%d / %d" % [ceili(Items.dur_of(s)), int(Items.max_dur(id))])
+		detail.add_child(dl2)
+		var bar_bg := ColorRect.new()
+		bar_bg.color = Color(0, 0, 0, 0.5)
+		bar_bg.custom_minimum_size = Vector2(0, 6)
+		detail.add_child(bar_bg)
+		var bar := ColorRect.new()
+		bar.color = Hud.dur_color(fr)
+		bar.size = Vector2(0, 6)
+		bar_bg.resized.connect(func(): bar.size = Vector2(bar_bg.size.x * fr, 6))
+		bar_bg.add_child(bar)
+		var rc := Player.repair_cost(s)
+		if not rc.is_empty():
+			detail.add_child(hud._stat_row("Ремонт", Building.cost_text(rc)))
 	if it.has("wear"):
 		detail.add_child(hud._stat_row("Слот", String(Inv.WEAR_NAMES[it["wear"]])))
 		detail.add_child(hud._stat_row("Защита", "%d%%" % roundi(float(it["protect"]) * 100.0)))
@@ -486,6 +527,12 @@ func _refresh_detail() -> void:
 		bh.add_child(hud._button("Использовать", _use_sel, 15, "Primary"))
 	if it.has("wear"):
 		bh.add_child(hud._button("Снять" if sel_key == "wear" else "Надеть", quick_move.bind(sel_key, sel_i), 15, "Primary"))
+	if not Player.repair_cost(s).is_empty():
+		var why: String = game.player.repair_blocker(s, game.workbench_level())
+		var rb: Button = hud._button("Починить", _repair_sel, 15, "Primary" if why == "" else "")
+		rb.disabled = why != ""
+		rb.tooltip_text = why if why != "" else "Восстановить прочность полностью"
+		bh.add_child(rb)
 	if int(s["n"]) > 1:
 		bh.add_child(hud._button("Разделить", _split_sel, 15))
 	bh.add_child(hud._button("Выбросить", _drop_sel, 15))
@@ -672,6 +719,14 @@ func _drop_items(key: String, i: int, n: int) -> void:
 
 func _use_sel() -> void:
 	game.player.use_slot(arr(sel_key), sel_i)
+
+func _repair_sel() -> void:
+	var a: Array = arr(sel_key)
+	if sel_i < 0 or sel_i >= a.size():
+		return
+	if game.player.repair_slot(a, sel_i, game.workbench_level()):
+		hud.message("Починено: %s" % Items.item_name(String(a[sel_i]["id"])), "good")
+	refresh()
 
 func _split_sel() -> void:
 	var A: Array = arr(sel_key)

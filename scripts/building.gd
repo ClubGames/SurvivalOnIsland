@@ -396,6 +396,20 @@ static func rebuild_mesh(b: Dictionary) -> void:
 	var m := model(String(b["piece"]), String(b["tier"]), null, String(b["lock"]) != "")
 	body.add_child(m)
 
+## Путь NPC по П-образной лестнице постройки (как сходни монументов в World.climbs)
+static func stair_link(b: Dictionary) -> Dictionary:
+	var key := "%s|%s" % [b["base"], b["rot"]]
+	if String(b.get("_lk", "")) == key:
+		return b["_link"]
+	var t := Transform3D(Basis(Vector3.UP, float(b["rot"])), b["base"])
+	var path: Array = []
+	for q: Vector3 in [Vector3(-0.75, 0.0, 1.25), Vector3(-0.75, 1.5, -0.5), Vector3(0.75, 1.5, -0.6), Vector3(0.75, H, 1.45), Vector3(0.75, H, 2.1)]:
+		path.append(t * q)
+	var L := {"kind": "stair", "path": path, "bot": path[0], "top": path[path.size() - 1], "r": 5.0, "build": true}
+	b["_lk"] = key
+	b["_link"] = L
+	return L
+
 static func remove(g, b: Dictionary) -> void:
 	if b.has("node") and is_instance_valid(b["node"]):
 		(b["node"] as Node).queue_free()

@@ -44,6 +44,14 @@ var net_pos := Vector3.ZERO
 var net_yaw := 0.0
 var net_seen := false
 const POSES := ["normal", "zombie", "captive", "sit"]
+# лестницы и сходни (Main.climb_links): цель выше или ниже — идём к низу/верху и лезем
+var can_climb := true
+var route: Dictionary = {}      # {link, up, i, t}
+var route_cd := 0.0
+var climbing := false
+var climb_vel := Vector3.ZERO
+var climb_idle := 0.0
+const CLIMB_SPEED := 2.4
 
 func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	id = _next_id
@@ -96,6 +104,13 @@ func chest_pos() -> Vector3:
 func dist_to(p: Vector3) -> float:
 	return Vector2(p.x - position.x, p.z - position.z).length()
 
+## Дистанция для удара: по горизонтали, но цель на другом этаже (вышка, лестница) — недосягаема
+func reach_d(p: Vector3) -> float:
+	var d := dist_to(p)
+	if absf(p.y - position.y) > 1.8:
+		d += 50.0
+	return d
+
 static func wrap_angle(a: float) -> float:
 	return wrapf(a, -PI, PI)
 
@@ -104,7 +119,141 @@ func face_to(p: Vector3, dt: float, rate: float = 8.0) -> void:
 	yaw += wrap_angle(want - yaw) * minf(1.0, dt * rate)
 
 ## Движение к точке с обходом препятствий и воды. Возвращает true, если дошли.
+## Цель заметно выше или ниже (вышка, маяк, второй этаж) — путь через лестницу или сходни.
 func move_to(p: Vector3, speed: float, dt: float, stop_dist: float = 0.5, avoid_water: bool = true) -> bool:
+	if can_climb and not net_puppet:
+		if not route.is_empty():
+			if _route_still_needed(p):
+				_follow_route(speed, dt)
+				return false
+			_end_route()
+		route_cd -= dt
+		if route_cd <= 0.0 and absf(p.y - position.y) > 1.6:
+			route_cd = 0.6
+			var R := _route_for(p)
+			if not R.is_empty():
+				route = R
+				_follow_route(speed, dt)
+				return false
+	return _steer(p, speed, dt, stop_dist, avoid_water)
+
+static func _hd(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+## Подходящий путь наверх/вниз к цели p (пусто — нет)
+func _route_for(p: Vector3) -> Dictionary:
+	var dy := p.y - position.y
+	var best: Dictionary = {}
+	var bd := 1.0e9
+	var up := dy > 0.0
+	for L in game.climb_links():
+		var bot: Vector3 = L["bot"]
+		var top: Vector3 = L["top"]
+		var r: float = L["r"]
+		var d := 0.0
+		if up:
+			if absf(position.y - bot.y) > 1.6 or p.y < top.y - 1.4 or _hd(p, top) > r:
+				continue
+			d = _hd(position, bot)
+			if d > 70.0:
+				continue
+		else:
+			if absf(position.y - top.y) > 1.6 or _hd(position, top) > r + 1.0 or p.y > top.y - 1.6:
+				continue
+			d = _hd(position, top) + _hd(bot, p) * 0.3
+		if d < bd:
+			bd = d
+			best = L
+	if best.is_empty():
+		return {}
+	return {"link": best, "up": up, "i": 0, "t": 0.0}
+
+## Цель всё ещё там, куда ведёт путь? (пока NPC на лестнице — путь не бросаем)
+func _route_still_needed(p: Vector3) -> bool:
+	if climbing:
+		return true
+	var L: Dictionary = route["link"]
+	var top: Vector3 = L["top"]
+	if bool(route["up"]):
+		return p.y > top.y - 1.4 or int(route["i"]) >= 2
+	return p.y < top.y - 1.0 or int(route["i"]) >= 2
+
+func _end_route() -> void:
+	route = {}
+	climbing = false
+	route_cd = 0.3
+
+## Шаг по пути: точки пути по очереди; у приставной лестницы отрезок 1→2 — лазанье
+func _follow_route(speed: float, dt: float) -> void:
+	var L: Dictionary = route["link"]
+	var pts: Array = L["path"]
+	var up: bool = route["up"]
+	var i: int = route["i"]
+	route["t"] = float(route["t"]) + dt
+	climb_idle = 0.0
+	if float(route["t"]) > 45.0:
+		_end_route()
+		route_cd = 6.0
+		return
+	if i >= pts.size():
+		_end_route()
+		return
+	var q: Vector3 = pts[i if up else pts.size() - 1 - i]
+	if String(L["kind"]) == "ladder" and i >= 1:
+		var line: Vector3 = L["line"]
+		var hh: float = L["h"]
+		var nn: Vector3 = L["n"]
+		if i == 1:
+			# подойти к лестнице (сверху — встать над люком) и взяться за неё
+			if up:
+				_steer(q, minf(speed, 2.5), dt, 0.35, false)
+				if _hd(position, line) < 0.4 and absf(position.y - line.y) < 0.8:
+					route["i"] = 2
+					climbing = true
+			else:
+				_steer(q, minf(speed, 2.0), dt, 0.3, false)
+				if _hd(position, line) < 0.45:
+					route["i"] = 2
+					climbing = true
+			return
+		if i == 2:
+			climbing = true
+			mv = Vector3.ZERO
+			speed_now = 0.6
+			var pull := Vector3(line.x - position.x, 0, line.z - position.z) * 6.0
+			pull = pull.limit_length(2.0)
+			var ty := line.y + hh if up else line.y
+			if up:
+				climb_vel = pull + Vector3.UP * CLIMB_SPEED
+				if position.y >= ty - 0.35:
+					route["i"] = 3
+			else:
+				climb_vel = pull + Vector3.DOWN * CLIMB_SPEED
+				if position.y <= ty + 0.05 or (is_on_floor() and position.y < ty + 0.8):
+					climbing = false
+					route["i"] = 3
+			yaw = atan2(nn.x, nn.z) if up else atan2(nn.x, nn.z)
+			return
+		if i == 3 and up:
+			# перешагнуть на площадку: сначала выше края, потом вперёд
+			climbing = true
+			mv = Vector3.ZERO
+			var top: Vector3 = L["top"]
+			var fwd := Vector3(top.x - position.x, 0, top.z - position.z)
+			climb_vel = Vector3.UP * (CLIMB_SPEED if position.y < line.y + hh + 0.12 else 0.0)
+			if position.y >= line.y + hh - 0.1:
+				climb_vel += fwd.normalized() * 2.0
+			if _hd(position, top) < 0.4 or (is_on_floor() and position.y > line.y + hh - 0.2 and _hd(position, line) > 0.6):
+				_end_route()
+			return
+	# обычная ходьба по точкам (сходни, ступени маяка, низ лестницы)
+	if _steer(q, speed, dt, 0.45, false) or _hd(position, q) < 0.5 and absf(position.y - q.y) < 1.2:
+		route["i"] = i + 1
+		if i + 1 >= pts.size():
+			_end_route()
+
+## Само движение к точке по горизонтали (без лестниц)
+func _steer(p: Vector3, speed: float, dt: float, stop_dist: float = 0.5, avoid_water: bool = true) -> bool:
 	var dx := p.x - position.x
 	var dz := p.z - position.z
 	var dist := sqrt(dx * dx + dz * dz)
@@ -205,13 +354,25 @@ func tick(dt: float, scale: float = 1.0) -> void:
 			if fn.is_valid():
 				fn.call()
 	mv = Vector3.ZERO
+	climb_vel = Vector3.ZERO
 	ai(dt)
+	if climbing:
+		climb_idle += dt
+		if climb_idle > 1.5:
+			# ИИ забыл про лестницу (цель пропала) — отпускаем
+			_end_route()
 	if not alive or removed:
 		return
 	update_model(dt)
 	physics_step(dt, scale)
 
 func physics_step(dt: float, scale: float) -> void:
+	if climbing:
+		vy = 0.0
+		velocity = climb_vel * scale
+		move_and_slide()
+		sep = Vector3.ZERO
+		return
 	if is_on_floor():
 		vy = -1.0
 	else:

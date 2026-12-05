@@ -38,7 +38,7 @@ func combat(dt: float) -> void:
 	var tp: Vector3 = t.position
 	var d := dist_to(tp)
 	if w["melee"]:
-		if d > w["range"]:
+		if reach_d(tp) > w["range"]:
 			move_to(tp, run_speed, dt, w["range"] * 0.8)
 		else:
 			stop()
@@ -48,7 +48,7 @@ func combat(dt: float) -> void:
 				attack_anim = 1.0
 				g.sound_at("swing", position, 0.1)
 				set_pending(0.22, func():
-					if alive and Actor.ok(t) and dist_to(t.position) < float(w["range"]) + 0.6:
+					if alive and Actor.ok(t) and reach_d(t.position) < float(w["range"]) + 0.6:
 						g.damage_actor(t, float(w["damage"]) * dmg_k, self, Vector3.ZERO)
 				)
 		return
@@ -71,7 +71,7 @@ func combat(dt: float) -> void:
 			strafe *= -1.0
 			strafe_t = randf_range(1.5, 3.5)
 		var a := atan2(tp.x - position.x, tp.z - position.z) + PI / 2.0 * strafe
-		move_to(Vector3(position.x + sin(a) * 3.0, 0, position.z + cos(a) * 3.0), speed * 0.6, dt, 0.2)
+		move_to(Vector3(position.x + sin(a) * 3.0, position.y, position.z + cos(a) * 3.0), speed * 0.6, dt, 0.2)
 		face_to(tp, dt, 12.0)
 	if los and d < rng:
 		aiming = true

@@ -594,7 +594,23 @@ func _build_hud() -> void:
 		cnt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		cnt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		pc.add_child(cnt)
-		hot_slots.append({"panel": pc, "holder": holder, "num": num, "ammo": am, "count": cnt, "shown": "-"})
+		# полоска прочности внизу ячейки
+		var durh := Control.new()
+		durh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pc.add_child(durh)
+		var dbg := ColorRect.new()
+		dbg.color = Color(0, 0, 0, 0.55)
+		dbg.position = Vector2(5, 62)
+		dbg.size = Vector2(62, 5)
+		dbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		durh.add_child(dbg)
+		var dbar := ColorRect.new()
+		dbar.position = Vector2(6, 63)
+		dbar.size = Vector2(60, 3)
+		dbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		durh.add_child(dbar)
+		durh.visible = false
+		hot_slots.append({"panel": pc, "holder": holder, "num": num, "ammo": am, "count": cnt, "shown": "-", "dur": durh, "dbar": dbar})
 
 	# правый низ: лента подобранного и очередь крафта
 	pickup_box = VBoxContainer.new()
@@ -891,11 +907,25 @@ func update_hotbar() -> void:
 			(hs["num"] as Label).add_theme_color_override("font_color", C_ACC if active else (C_DIM if id != "" else Color(1, 1, 1, 0.18)))
 		(hs["count"] as Label).text = ("×%d" % int(st["n"])) if st != null and int(st["n"]) > 1 else ""
 		(hs["ammo"] as Label).text = str(int(st["mag"])) if st != null and st.has("mag") else ""
+		var fr := Items.dur_frac(st)
+		(hs["dur"] as Control).visible = fr >= 0.0
+		if fr >= 0.0:
+			var db: ColorRect = hs["dbar"]
+			db.size.x = maxf(1.0, 60.0 * fr)
+			db.color = dur_color(fr)
 	var label_id: String = p.held_id if p.held_id != "" else "fists"
 	if label_id != _last_weapon:
 		_last_weapon = label_id
 		wname_lbl.text = Items.item_name(label_id) if label_id != "fists" else "Пустые руки"
 		wname_t = 2.0
+
+## Цвет полоски прочности: зелёный → жёлтый → красный
+static func dur_color(fr: float) -> Color:
+	if fr > 0.5:
+		return Color(0.45, 0.85, 0.4)
+	if fr > 0.2:
+		return Color(0.95, 0.78, 0.25)
+	return Color(0.95, 0.3, 0.22)
 
 ## Лента «+12 Дерево» справа внизу; одинаковые предметы складываются
 func pickup(id: String, n: int) -> void:

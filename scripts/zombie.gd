@@ -82,7 +82,8 @@ func ai(dt: float) -> void:
 	if Actor.ok(target):
 		var t = target
 		var tp: Vector3 = t.position
-		var d := dist_to(tp)
+		var d := reach_d(tp)
+		var hd := dist_to(tp)   # по горизонтали: постройку на пути ломаем, даже если цель на втором этаже
 		# обход: каменная стена не поддалась — идём вдоль дома искать дверь, окно или деревянную стену
 		if detour_t > 0.0:
 			detour_t -= dt
@@ -92,13 +93,13 @@ func ai(dt: float) -> void:
 			return
 		# дорогу преграждает постройка — ломаем её
 		wall_chk -= dt
-		if d > 1.3 and d < 40.0 and wall_chk <= 0.0:
+		if hd > 1.3 and hd < 40.0 and wall_chk <= 0.0:
 			wall_chk = 0.3
 			var nw: Dictionary = g.build_in_way(self, tp)
 			if not is_same(nw, wall):
 				siege_t = 0.0
 			wall = nw
-		if d > 1.3 and not wall.is_empty() and not wall.get("removed", false):
+		if hd > 1.3 and not wall.is_empty() and not wall.get("removed", false):
 			stop()
 			face_to(tp, dt)
 			siege_t += dt
@@ -133,7 +134,7 @@ func ai(dt: float) -> void:
 				cool = 1.3
 				attack_anim = 1.0
 				set_pending(0.25, func():
-					if alive and Actor.ok(t) and dist_to(t.position) < 1.9:
+					if alive and Actor.ok(t) and reach_d(t.position) < 1.9:
 						g.damage_actor(t, damage, self, Vector3.ZERO)
 				)
 	else:

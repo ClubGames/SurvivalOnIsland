@@ -281,7 +281,16 @@ func tent(lx: float, lz: float, ry: float = 0.0, color: Color = Color.WHITE) -> 
 	mesh_part(prism, Transform3D(Basis.from_euler(Vector3(0, ry, 0)), Vector3(lx, 1.1, lz)), m)
 	collider_box(Vector3(3.2, 2.2, 3.5), Vector3(lx, 1.1, lz), ry)
 
-func tower(lx: float, lz: float, hh: float = 4.5) -> void:
+## Сторожевая вышка: площадка на высоте hh, стенки с трёх сторон. ry — поворот (открытая сторона — локальная +X),
+## with_ladder — приставная лестница к открытой стороне (у блокпоста вместо неё сходни)
+func tower(lx: float, lz: float, hh: float = 4.5, ry: float = 0.0, with_ladder: bool = true) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	_tower(0.0, 0.0, hh)
+	if with_ladder:
+		ladder(1.5, 0.0, 0.0, hh + 0.2, PI / 2.0, M("wood_dark"), 1.0, 2.0)
+	pop()
+
+func _tower(lx: float, lz: float, hh: float) -> void:
 	var wood := M("planks")
 	for dd: Vector2 in [Vector2(-1.2, -1.2), Vector2(1.2, -1.2), Vector2(-1.2, 1.2), Vector2(1.2, 1.2)]:
 		box(0.2, hh + 2.0, 0.2, lx + dd.x, 0, lz + dd.y, wood)
@@ -809,8 +818,11 @@ static func apply_switch(sw: Dictionary) -> void:
 
 ## Прямой лестничный марш: низ в (lx, ly, lz), подъём на rise вдоль локальной +X (с поворотом ry) на длине run.
 ## Видны ступени и тетивы, ходят по наклонной коллизии (как у лестниц-построек).
-func stair(lx: float, ly: float, lz: float, ry: float, rise: float, run: float, w: float, m: Material, rail: bool = true) -> void:
+## link_r > 0 — NPC знают про эти сходни (World.climbs): поднимаются к цели в радиусе link_r от верха
+func stair(lx: float, ly: float, lz: float, ry: float, rise: float, run: float, w: float, m: Material, rail: bool = true, link_r: float = 3.0) -> void:
 	push(Vector3(lx, ly, lz), ry)
+	if link_r > 0.0:
+		_add_climb({"kind": "stair", "path": [_xw(-0.7, 0, 0), _xw(run + 0.7, rise, 0)], "r": link_r})
 	var n := maxi(2, ceili(rise / 0.24))
 	var sr := rise / n
 	var sd := run / n
@@ -829,6 +841,33 @@ func stair(lx: float, ly: float, lz: float, ry: float, rise: float, run: float, 
 	var nrm := Vector3(-sin(ang), cos(ang), 0)
 	_box_shape(Vector3(ln, 0.2, w), xf * Transform3D(Basis(Vector3.FORWARD, -ang), Vector3(run / 2.0, rise / 2.0, 0) - nrm * 0.08))
 	pop()
+
+## Приставная лестница: низ в (lx, ly, lz), высота hh. Подходят к ней с локальной +Z (после поворота ry),
+## наверху сходят вперёд, к −Z, на top_off. Перекладины без коллизии: игрок держится за них (W/S),
+## NPC сами лезут, когда цель выше или ниже (World.climbs). r — радиус площадки наверху для NPC.
+func ladder(lx: float, ly: float, lz: float, hh: float, ry: float, m: Material, top_off: float = 0.9, r: float = 2.5, w: float = 0.55) -> void:
+	push(Vector3(lx, ly, lz), ry)
+	for sx: float in [-w / 2.0, w / 2.0]:
+		box(0.07, hh + 1.0, 0.07, sx, 0, 0, m, {"collide": false, "sink": 0.0})
+	var n := int(floor((hh + 0.8) / 0.3))
+	for i in n:
+		box(w, 0.045, 0.045, 0, 0.25 + i * 0.3, 0, m, {"collide": false})
+	var nn := _xw(0, 0, -1) - _xw(0, 0, 0)
+	nn.y = 0.0
+	nn = nn.normalized()
+	var line := _xw(0, 0, 0.42)
+	var mat := "metal" if m == M("steel") or m == M("dark") else "wood"
+	_add_climb({"kind": "ladder", "line": line, "h": hh, "n": nn, "w": w, "top_off": top_off, "r": r, "mat": mat,
+		"path": [_xw(0, 0, 1.1), line, line + Vector3(0, hh, 0), _xw(0, hh, -top_off)]})
+	pop()
+
+## Лестница или сходни в общий список мира (у редактора — тоже, но там никто не ходит)
+func _add_climb(d: Dictionary) -> void:
+	var path: Array = d["path"]
+	d["bot"] = path[0]
+	d["top"] = path[path.size() - 1]
+	d["mon"] = mon
+	world.climbs.append(d)
 
 ## Точки для обзорных снимков монумента в CI: [глаз, цель] в координатах монумента
 func view(eye: Vector3, target: Vector3) -> void:
@@ -1048,6 +1087,13 @@ func _lighthouse() -> void:
 		# перила у стены
 		if k % 2 == 0:
 			box(0.05, 1.0, 0.05, sin(ac) * 1.9, yt, cos(ac) * 1.9, M("dark"), {"collide": false})
+	# путь по винтовой лестнице для NPC: от входа по ступеням до пола фонарной комнаты
+	var spath: Array = [_xw(sin(2.4 * step) * 1.5, 0.6, cos(2.4 * step) * 1.5)]
+	for k in range(1, 85, 2):
+		var ac2 := (3 + k + 0.5) * step
+		spath.append(_xw(sin(ac2) * 1.15, 0.6 + (k + 1) * 0.25, cos(ac2) * 1.15))
+	spath.append(_xw(sin(9.6 * step) * 1.3, 21.9, cos(9.6 * step) * 1.3))
+	_add_climb({"kind": "stair", "path": spath, "r": 3.6})
 	# освещение внутри башни (горит всегда — там темно и днём)
 	for ly: float in [3.5, 10.5, 17.5]:
 		var l := OmniLight3D.new()
@@ -1160,6 +1206,23 @@ func _lighthouse() -> void:
 	crate("barrel", hx + 5, 3)
 	crate("barrel", -4, -4)
 
+## Площадка радиовышки с люком для лестницы (люк: x ±0.55, z −0.45…1.05) и перилами
+func _radio_deck(w2: float, y: float) -> void:
+	var st := M("steel")
+	var hx := 0.55
+	var z0 := -0.45
+	var z1 := 1.05
+	box(w2 - hx, 0.08, w2 * 2.0, -(w2 + hx) / 2.0, y, 0, st)
+	box(w2 - hx, 0.08, w2 * 2.0, (w2 + hx) / 2.0, y, 0, st)
+	box(hx * 2.0, 0.08, z0 + w2, 0, y, (z0 - w2) / 2.0, st)
+	if w2 - z1 > 0.05:
+		box(hx * 2.0, 0.08, w2 - z1, 0, y, (z1 + w2) / 2.0, st)
+	for s: float in [-1.0, 1.0]:
+		box(w2 * 2.0, 0.06, 0.06, 0, y + 1.0, s * w2, M("dark"), {"collide": false})
+		box(0.06, 0.06, w2 * 2.0, s * w2, y + 1.0, 0, M("dark"), {"collide": false})
+		collider_box(Vector3(w2 * 2.0, 1.1, 0.06), Vector3(0, y + 0.6, s * w2))
+		collider_box(Vector3(0.06, 1.1, w2 * 2.0), Vector3(s * w2, y + 0.6, 0))
+
 func _radio() -> void:
 	label("Радиовышка")
 	var metal := tinted("metal", Color(0.75, 0.25, 0.17), {"metallic": 0.4, "roughness": 0.6})
@@ -1177,12 +1240,11 @@ func _radio() -> void:
 			var diag := sqrt(w * w * 4.0 + hh * hh)
 			box(diag, 0.08, 0.08, 0, k * hh + hh / 2.0 - 0.04, s * w, metal, {"collide": false, "rz": atan2(hh, w * 2.0) * (1.0 if k % 2 else -1.0)})
 		if k == 1 or k == 3:
-			box(w2 * 2.0, 0.08, w2 * 2.0, 0, (k + 1) * hh, 0, M("steel"), {"collide": false})
-	# лестница по центру
-	for sx: float in [-0.25, 0.25]:
-		box(0.05, levels * hh, 0.05, sx, 0, 0, M("steel"), {"collide": false})
-	for i in int(levels * hh / 0.5):
-		box(0.5, 0.03, 0.03, 0, 0.3 + i * 0.5, 0, M("steel"), {"collide": false})
+			_radio_deck(w2, (k + 1) * hh + 0.12)
+	# лестница по центру через люки площадок: до верхней площадки на 20 м, наверху — ящик
+	ladder(0.0, 0.5, 0.0, 4.0 * hh + 0.2 - 0.5, 0.0, M("steel"), 0.85, 1.4)
+	crate("military", -0.88, 0.0, 4.0 * hh + 0.2, PI / 2.0)
+	view(Vector3(0.9, 4.0 * hh + 1.9, 0.9), Vector3(-6.0, 4.0 * hh - 4.0, -8.0))
 	var lamp_n := MeshInstance3D.new()
 	lamp_n.mesh = Models.sphere(0.3, 8, 6)
 	lamp_n.material_override = Tex.color_mat(Color(1, 0.1, 0.1), {"emission": Color(1, 0.1, 0.1), "emission_energy": 3.0})
@@ -1403,8 +1465,8 @@ func _military() -> void:
 	crate("military", -0.7, -13.2, 0.12, 0.0, {"loot": "card_red"})
 	crate("military", 1.0, -12.55, 0.12, 0.0, {"loot": "elite", "name": "Оружейный ящик"})
 	cyl(0.05, 0.05, 6.0, 3.6, 2.9, -13.5, M("steel"), {"collide": false, "seg": 6})
-	tower(10, 10, 4.5)
-	tower(-13.5, 13.5, 4.5)
+	tower(10, 10, 4.5, 0.0, false)
+	tower(-13.5, 13.5, 4.5, 0.0, false)
 	# лестницы на вышки: подходят к открытой стороне площадки (+X)
 	for tp: Vector2 in [Vector2(10, 10), Vector2(-13.5, 13.5)]:
 		stair(tp.x + 1.4 + 4.9, 0.0, tp.y, PI, 4.7, 4.9, 1.2, M("planks"), true)
@@ -1562,10 +1624,11 @@ func _bandit_base() -> void:
 		mesh_part(Models.sphere(0.18, 8, 6), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.1, 1.1)), Vector3(sx, 2.35, S + 1.8)), M("bone"))
 		box(0.06, 0.06, 0.02, sx - 0.07, 2.37, S + 1.99, M("soot"), {"collide": false})
 		box(0.06, 0.06, 0.02, sx + 0.07, 2.37, S + 1.99, M("soot"), {"collide": false})
+	# вышки по углам: открытая сторона и лестница — внутрь лагеря
 	tower(-S + 3, -S + 3, 4.5)
-	tower(S - 3, S - 3.5, 4.5)
+	tower(S - 3, S - 3.5, 4.5, PI)
 	tower(-S + 3, S - 3.5, 4.5)
-	tower(S - 3, -S + 3, 4.5)
+	tower(S - 3, -S + 3, 4.5, PI)
 	for tp: Vector2 in [Vector2(-S + 3, -S + 3), Vector2(S - 3, S - 3.5), Vector2(-S + 3, S - 3.5), Vector2(S - 3, -S + 3)]:
 		flag_pole(tp.x + 1.3, tp.y + 1.3, 8.5, M("cloth_dark"))
 	tent(-12, -12, 0.3, Color(0.6, 0.45, 0.3))
