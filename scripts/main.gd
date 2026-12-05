@@ -1243,7 +1243,7 @@ func revive_target():
 ## Удержание E: поднять товарища; лёжа — подняться с аптечкой или сдаться
 func _tick_holds(dt: float, input_active: bool) -> void:
 	var holding := input_active and Input.is_action_pressed("interact")
-	if autotest:
+	if autotest or (shots_dir != "" and test_hold):
 		holding = test_hold
 	if player.alive and player.downed:
 		revive_t = 0.0
