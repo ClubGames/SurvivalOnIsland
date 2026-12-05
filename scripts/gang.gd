@@ -145,7 +145,7 @@ func send_siege(p: Vector3) -> void:
 	state = "siege"
 	searching = false
 	spot_pos = p
-	wp = _on_land(p)
+	wp = p          # база стоит там, где её построили (хоть у самой воды) — не сдвигаем точку вглубь острова
 	wp_is_gate = false
 	timer = 360.0
 
