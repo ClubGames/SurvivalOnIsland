@@ -220,7 +220,7 @@ func _rest() -> Array:
 		"item":
 			if item_id == "fishing_rod":
 				# удочка: кулак у пояса, удилище смотрит вперёд и вверх
-				return [Vector3(0.2, -0.32, -0.42), Vector3(-1.0, 0.1, 0.18)]
+				return [Vector3(0.24, -0.32, -0.42), Vector3(-0.95, 0.0, -0.32)]
 			return [Vector3(0.18, -0.27, -0.42), Vector3(0.35, 0.35, 0.15)]
 		"deploy":
 			return [Vector3(0.14, -0.3, -0.46), Vector3(0.0, 0.2, -1.2)]
