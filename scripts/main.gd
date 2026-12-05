@@ -3152,9 +3152,8 @@ func _test_v13() -> bool:
 		var tp: Vector3 = L["top"]
 		if String(L["kind"]) == "stair" and (L["path"] as Array).size() == 2 and tp.y - bt.y > 2.5:
 			var z2 := Zombie.new()
-			var dir := Vector3(bt.x - tp.x, 0, bt.z - tp.z).normalized()
-			var start: Vector3 = bt + dir * 2.0
-			start.y = maxf(world.h(start.x, start.z), bt.y)
+			# старт у самого низа: позади сходней бывают стены и будки
+			var start: Vector3 = bt + Vector3(0, 0.1, 0)
 			z2.setup(self, "zombie", start, {"hp": 60.0})
 			var ok_st := await _npc_go(z2, tp, 40.0)
 			_log("  NPC по сходням (%s): %s, высота %.1f из %.1f, до верха %.1f м, путь %s" % [String((L["mon"] as Dictionary).get("type", "?")),
