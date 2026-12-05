@@ -22,6 +22,7 @@ var flee_t := 0.0
 var alert_t := 0.0
 var pack: Array = []          # волки: общая стая (один массив на всех членов)
 var sound_t := 0.0
+var frozen := false           # для скриншотов автотеста: стоит на месте
 
 func _make_model() -> Humanoid:
 	var b := Beast.new()
@@ -124,6 +125,9 @@ func _see_player(rng: float):
 
 func ai(dt: float) -> void:
 	var g = game
+	if frozen:
+		stop()
+		return
 	sound_t -= dt
 	if sound_t <= 0.0:
 		sound_t = randf_range(12.0, 30.0)

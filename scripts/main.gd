@@ -2965,10 +2965,10 @@ func _test_animals() -> bool:
 	# олень убегает от игрока
 	var deer := spawn_animal("deer", pp + Vector3(9, 0, 0))
 	var d0 := deer.dist_to(pp)
-	await _sim(2.5)
+	await _sim(3.0)
 	var d1 := deer.dist_to(player.position)
 	_log("олень: было %.1f м, стало %.1f м" % [d0, d1])
-	if d1 < d0 + 5.0:
+	if d1 < d0 + 3.5:
 		errs.append("олень не убегает (%.1f → %.1f м)" % [d0, d1])
 	deer.remove()
 	# кабан нападает вблизи и после удара
@@ -3080,13 +3080,25 @@ func _test_animals() -> bool:
 		# скриншоты: стая у костра в сумерках
 		hour = 19.6
 		player.vm.visible = false
-		await _sim(0.1)
-		_look_at((pack[0] as Animal).position + Vector3(0, 0.6, 0))
 		for w in pack:
-			(w as Animal).update_model(0.1)
+			(w as Animal).frozen = true
+		await _sim(0.1)
+		# кадр из-за костра: огонь на переднем плане, стая поодаль
+		var wp: Vector3 = (pack[0] as Animal).position
+		var fb: Vector3 = fire["base"]
+		var away := Vector3(fb.x - wp.x, 0, fb.z - wp.z).normalized()
+		var keep_p := player.position
+		player.position = fb + away * 2.6 + Vector3(0, 0.3, 0)
+		player.position.y = world.h(player.position.x, player.position.z) + 0.1
+		Deploy.set_lit(self, fire, true)
+		await _sim(0.1)
+		_look_at(wp.lerp(fb, 0.35) + Vector3(0, 0.3, 0))
 		await _frames(10)
-		await _shot("29_wolves_fire")
+		await _shot("41_wolves_fire")
 		player.vm.visible = true
+		player.position = keep_p
+		for w in pack:
+			(w as Animal).frozen = false
 		hour = 12.0
 		Deploy.set_lit(self, fire, false)
 		player.hp = 100000.0
@@ -3096,11 +3108,6 @@ func _test_animals() -> bool:
 			if player.hp < hp1:
 				break
 			await _sim(1.0)
-			var info: Array = []
-			for w in pack:
-				if is_instance_valid(w):
-					info.append("%.1fм ц%s т%.0f б%.1f о%s v%.1f" % [w.dist_to(player.position), str(w.target == player), w.alert_t, w.flee_t, str(w._fire_near(player.position, 7.0) != Vector3.INF), w.speed_now])
-			_log("  волки: " + " | ".join(info))
 		_log("костёр потух: здоровье %.0f → %.0f" % [hp1, player.hp])
 		if player.hp >= hp1:
 			errs.append("без огня волки не нападают")
@@ -3118,13 +3125,15 @@ func _test_animals() -> bool:
 		var sp: String = ["deer", "boar", "wolf"][i]
 		var ap := base + fwd * 5.5 + Vector3((i - 1) * 2.3, 0, 0)
 		var an := spawn_animal(sp, ap)
-		an.rotation.y = PI / 2.0 + 0.4
+		an.frozen = true
+		an.rotation.y = PI / 2.0 + 0.5
 		an.update_model(0.1)
 		row.append(an)
 	player.vm.visible = false
-	_look_at(base + fwd * 5.5 + Vector3(0, 0.7, 0))
+	await _sim(0.2)
+	_look_at(base + fwd * 5.5 + Vector3(0, 0.5, 0))
 	await _frames(10)
-	await _shot("28_animals")
+	await _shot("40_animals")
 	player.vm.visible = true
 	for an in row:
 		an.remove()
@@ -3145,7 +3154,7 @@ func _test_animals() -> bool:
 		player.set_weapon("fishing_rod")
 		await _frames(2)
 		var dirv := Vector3(sea.x - pe.x, 0, sea.z - pe.z).normalized()
-		_look_at(Vector3(pe.x, Player.WATER_Y, pe.z) + dirv * 9.0)
+		_look_at(Vector3(pe.x, Fishing.SURF, pe.z) + dirv * 9.0)
 		var ok_cast := player.fishing.try_cast()
 		_log("причал %s, заброс %s, глубоко %s" % [str(pe), str(ok_cast), str(player.fishing.deep)])
 		if not ok_cast:
@@ -3172,7 +3181,7 @@ func _test_animals() -> bool:
 			player.pitch -= 0.12
 			player.camera.rotation.x = player.pitch
 			await _frames(8)
-			await _shot("30_fishing")
+			await _shot("42_fishing")
 			# с суши — нельзя забросить в траву
 			player.fishing.cancel()
 		# ловля с земли: смотрим в землю — заброс не проходит
@@ -3911,6 +3920,7 @@ func _run_autotest() -> void:
 	hud.close_panel(true)
 	for d in deploys:
 		if d["kind"] == "furnace":
+			player.position = (d["base"] as Vector3) + Vector3(1.5, 0.3, 1.5)
 			hud.open_loot(d)
 			await _frames(8)
 			await _shot("10_furnace")

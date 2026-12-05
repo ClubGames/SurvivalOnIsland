@@ -265,13 +265,15 @@ static func held_item(id: String) -> Node3D:
 				_mi(sphere(0.007, 6, 4), Tex.color_mat(Color(0.05, 0.05, 0.05)), Vector3(s * 0.022, 0.015, -0.065), Vector3.ZERO, m)
 		"raw_meat", "cooked_meat":
 			var cooked := id == "cooked_meat"
-			var mm := Tex.color_mat(Color(0.55, 0.3, 0.15) if cooked else Color(0.72, 0.16, 0.14), {"roughness": 0.7 if cooked else 0.35})
-			var mb := _mi(sphere(0.055, 12, 8), mm, Vector3(0, 0.01, 0.02), Vector3.ZERO, m)
-			mb.scale = Vector3(1.0, 0.8, 1.3)
+			var mm := Tex.color_mat(Color(0.5, 0.27, 0.13) if cooked else Color(0.62, 0.14, 0.13), {"roughness": 0.75 if cooked else 0.5})
+			var mb := _mi(sphere(0.045, 12, 8), mm, Vector3(0, 0.01, 0.02), Vector3.ZERO, m)
+			mb.scale = Vector3(1.0, 0.6, 1.3)
 			_mi(cyl(0.012, 0.012, 0.09, 8), Tex.color_mat(Color(0.93, 0.9, 0.82)), Vector3(0, 0.0, -0.08), r90, m)
 			_mi(sphere(0.017, 8, 5), Tex.color_mat(Color(0.93, 0.9, 0.82)), Vector3(0, 0.0, -0.125), Vector3.ZERO, m)
 			if not cooked:
-				_mi(box(Vector3(0.07, 0.004, 0.06)), Tex.color_mat(Color(0.95, 0.88, 0.8)), Vector3(0, 0.05, 0.02), Vector3(0.2, 0, 0), m)
+				# прожилки жира
+				for i in 3:
+					_mi(box(Vector3(0.05, 0.004, 0.006)), Tex.color_mat(Color(0.93, 0.85, 0.78)), Vector3(-0.01 + i * 0.01, 0.026, -0.005 + i * 0.022), Vector3(0, 0.4 * i - 0.3, 0), m)
 		"hide":
 			var hm := Tex.mat("cloth", Color(0.48, 0.33, 0.2), false, 4.0, {"roughness": 1.0})
 			for i in 3:
@@ -416,6 +418,8 @@ static func held_item(id: String) -> Node3D:
 			_mi(sh, metal, Vector3(0, 0.03, 0), Vector3(PI / 2.0, 0, 0), m)
 			_mi(cyl(0.006, 0.006, 0.004, 8), Tex.color_mat(Color(0.1, 0.1, 0.1)), Vector3(0, -0.005, -0.014), r90, m)
 		"quiver":
+			m.scale = Vector3.ONE * 0.7
+			m.rotation = Vector3(0.25, 0, -0.35)
 			var qm := Tex.mat("cloth", Color(0.45, 0.3, 0.18), false, 4.0)
 			_mi(cyl(0.045, 0.035, 0.32, 10), qm, Vector3(0, 0.1, 0), Vector3.ZERO, m)
 			_mi(cyl(0.05, 0.05, 0.03, 10), Tex.color_mat(Color(0.3, 0.22, 0.15)), Vector3(0, 0.26, 0), Vector3.ZERO, m)

@@ -7,6 +7,7 @@ extends RefCounted
 const MAX_CAST := 20.0
 const MIN_CAST := 3.0
 const BITE_WINDOW := 1.3
+const SURF := 0.0            # видимая поверхность моря (плоскость воды на y = 0)
 
 var player
 var game
@@ -35,28 +36,28 @@ func _ensure_nodes() -> void:
 	var white := Tex.color_mat(Color(0.95, 0.95, 0.92), {"roughness": 0.4})
 	var top := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 0.05
-	sm.height = 0.1
+	sm.radius = 0.08
+	sm.height = 0.16
 	top.mesh = sm
 	top.material_override = red
-	top.position.y = 0.03
+	top.position.y = 0.05
 	bobber.add_child(top)
 	var bot := MeshInstance3D.new()
 	var sm2 := SphereMesh.new()
-	sm2.radius = 0.045
-	sm2.height = 0.08
+	sm2.radius = 0.07
+	sm2.height = 0.12
 	bot.mesh = sm2
 	bot.material_override = white
 	bot.position.y = -0.02
 	bobber.add_child(bot)
 	var stick := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
-	cm.top_radius = 0.006
-	cm.bottom_radius = 0.006
-	cm.height = 0.09
+	cm.top_radius = 0.01
+	cm.bottom_radius = 0.01
+	cm.height = 0.14
 	stick.mesh = cm
 	stick.material_override = red
-	stick.position.y = 0.1
+	stick.position.y = 0.16
 	bobber.add_child(stick)
 	bobber.visible = false
 	game.game3d.add_child(bobber)
@@ -65,8 +66,9 @@ func _ensure_nodes() -> void:
 	line.mesh = imesh
 	var lm := StandardMaterial3D.new()
 	lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	lm.albedo_color = Color(0.92, 0.92, 0.88, 0.85)
+	lm.albedo_color = Color(0.95, 0.95, 0.92, 0.9)
 	lm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	line.material_override = lm
 	line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	line.visible = false
@@ -84,7 +86,7 @@ func tip_pos() -> Vector3:
 func aim_point() -> Vector3:
 	var eye: Vector3 = player.eye_pos()
 	var fwd: Vector3 = player.forward()
-	var wy: float = Player.WATER_Y
+	var wy: float = SURF
 	var p := Vector3.INF
 	if fwd.y < -0.04:
 		var k := (wy - eye.y) / fwd.y
@@ -96,7 +98,7 @@ func aim_point() -> Vector3:
 	var d := Vector2(p.x - eye.x, p.z - eye.z).length()
 	if d < MIN_CAST or d > MAX_CAST + 0.5:
 		return Vector3.INF
-	if game.world.h(p.x, p.z) > wy - 0.35:
+	if game.world.h(p.x, p.z) > wy - 0.6:
 		return Vector3.INF
 	return Vector3(p.x, wy, p.z)
 
@@ -127,7 +129,7 @@ func cast_to(p: Vector3) -> void:
 	pos = p
 	t = 0.0
 	state = "cast"
-	deep = game.world.h(p.x, p.z) < Player.WATER_Y - 2.5
+	deep = game.world.h(p.x, p.z) < SURF - 3.5
 	player.vm.play("swing", 0.7)
 	game.sfx.play("swing", 0.6)
 	bobber.visible = true
@@ -210,11 +212,19 @@ func tick(dt: float) -> void:
 	bobber.global_position = bp
 	_draw_line(tip, bp + Vector3(0, 0.15, 0))
 
+## Леса — тонкая лента, развёрнутая к камере (линия в 1 пиксель почти не видна), с провисом
 func _draw_line(a: Vector3, b: Vector3) -> void:
 	imesh.clear_surfaces()
-	imesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	imesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	var sag := 0.25 if state != "bite" else 0.02
-	for i in 13:
-		var k := float(i) / 12.0
-		imesh.surface_add_vertex(a.lerp(b, k) + Vector3(0, -sin(k * PI) * sag * a.distance_to(b) * 0.08, 0))
+	var cam: Vector3 = player.eye_pos()
+	var n := 16
+	for i in n + 1:
+		var k := float(i) / float(n)
+		var p := a.lerp(b, k) + Vector3(0, -sin(k * PI) * sag * a.distance_to(b) * 0.08, 0)
+		var along := (b - a).normalized()
+		var side := along.cross(p - cam).normalized()
+		var w := lerpf(0.0025, 0.012, k)     # у камеры тоньше, вдали шире — на экране толщина почти одна
+		imesh.surface_add_vertex(p - side * w)
+		imesh.surface_add_vertex(p + side * w)
 	imesh.surface_end()
