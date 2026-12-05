@@ -6444,9 +6444,22 @@ func _flat_spot(c: Vector3, rad: float, w: float = 6.0) -> Vector3:
 			if absf(world.h(x + o.x, z + o.y) - hh) > 0.6:
 				flat = false
 				break
-		if flat:
+		if flat and _veg_clear(Vector3(x + w / 2.0 - 1.5, hh + 1.2, z), 7.5):
 			return Vector3(x, hh, z)
 	return Vector3.INF
+
+## Нет ли рядом камней и стволов с коллизией (на большом острове их много — проверкам строительства они мешают)
+func _veg_clear(c: Vector3, r: float) -> bool:
+	var q := PhysicsShapeQueryParameters3D.new()
+	var sh := SphereShape3D.new()
+	sh.radius = r
+	q.shape = sh
+	q.transform = Transform3D(Basis.IDENTITY, c)
+	q.collision_mask = 1
+	for hit in game3d.get_world_3d().direct_space_state.intersect_shape(q, 32):
+		if hit["collider"] == world.veg_body:
+			return false
+	return true
 
 func _bcheck(errs: Array, piece: String, pos: Vector3, rot: float) -> void:
 	var why := Building.check(self, piece, pos, rot, false)
