@@ -152,6 +152,7 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 	body.add_child(m)
 	body.position = pos
 	body.rotation.y = rot
+	body.set_meta("deploy", true)
 	game.game3d.add_child(body)
 	var d := {
 		"type": "deploy", "kind": kind, "name": NAMES[kind], "node": body, "model": m,
@@ -164,6 +165,36 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 		d["t"] = 0.0
 		d["burn"] = 0
 	return d
+
+## Половина размера предмета в плане (x — ширина, y — глубина)
+static func half_size(kind: String) -> Vector2:
+	var sz: Vector3 = SIZES[kind]
+	return Vector2(sz.x * 0.5, sz.z * 0.5)
+
+## Пересекаются ли два повёрнутых вокруг вертикали прямоугольника (по осям обоих — теорема о разделяющей оси).
+## c — центр в плане (x, z), h — полуразмеры, r — поворот, как rotation.y у узла
+static func rects_overlap(ca: Vector2, ha: Vector2, ra: float, cb: Vector2, hb: Vector2, rb: float) -> bool:
+	var ax := Vector2(cos(ra), -sin(ra))
+	var az := Vector2(sin(ra), cos(ra))
+	var bx := Vector2(cos(rb), -sin(rb))
+	var bz := Vector2(sin(rb), cos(rb))
+	var dc := cb - ca
+	for n in [ax, az, bx, bz]:
+		var pa: float = ha.x * absf(ax.dot(n)) + ha.y * absf(az.dot(n))
+		var pb: float = hb.x * absf(bx.dot(n)) + hb.y * absf(bz.dot(n))
+		if absf(dc.dot(n)) >= pa + pb:
+			return false
+	return true
+
+## Углы прямоугольника предмета в плане (мировые x, z)
+static func corners(pos: Vector3, kind: String, rot: float) -> Array:
+	var h := half_size(kind)
+	var out: Array = []
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var l := Basis(Vector3.UP, rot) * Vector3(h.x * sx, 0, h.y * sz)
+			out.append(Vector2(pos.x + l.x, pos.z + l.z))
+	return out
 
 static func wb_level(kind: String) -> int:
 	return 2 if kind == "workbench2" else (1 if kind == "workbench1" else 0)

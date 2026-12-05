@@ -732,20 +732,49 @@ static func _blocker(g, piece: String, pos: Vector3, rot: float) -> String:
 				return String(e[2])
 	return ""
 
-## Мешает ли стена поставить ящик/печь (для Main.deploy_space_free)
-static func blocks_deploy(g, pos: Vector3, r: float) -> bool:
-	for b in near(g, pos, 4.0):
+## Мешает ли деталь дома поставить ящик/печь/спальник (для Main.deploy_space_free):
+## честное пересечение повёрнутого прямоугольника предмета с коробками стен, проёмов, лестниц и колышков.
+## Пол и фундамент не мешают — на них ставят
+static func blocks_deploy(g, pos: Vector3, rot: float, half: Vector2, height: float) -> bool:
+	var y0 := pos.y + 0.05
+	var y1 := pos.y + height
+	for b in near(g, pos, 5.5):
 		var piece := String(b["piece"])
-		if is_cell(piece):
+		if is_cell(piece) or b.get("removed", false):
 			continue
-		var inv := Transform3D(Basis(Vector3.UP, float(b["rot"])), origin(piece, b["base"], float(b["rot"]))).affine_inverse()
-		var lp: Vector3 = inv * (pos + Vector3(0, 0.3, 0))
+		var node = b.get("node")
+		if node == null or not is_instance_valid(node):
+			continue
+		var org: Vector3 = (node as Node3D).position
+		var br: float = (node as Node3D).rotation.y
 		for bx in boxes(piece):
-			var c: Vector3 = bx[0]
-			var s: Vector3 = (bx[1] as Vector3) / 2.0
-			if absf(lp.x - c.x) < s.x + r and absf(lp.y - c.y) < s.y + 0.3 and absf(lp.z - c.z) < s.z + r:
+			var c: Vector3 = Basis(Vector3.UP, br) * (bx[0] as Vector3)
+			var hs: Vector3 = (bx[1] as Vector3) / 2.0
+			var t := float(bx[2])
+			var hy := absf(cos(t)) * hs.y + absf(sin(t)) * hs.z
+			var hz := absf(sin(t)) * hs.y + absf(cos(t)) * hs.z
+			var cy := org.y + c.y
+			if cy + hy - 0.02 <= y0 or cy - hy + 0.02 >= y1:
+				continue
+			if Deploy.rects_overlap(Vector2(pos.x, pos.z), half, rot, Vector2(org.x + c.x, org.z + c.z), Vector2(hs.x - 0.02, hz - 0.02), br):
 				return true
 	return false
+
+## Пол или фундамент под точкой p (по вертикали не дальше tol от его верха); {} — нет
+static func cell_at(g, p: Vector3, tol: float) -> Dictionary:
+	var best: Dictionary = {}
+	var bd := tol
+	for b in near(g, p, 3.0):
+		if not is_cell(String(b["piece"])) or b.get("removed", false):
+			continue
+		var base: Vector3 = b["base"]
+		var l: Vector3 = Basis(Vector3.UP, float(b["rot"])).inverse() * (p - base)
+		if absf(l.x) > CELL / 2.0 + 0.03 or absf(l.z) > CELL / 2.0 + 0.03:
+			continue
+		if absf(l.y) < bd:
+			bd = absf(l.y)
+			best = b
+	return best
 
 # ---------------- игрок: призрак, установка, подсказки ----------------
 ## Какая деталь ставится предметом в руках

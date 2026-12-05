@@ -50,6 +50,7 @@ var place_rot := 0.0
 var ghost: Node3D
 var ghost_kind := ""
 var ghost_ok := false
+var ghost_why := ""             # почему предмет нельзя поставить (подсказка)
 var build_piece := "foundation"   # что ставит план строительства
 var bghost: Node3D                # призрак детали дома
 var bghost_kind := ""
@@ -862,7 +863,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 				if g.place_deploy(String(hit_["deploy"]), ghost.global_position, ghost.rotation.y):
 					s_take_held()
 			else:
-				g.hud.message("Здесь нельзя поставить — нужна ровная свободная земля", "warn")
+				g.hud.message("Здесь нельзя поставить: %s" % (ghost_why.to_lower() if ghost_why != "" else "нужно ровное свободное место"), "warn")
 	elif trigger and weapon == "fists" and hit_.has("build"):
 		fire_latch = false
 		if cool <= 0.0:
@@ -1052,19 +1053,55 @@ func _update_ghost(show: bool, kind: String) -> void:
 		game.game3d.add_child(ghost)
 		for mi in ghost.find_children("*", "MeshInstance3D", true, false):
 			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var o := eye_pos()
-	var r: Dictionary = game._ray(o, o + forward() * 5.0, 1)
-	var ok := false
-	var pos := o + forward() * 3.0
-	if not r.is_empty():
-		pos = r["position"]
-		ok = (r["normal"] as Vector3).y > 0.75 and pos.y > -0.6 and game.deploy_space_free(pos, kind)
-	ghost.global_position = pos
-	ghost.rotation.y = yaw + PI + place_rot
-	ghost_ok = ok
+	var place := deploy_spot(kind)
+	ghost.global_position = place["pos"]
+	ghost.rotation.y = float(place["rot"])
+	ghost_ok = bool(place["ok"])
+	ghost_why = String(place["why"])
+	var ok := ghost_ok
 	var mat: StandardMaterial3D = Deploy.ghost_mat(ok)
 	for mi in ghost.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).material_override = mat
+
+## Куда встанет предмет из рук: {pos, rot, ok, why}.
+## На полу и фундаменте предмет встаёт на их верх (даже если сквозь пол на склоне торчит земля)
+## и поворачивается по сетке дома с шагом 90°; ставить можно только на землю, пол или фундамент
+func deploy_spot(kind: String) -> Dictionary:
+	var o := eye_pos()
+	var fwd := forward()
+	var rot := yaw + PI + place_rot
+	var r: Dictionary = game._ray(o, o + fwd * 5.0, 1)
+	if r.is_empty():
+		return {"pos": o + fwd * 3.0, "rot": rot, "ok": false, "why": "Слишком далеко"}
+	var pos: Vector3 = r["position"]
+	var n: Vector3 = r["normal"]
+	var col = r["collider"]
+	var support := true
+	if col is Node and (col as Node).has_meta("build"):
+		support = Building.is_cell(String(((col as Node).get_meta("build") as Dictionary)["piece"]))
+	elif col is Node and (col as Node).has_meta("deploy"):
+		support = false
+	var cell: Dictionary = Building.cell_at(game, pos, 0.75)
+	if not cell.is_empty():
+		pos.y = float((cell["base"] as Vector3).y)
+		n = Vector3.UP
+		support = true
+		var br := float(cell["rot"])
+		rot = br + roundf((rot - br) / (PI / 2.0)) * (PI / 2.0)
+	if not support:
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Ставьте на землю, пол или фундамент"}
+	if n.y <= 0.75:
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Слишком круто"}
+	if pos.y <= -0.6:
+		return {"pos": pos, "rot": rot, "ok": false, "why": "В воде нельзя"}
+	if not cell.is_empty():
+		# на полу предмет не должен висеть над пустотой: каждый угол — на полу/фундаменте или на земле
+		for c in Deploy.corners(pos, kind, rot):
+			var q := Vector3(c.x, pos.y, c.y)
+			if Building.cell_at(game, q, 0.12).is_empty() and float(game.world.h(c.x, c.y)) < pos.y - 0.3:
+				return {"pos": pos, "rot": rot, "ok": false, "why": "Край висит в воздухе"}
+	var why: String = game.deploy_block_reason(pos, kind, false, rot)
+	return {"pos": pos, "rot": rot, "ok": why == "", "why": why}
 
 func look(rel: Vector2, sens: float) -> void:
 	# при прицеливании (меньше поле зрения) мышь медленнее — чтобы прицел не прыгал

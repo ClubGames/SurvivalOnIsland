@@ -1805,24 +1805,43 @@ func free_villager(vl) -> Dictionary:
 	return {"got": got, "msg": "%s: «Спасибо, что освободил! Возьми это.» (+%d ⚙, %s)" % [vl.display_name, reward, Items.item_name(bonus)]}
 
 # ---------------- постройки ----------------
-func deploy_space_free(pos: Vector3, kind: String, remote: bool = false) -> bool:
-	var r: float = (Deploy.SIZES[kind] as Vector3).x * 0.5 + 0.4
+## Можно ли поставить предмет: его прямоугольник (с поворотом) не задевает другие предметы, стены, людей и игрока
+func deploy_space_free(pos: Vector3, kind: String, remote: bool = false, rot: float = 0.0) -> bool:
+	return deploy_block_reason(pos, kind, remote, rot) == ""
+
+func deploy_block_reason(pos: Vector3, kind: String, remote: bool = false, rot: float = 0.0) -> String:
+	var half := Deploy.half_size(kind)
+	var hgt: float = (Deploy.SIZES[kind] as Vector3).y
+	var c2 := Vector2(pos.x, pos.z)
+	var gap := Vector2(0.04, 0.04)      # щёлочка между предметами
 	for d in deploys:
-		if (d["base"] as Vector3).distance_to(pos) < r + 0.6:
-			return false
-	if not remote and Vector2(pos.x - player.position.x, pos.z - player.position.z).length() < r * 0.8:
-		return false
-	if Building.blocks_deploy(self, pos, r * 0.6):
-		return false
+		var db: Vector3 = d["base"]
+		var dk := String(d["kind"])
+		if c2.distance_to(Vector2(db.x, db.z)) > 3.0:
+			continue
+		var dh: float = (Deploy.SIZES[dk] as Vector3).y
+		if db.y + dh <= pos.y + 0.05 or pos.y + hgt <= db.y + 0.05:
+			continue      # на другом этаже
+		if Deploy.rects_overlap(c2, half + gap, rot, Vector2(db.x, db.z), Deploy.half_size(dk), float(d["rot"])):
+			return "Мешает: %s" % String(d["name"]).to_lower()
+	if not remote and absf(player.position.y - pos.y) < 1.6:
+		# игрок не должен оказаться внутри (капсула ~0.35 м)
+		var lp: Vector3 = Basis(Vector3.UP, rot).inverse() * (player.position - pos)
+		if absf(lp.x) < half.x + 0.3 and absf(lp.z) < half.y + 0.3:
+			return "Отойдите — вы стоите на этом месте"
+	if Building.blocks_deploy(self, pos, rot, half, hgt):
+		return "Мешает стена"
 	for a in actors:
-		if is_instance_valid(a) and a.alive and Vector2(a.position.x - pos.x, a.position.z - pos.z).length() < r:
-			return false
-	return true
+		if is_instance_valid(a) and a.alive and absf(a.position.y - pos.y) < 1.6:
+			var la: Vector3 = Basis(Vector3.UP, rot).inverse() * (a.position - pos)
+			if absf(la.x) < half.x + 0.35 and absf(la.z) < half.y + 0.35:
+				return "Мешает: %s" % String(a.display_name if a.display_name != "" else "кто-то")
+	return ""
 
 ## remote — ставит другой игрок (у хозяина): без звука и сообщения
 ## owner — кто поставил (для спальников: возрождаться на нём может только хозяин)
 func place_deploy(kind: String, pos: Vector3, rot: float, remote: bool = false, owner: String = "") -> bool:
-	if not deploy_space_free(pos, kind, remote):
+	if not deploy_space_free(pos, kind, remote, rot):
 		return false
 	if net.mode == "client":
 		net.send_deploy(kind, pos, rot)
@@ -3997,6 +4016,45 @@ func _test_v15() -> bool:
 		if not b.get("removed", false):
 			Building.remove(self, b)
 	builds = old_builds
+	# 10. предметы на фундаменте: спальник, верстак и ящик рядом; встают на верх пола и по сетке дома
+	var fr := 0.4
+	var fp := bc
+	fp.y = Building._ground_top(self, fp, fr)
+	var fnd := Building.spawn(self, {"piece": "foundation", "pos": fp, "rot": fr, "tier": "wood"})
+	var fb := Basis(Vector3.UP, fr)
+	var placed_ok := 0
+	var made_d: Array = []
+	for e in [["sleeping_bag", Vector3(0, 0, -0.95)], ["workbench1", Vector3(0, 0, 0.05)], ["box", Vector3(0.6, 0, 1.0)]]:
+		var q: Vector3 = fp + fb * (e[1] as Vector3)
+		var why := deploy_block_reason(q, String(e[0]), true, fr)
+		if why == "" and place_deploy(String(e[0]), q, fr, true):
+			placed_ok += 1
+			made_d.append(deploys[deploys.size() - 1])
+		else:
+			errs.append("на фундамент не встал %s: %s" % [e[0], why])
+	# ещё один спальник впритык к верстаку — уже нельзя
+	if deploy_space_free(fp + fb * Vector3(0, 0, -0.3), "sleeping_bag", true, fr):
+		errs.append("спальник встаёт внутрь верстака")
+	# земля, проткнувшая пол, не мешает: точка на 0.5 м выше пола всё равно находит фундамент
+	if not is_same(Building.cell_at(self, fp + Vector3(0.4, 0.5, 0.2), 0.75), fnd):
+		errs.append("пол под торчащей землёй не найден")
+	# прицел на пол: предмет встаёт ровно на верх и поворачивается по сетке дома
+	for d in made_d:
+		remove_deploy(d)
+	player.position = fp + fb * Vector3(0, 0, 1.2) + Vector3(0, 0.02, 0)
+	player.velocity = Vector3.ZERO
+	player.place_rot = 0.0
+	await _frames(2)
+	_look_at(fp + fb * Vector3(0.2, 0, -0.6))
+	await get_tree().physics_frame
+	var spot2: Dictionary = player.deploy_spot("box")
+	var dr := wrapf(float(spot2["rot"]) - fr, -PI, PI)
+	var grid_ok := absf(wrapf(dr, -PI / 4.0, PI / 4.0)) < 0.01
+	_log("  на фундаменте: поставлено %d из 3; прицел → %s, высота %.2f (пол %.2f), поворот по сетке %s" % [placed_ok, str(spot2["ok"]), (spot2["pos"] as Vector3).y, fp.y, grid_ok])
+	if not bool(spot2["ok"]) or absf((spot2["pos"] as Vector3).y - fp.y) > 0.02 or not grid_ok:
+		errs.append("ящик на фундамент по прицелу: %s (%s), y %.2f vs %.2f, поворот %.2f" % [str(spot2["ok"]), String(spot2["why"]), (spot2["pos"] as Vector3).y, fp.y, dr])
+	Building.remove(self, fnd)
+	player.position = keep_pos
 	# 9. звуки и сохранение состояния событий
 	for snd in ["plane", "heart"]:
 		if not sfx.streams.has(snd):
