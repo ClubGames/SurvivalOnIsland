@@ -48,7 +48,7 @@ static func _marker(nm: String, pos: Vector3, parent: Node3D) -> Node3D:
 ## Модель оружия/инструмента. Хват — в (0,0,0).
 ## Холодное: рукоять вдоль +Y, лезвие/боёк смотрит в -Z. Огнестрел: ствол в -Z, рукоятка под хватом.
 ## У огнестрела есть узлы "Muzzle" (дуло) и "LeftGrip" (куда кладётся левая рука).
-static func weapon(id: String) -> Node3D:
+static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 	var g := Node3D.new()
 	var wood := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
 	var dark_wood := Tex.mat("bark", Color(0.62, 0.47, 0.34), false, 3.0)
@@ -156,6 +156,7 @@ static func weapon(id: String) -> Node3D:
 			_mi(box(Vector3(0.002, 0.035, 0.08)), Tex.color_mat(Color(0.92, 0.9, 0.85)), Vector3(0.018, 0.02, k - 0.05), Vector3.ZERO, g)
 			_marker("Muzzle", Vector3(0.018, 0.02, -0.6), g)
 			_marker("LeftGrip", Vector3(0.0, 0.0, k + 0.03), g)
+			_marker("Sight", Vector3(0.018, 0.045, 0.05), g)
 		"stone_hatchet", "hatchet", "stone_pickaxe", "pickaxe":
 			var is_stone := id.begins_with("stone")
 			var head_m: Material = stone if is_stone else metal
@@ -195,6 +196,10 @@ static func weapon(id: String) -> Node3D:
 			_mi(box(Vector3(0.012, 0.022, 0.016)), dark, Vector3(0, 0.094, 0.038), Vector3(-0.3, 0, 0), g)
 			_marker("Muzzle", Vector3(0, 0.074, -0.24), g)
 			_marker("LeftGrip", Vector3(-0.04, -0.02, 0.02), g)
+			_marker("Sight", Vector3(0, 0.106, 0.03), g)
+			_marker("Top", Vector3(0, 0.095, -0.075), g)
+			_marker("Under", Vector3(0, 0.049, -0.15), g)
+			_marker("MagBase", Vector3(0, -0.05, 0.034), g)
 		"shotgun":
 			for x in [-0.02, 0.02]:
 				_mi(cyl(0.019, 0.019, 0.62, 10), metal, Vector3(x, 0.065, -0.4), r90, g)
@@ -208,6 +213,9 @@ static func weapon(id: String) -> Node3D:
 			_mi(box(Vector3(0.006, 0.024, 0.006)), dark, Vector3(0, 0.028, -0.02), Vector3(0.3, 0, 0), g)
 			_marker("Muzzle", Vector3(0, 0.065, -0.72), g)
 			_marker("LeftGrip", Vector3(0, 0.005, -0.27), g)
+			_marker("Sight", Vector3(0, 0.094, -0.02), g)
+			_marker("Top", Vector3(0, 0.086, -0.06), g)
+			_marker("Under", Vector3(0, 0.046, -0.53), g)
 		"rifle":
 			_mi(cyl(0.013, 0.013, 0.5, 10), metal, Vector3(0, 0.076, -0.55), r90, g)
 			_mi(box(Vector3(0.05, 0.055, 0.52)), wood, Vector3(0, 0.045, -0.2), Vector3.ZERO, g)
@@ -225,6 +233,103 @@ static func weapon(id: String) -> Node3D:
 			_mi(box(Vector3(0.008, 0.008, 0.06)), dark, Vector3(0, 0.012, -0.02), Vector3.ZERO, g)
 			_marker("Muzzle", Vector3(0, 0.076, -0.82), g)
 			_marker("LeftGrip", Vector3(0, 0.008, -0.3), g)
+			_marker("Sight", Vector3(0, 0.135, 0.09), g)
+			_marker("Under", Vector3(0, 0.017, -0.43), g)
+			_marker("MagBase", Vector3(0, 0.02, -0.07), g)
+		"flashlight":
+			# фонарик: корпус вдоль оси хвата (+Y), стекло сверху — в руке его поворачивают стеклом вперёд
+			var body := Tex.color_mat(Color(0.16, 0.17, 0.19), {"roughness": 0.45, "metallic": 0.4})
+			_mi(cyl(0.017, 0.017, 0.17, 12), body, Vector3(0, 0.02, 0), Vector3.ZERO, g)
+			for yy in [-0.03, -0.005, 0.02]:
+				_mi(cyl(0.0185, 0.0185, 0.008, 12), rust, Vector3(0, yy, 0), Vector3.ZERO, g)
+			_mi(cyl(0.026, 0.018, 0.045, 12), body, Vector3(0, 0.127, 0), Vector3.ZERO, g)
+			_mi(cyl(0.0265, 0.0265, 0.008, 12), steel, Vector3(0, 0.152, 0), Vector3.ZERO, g)
+			_mi(cyl(0.023, 0.023, 0.004, 12), _glow_mat(Color(1.0, 0.97, 0.85)), Vector3(0, 0.155, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.012, 0.02, 0.01)), dark, Vector3(0, 0.07, -0.017), Vector3.ZERO, g)
+			_marker("Lamp", Vector3(0, 0.16, 0), g)
+	if not att.is_empty():
+		add_attachments(g, id, att)
+	return g
+
+## Материал, который светится сам (стекло фонаря, точка лазера)
+static func _glow_mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = c
+	return m
+
+const ATT_MOUNTS := {"muzzle": "Muzzle", "under": "Under", "sight": "Top", "mag": "MagBase"}
+
+## Модули на оружии: ставятся в узлы-крепления модели (Muzzle, Under, Top, MagBase).
+## Глушитель удлиняет ствол (узел Muzzle переезжает на его срез), коллиматор задаёт новую точку прицеливания (Sight)
+static func add_attachments(g: Node3D, id: String, att: Dictionary) -> void:
+	for slot in att:
+		var aid := String(att[slot])
+		if not ATT_MOUNTS.has(String(slot)):
+			continue
+		var mk := g.get_node_or_null(String(ATT_MOUNTS[String(slot)])) as Node3D
+		if mk == null or not Items.can_attach(id, aid):
+			continue
+		var an := attachment(aid)
+		an.name = "Att_" + String(slot)
+		an.position = mk.position
+		if aid == "att_extmag" and id == "pistol":
+			an.rotation.x = -0.22
+		g.add_child(an)
+		if slot == "muzzle":
+			var tip := an.get_node_or_null("Tip") as Node3D
+			if tip != null:
+				mk.position += tip.position
+		elif slot == "sight":
+			var s := g.get_node_or_null("Sight") as Node3D
+			var hs := an.get_node_or_null("Sight") as Node3D
+			if s != null and hs != null:
+				s.position = an.position + hs.position
+
+## Модель модуля в своих осях: крепление в (0,0,0), вперёд — −Z
+static func attachment(aid: String) -> Node3D:
+	var g := Node3D.new()
+	var dark := Tex.color_mat(Color(0.13, 0.13, 0.14), {"roughness": 0.5, "metallic": 0.35})
+	var steel := Tex.color_mat(Color(0.55, 0.57, 0.6), {"metallic": 0.6, "roughness": 0.35})
+	var r90 := Vector3(PI / 2.0, 0, 0)
+	match aid:
+		"att_silencer":
+			_mi(cyl(0.021, 0.021, 0.16, 12), dark, Vector3(0, 0, -0.08), r90, g)
+			for z in [-0.006, -0.154]:
+				_mi(cyl(0.0225, 0.0225, 0.012, 12), steel, Vector3(0, 0, z), r90, g)
+			_mi(cyl(0.007, 0.007, 0.002, 8), Tex.color_mat(Color(0.02, 0.02, 0.02)), Vector3(0, 0, -0.161), r90, g)
+			_marker("Tip", Vector3(0, 0, -0.163), g)
+		"att_laser":
+			_mi(box(Vector3(0.014, 0.008, 0.05)), steel, Vector3(0, -0.004, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.024, 0.026, 0.07)), dark, Vector3(0, -0.021, -0.005), Vector3.ZERO, g)
+			_mi(box(Vector3(0.008, 0.006, 0.012)), Tex.color_mat(Color(0.75, 0.12, 0.1)), Vector3(0.0, -0.005, 0.02), Vector3.ZERO, g)
+			_mi(cyl(0.006, 0.006, 0.004, 8), _glow_mat(Color(1.0, 0.12, 0.08)), Vector3(0, -0.021, -0.041), r90, g)
+			_marker("Beam", Vector3(0, -0.021, -0.045), g)
+		"att_flashlight":
+			_mi(box(Vector3(0.014, 0.008, 0.05)), steel, Vector3(0, -0.004, 0), Vector3.ZERO, g)
+			_mi(cyl(0.015, 0.015, 0.075, 12), dark, Vector3(0, -0.024, -0.005), r90, g)
+			_mi(cyl(0.02, 0.016, 0.026, 12), dark, Vector3(0, -0.024, -0.053), r90, g)
+			_mi(cyl(0.017, 0.017, 0.003, 12), _glow_mat(Color(1.0, 0.97, 0.85)), Vector3(0, -0.024, -0.067), r90, g)
+			_marker("Lamp", Vector3(0, -0.024, -0.07), g)
+		"att_holo":
+			# коллиматор: основание на планке, окно с красной точкой; Sight — центр окна
+			var wy := 0.042
+			_mi(box(Vector3(0.03, 0.01, 0.06)), dark, Vector3(0, 0.005, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.034, 0.014, 0.026)), dark, Vector3(0, 0.017, 0.014), Vector3.ZERO, g)
+			for sx in [-1.0, 1.0]:
+				_mi(box(Vector3(0.005, 0.042, 0.012)), dark, Vector3(sx * 0.0215, wy, -0.012), Vector3.ZERO, g)
+			_mi(box(Vector3(0.048, 0.005, 0.014)), dark, Vector3(0, wy + 0.023, -0.012), Vector3.ZERO, g)
+			var glass := StandardMaterial3D.new()
+			glass.albedo_color = Color(0.55, 0.75, 0.95, 0.16)
+			glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			glass.metallic = 0.3
+			glass.roughness = 0.05
+			_mi(box(Vector3(0.038, 0.04, 0.002)), glass, Vector3(0, wy, -0.012), Vector3.ZERO, g)
+			_mi(sphere(0.0022, 6, 4), _glow_mat(Color(1.0, 0.1, 0.08)), Vector3(0, wy, -0.0135), Vector3.ZERO, g)
+			_marker("Sight", Vector3(0, wy, 0.0), g)
+		"att_extmag":
+			_mi(box(Vector3(0.026, 0.065, 0.042)), dark, Vector3(0, -0.032, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.03, 0.01, 0.046)), steel, Vector3(0, -0.066, 0), Vector3.ZERO, g)
 	return g
 
 ## Предмет в руке от первого лица (еда, бинт, ресурс, одежда, постройка). Лежит на кулаке (хват в 0,0,0).
@@ -486,6 +591,27 @@ static func held_item(id: String) -> Node3D:
 			for i in 2:
 				_mi(box(Vector3(0.12, 0.022, 0.09)), canvas, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
 			_mi(box(Vector3(0.12, 0.008, 0.01)), Tex.color_mat(Color(0.5, 0.38, 0.25)), Vector3(0, 0.034, -0.045), Vector3.ZERO, m)
+		"keycard_green", "keycard_blue", "keycard_red":
+			# ключ-карта: тонкий пластик цвета уровня, белая полоса с названием, золотой чип, магнитная полоса, отверстие
+			var cc: Color = {"keycard_green": Color(0.22, 0.68, 0.3), "keycard_blue": Color(0.22, 0.42, 0.9), "keycard_red": Color(0.85, 0.2, 0.17)}[id]
+			var card := Node3D.new()
+			card.position = Vector3(0.0, 0.03, -0.01)
+			card.rotation = Vector3(-0.35, 0.0, 0.0)
+			m.add_child(card)
+			var plastic := Tex.color_mat(cc, {"roughness": 0.35})
+			_mi(box(Vector3(0.086, 0.054, 0.0025)), plastic, Vector3.ZERO, Vector3.ZERO, card)
+			_mi(box(Vector3(0.086, 0.011, 0.0028)), Tex.color_mat(Color(0.95, 0.95, 0.93)), Vector3(0, 0.012, 0), Vector3.ZERO, card)
+			_mi(box(Vector3(0.05, 0.003, 0.003)), Tex.color_mat(Color(0.2, 0.2, 0.22)), Vector3(-0.01, 0.012, 0), Vector3.ZERO, card)
+			_mi(box(Vector3(0.014, 0.011, 0.003)), Tex.color_mat(Color(0.95, 0.75, 0.3), {"metallic": 0.85, "roughness": 0.3}), Vector3(-0.026, -0.008, 0), Vector3.ZERO, card)
+			_mi(box(Vector3(0.086, 0.01, 0.0028)), Tex.color_mat(Color(0.06, 0.06, 0.07)), Vector3(0, -0.006, -0.0002), Vector3.ZERO, card)
+			_mi(cyl(0.004, 0.004, 0.003, 10), Tex.color_mat(Color(0.05, 0.05, 0.05)), Vector3(0.033, 0.017, 0), Vector3(PI / 2.0, 0, 0), card)
+			_mi(box(Vector3(0.02, 0.006, 0.003)), Tex.color_mat(cc.lightened(0.4)), Vector3(0.022, -0.019, 0), Vector3.ZERO, card)
+		"att_silencer", "att_laser", "att_flashlight", "att_holo", "att_extmag":
+			var an := attachment(id)
+			an.scale = Vector3.ONE * 1.6
+			an.position = Vector3(0, 0.02 if id == "att_holo" else 0.06, 0.02)
+			an.rotation = Vector3(0.25, 0.5, 0)
+			m.add_child(an)
 		_:
 			if it.has("deploy"):
 				var dm := Deploy.model(String(it["deploy"]))
@@ -579,6 +705,43 @@ static func crate(kind: String, variant: int = 0) -> Node3D:
 				bx.call(Vector3(0.03, 0.05, 0.2), Vector3(sx * 0.53, 0.3, 0), iron, Vector3.ZERO)
 			bx.call(Vector3(0.15, 0.18, 0.03), Vector3(0, 0.43, 0.322), gold, Vector3.ZERO)
 			bx.call(Vector3(0.025, 0.05, 0.01), Vector3(0, 0.41, 0.338), Tex.color_mat(Color(0.05, 0.04, 0.03)), Vector3.ZERO)
+		"case_green", "case_blue", "case_red":
+			# кейс с ключ-картой: алюминиевый чемоданчик, полоса цвета карты, замки и ручка
+			var cc: Color = {"case_green": Color(0.25, 0.75, 0.35), "case_blue": Color(0.28, 0.48, 0.95), "case_red": Color(0.9, 0.22, 0.18)}[kind]
+			var alu := Tex.mat("metal", Color(0.86, 0.87, 0.9), true, 1.2, {"metallic": 0.7, "roughness": 0.3})
+			var rim := Tex.color_mat(Color(0.3, 0.31, 0.33), {"metallic": 0.6, "roughness": 0.4})
+			var band := Tex.color_mat(cc, {"roughness": 0.4, "emission": cc, "emission_energy": 0.25})
+			bx.call(Vector3(0.72, 0.1, 0.5), Vector3(0, 0.07, 0), alu, Vector3.ZERO)
+			bx.call(Vector3(0.72, 0.1, 0.5), Vector3(0, 0.185, 0), alu, Vector3.ZERO)
+			bx.call(Vector3(0.735, 0.022, 0.515), Vector3(0, 0.128, 0), rim, Vector3.ZERO)
+			bx.call(Vector3(0.735, 0.02, 0.515), Vector3(0, 0.02, 0), rim, Vector3.ZERO)
+			for x in [-0.2, 0.0, 0.2]:
+				bx.call(Vector3(0.03, 0.008, 0.5), Vector3(x, 0.239, 0), rim, Vector3.ZERO)
+			bx.call(Vector3(0.72, 0.03, 0.505), Vector3(0, 0.185, 0), band, Vector3.ZERO)
+			for sx in [-1.0, 1.0]:
+				bx.call(Vector3(0.05, 0.045, 0.02), Vector3(sx * 0.2, 0.13, 0.26), rim, Vector3.ZERO)
+				bx.call(Vector3(0.02, 0.05, 0.03), Vector3(sx * 0.07, 0.13, 0.265), rim, Vector3.ZERO)
+			bx.call(Vector3(0.12, 0.022, 0.03), Vector3(0, 0.175, 0.29), Tex.color_mat(Color(0.08, 0.08, 0.09)), Vector3.ZERO)
+		"elite":
+			# запертый ящик: чёрный, красные полосы, стальные уголки, кодовый замок с огоньком
+			var blk := Tex.mat("metal", Color(0.16, 0.16, 0.17), true, 1.0, {"metallic": 0.45, "roughness": 0.55})
+			var red := Tex.color_mat(Color(0.8, 0.1, 0.08), {"roughness": 0.5})
+			var stl := Tex.color_mat(Color(0.6, 0.62, 0.65), {"metallic": 0.75, "roughness": 0.3})
+			bx.call(Vector3(1.1, 0.56, 0.66), Vector3(0, 0.3, 0), blk, Vector3.ZERO)
+			bx.call(Vector3(1.13, 0.08, 0.69), Vector3(0, 0.6, 0), blk, Vector3.ZERO)
+			bx.call(Vector3(1.12, 0.03, 0.68), Vector3(0, 0.54, 0), Tex.color_mat(Color(0.05, 0.05, 0.05)), Vector3.ZERO)
+			for x in [-0.3, 0.3]:
+				bx.call(Vector3(0.09, 0.561, 0.665), Vector3(x, 0.3, 0), red, Vector3.ZERO)
+				bx.call(Vector3(0.09, 0.081, 0.695), Vector3(x, 0.6, 0), red, Vector3.ZERO)
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					bx.call(Vector3(0.07, 0.66, 0.07), Vector3(sx * 0.53, 0.33, sz * 0.31), stl, Vector3.ZERO)
+				bx.call(Vector3(0.03, 0.05, 0.26), Vector3(sx * 0.57, 0.4, 0), stl, Vector3.ZERO)
+			for z in [-0.22, 0.22]:
+				bx.call(Vector3(1.0, 0.05, 0.08), Vector3(0, 0.025, z), Tex.color_mat(Color(0.08, 0.08, 0.08)), Vector3.ZERO)
+			bx.call(Vector3(0.18, 0.14, 0.03), Vector3(0, 0.42, 0.34), stl, Vector3.ZERO)
+			bx.call(Vector3(0.12, 0.06, 0.012), Vector3(0, 0.44, 0.357), Tex.color_mat(Color(0.05, 0.05, 0.06)), Vector3.ZERO)
+			bx.call(Vector3(0.025, 0.025, 0.012), Vector3(0.05, 0.38, 0.357), Tex.color_mat(Color(1.0, 0.15, 0.1), {"emission": Color(1.0, 0.1, 0.05), "emission_energy": 2.0}), Vector3.ZERO)
 		"bag":
 			var b := _mi(sphere(0.3, 8, 6), Tex.mat("canvas", Color(0.7, 0.6, 0.4), false, 1.0), Vector3(0, 0.2, 0), Vector3.ZERO, g)
 			b.scale = Vector3(1, 0.7, 1)

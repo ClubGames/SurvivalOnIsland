@@ -19,6 +19,9 @@ var arm_l := {}
 var item: Node3D         # предмет в правой руке (или между руками для построек)
 var muzzle: Node3D
 var left_grip: Node3D
+var sight: Node3D        # точка прицеливания огнестрела (целик, окно коллиматора, оптика)
+var laser: Node3D        # излучатель лазерного целеуказателя
+var ads_k := 0.0         # прицеливание 0..1 (задаёт Player)
 
 var anim := ""
 var anim_t := 0.0
@@ -93,7 +96,7 @@ func _make_arm(side: float, skin: Material, sleeve: Material, cuff: Material) ->
 	Models._mi(Models.box(Vector3(0.024, 0.024, 0.07)), skin, Vector3(-side * 0.018, 0.047, 0.004), Vector3(0, -side * 0.25, 0), hand)
 	return {"upper": upper, "fore": fore, "hand": hand}
 
-func build(wid: String, hid: String) -> void:
+func build(wid: String, hid: String, att: Dictionary = {}) -> void:
 	for c in get_children():
 		c.queue_free()
 	_mat_cache.clear()
@@ -101,6 +104,8 @@ func build(wid: String, hid: String) -> void:
 	item_id = hid
 	muzzle = null
 	left_grip = null
+	sight = null
+	laser = null
 	item = null
 	var skin := Tex.color_mat(Color(0.86, 0.66, 0.5), {"roughness": 0.7})
 	var sleeve := Tex.mat("cloth", Color(0.3, 0.36, 0.43), false, 3.0)
@@ -120,7 +125,7 @@ func build(wid: String, hid: String) -> void:
 			item = Models.held_item(hid)
 			(arm_r["hand"] as Node3D).add_child(item)
 	else:
-		item = Models.weapon(wid)
+		item = Models.weapon(wid, att)
 		item.scale = Vector3.ONE * (1.0 if wid == "pistol" else 0.82)
 		(arm_r["hand"] as Node3D).add_child(item)
 		if wid == "rock":
@@ -131,6 +136,8 @@ func build(wid: String, hid: String) -> void:
 			kind = "gun"
 			muzzle = item.get_node_or_null("Muzzle")
 			left_grip = item.get_node_or_null("LeftGrip")
+			sight = item.get_node_or_null("Sight")
+			laser = item.find_child("Beam", true, false) as Node3D
 	for mi in find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -175,12 +182,16 @@ const VM_FOV := 80.0
 ## поэтому настоящая позиция узла Muzzle не совпадает с нарисованным стволом: трассеры и стрелы
 ## вылетали сбоку от ствола и казались кривыми. Пересчитываем точку в проекцию камеры.
 func muzzle_global() -> Vector3:
+	return node_global(muzzle)
+
+## То же для любого узла модели (дуло, лазер): где его видно на экране
+func node_global(n: Node3D) -> Vector3:
 	var cam := get_parent() as Camera3D
 	var local := transform * Vector3(0.15, -0.1, -0.6)
-	if muzzle != null and is_instance_valid(muzzle):
+	if n != null and is_instance_valid(n):
 		if cam == null:
-			return muzzle.global_position
-		local = cam.global_transform.affine_inverse() * muzzle.global_position
+			return n.global_position
+		local = cam.global_transform.affine_inverse() * n.global_position
 	if cam == null:
 		return global_transform * local
 	var k := tan(deg_to_rad(cam.fov * 0.5)) / tan(deg_to_rad(VM_FOV * 0.5))
@@ -224,6 +235,9 @@ func _rest() -> Array:
 			# Раньше крен был 0.35 рад и рукоять ложилась по диагонали через весь экран.
 			if weapon_id == "torch":
 				return [Vector3(0.23, -0.3, -0.5), Vector3(-0.22, -0.1, 0.02)]
+			if weapon_id == "flashlight":
+				# фонарик лежит в кулаке стеклом вперёд и светит туда же, куда смотрит камера
+				return [Vector3(0.2, -0.25, -0.44), Vector3(-1.48, 0.06, 0.0)]
 			return [Vector3(0.21, -0.28, -0.47), Vector3(-0.32, -0.14, 0.04)]
 		"rock":
 			return [Vector3(0.2, -0.27, -0.44), Vector3(0.2, -0.1, 0.3)]
@@ -269,6 +283,12 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 	var rest := _rest()
 	var pos: Vector3 = rest[0]
 	var rot: Vector3 = rest[1]
+	# прицеливание: оружие ровно по центру, точка прицеливания (Sight) — на оси взгляда
+	var ak := _ease(ads_k) if kind == "gun" and sight != null and item != null else 0.0
+	if ak > 0.0:
+		var ap := ads_pose()
+		pos = pos.lerp(ap[0], ak)
+		rot = rot.lerp(ap[1], ak)
 	var lpos := Vector3.ZERO
 	var lrot := Vector3.ZERO
 	var l_off := [Z, Z]
@@ -303,6 +323,9 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 	# инерция
 	common_p += Vector3(sway.x * 0.18, sway.y * 0.15, 0)
 	common_r += Vector3(sway.y * 0.9, sway.x * 1.1, sway.x * 0.6)
+	# в прицеле оружие почти не качается
+	common_p *= 1.0 - 0.85 * ak
+	common_r *= 1.0 - 0.85 * ak
 	# бег: оружие опускается и отводится
 	if kind == "gun":
 		pos += Vector3(-0.03, -0.05, 0.05) * sprint_k
@@ -313,8 +336,8 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 	# отдача: назад и вверх, лёгкий случайный крен
 	if kind == "gun":
 		var rk := recoil * recoil
-		pos += Vector3(0.0, 0.012, 0.075) * rk
-		rot += Vector3(0.3, recoil_seed * 0.04, recoil_seed * 0.06) * rk
+		pos += Vector3(0.0, 0.012 * (1.0 - 0.5 * ak), 0.075 * (1.0 - 0.4 * ak)) * rk
+		rot += Vector3(0.3 * (1.0 - 0.6 * ak), recoil_seed * 0.04 * (1.0 - ak), recoil_seed * 0.06 * (1.0 - ak)) * rk
 	# отскок при попадании по цели/ресурсу
 	rot += Vector3(0.35, 0, -0.1) * kick
 	pos += Vector3(0.0, 0.02, 0.04) * kick
@@ -363,6 +386,23 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 		if item != null:
 			item.position = Vector3(0.0, pos.y - 0.07, pos.z - 0.01)
 			item.rotation = Vector3(rot.x * 0.5 + 0.25, 0.4, 0)
+
+## Поза кисти при прицеливании: [позиция, поворот]. Оружие ровно, точка Sight — на оси камеры (по центру экрана)
+## на удобном для глаза расстоянии: целик пистолета ~32 см, приклад двустволки и винтовки — у плеча
+func ads_pose() -> Array:
+	var ar := Vector3(0.0, 0.0, -0.1) if weapon_id == "bow" else Vector3.ZERO
+	var eye_z := -0.32
+	match weapon_id:
+		"shotgun":
+			eye_z = -0.2
+		"rifle":
+			eye_z = -0.14
+		"bow":
+			eye_z = -0.3
+	if sight == null or item == null:
+		return [Vector3(0.0, -0.1, eye_z), ar]
+	var sp: Vector3 = Basis.from_euler(ar) * (item.transform * sight.position)
+	return [Vector3(0.0, 0.0, eye_z) - sp, ar]
 
 ## Двухзвенный IK: плечо sh, кисть в grip (точка хвата и оси кисти)
 func _solve(arm: Dictionary, sh: Vector3, grip: Transform3D, side: float) -> void:

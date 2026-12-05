@@ -17,6 +17,7 @@ const RECIPES := {
 	"building_plan": {"cat": "tools", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"wood": 20}},
 	"hammer": {"cat": "tools", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"wood": 100}},
 	"torch": {"cat": "tools", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"wood": 30, "cloth": 10}},
+	"flashlight": {"cat": "tools", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"metal_frag": 25, "cloth": 5}},
 	"wristwatch": {"cat": "tools", "out": 1, "time": 12.0, "wb": 1, "bp": 0, "cost": {"metal_frag": 30, "scrap": 10, "cloth": 5}},
 	"club": {"cat": "weapons", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 60}},
 	"bow": {"cat": "weapons", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"wood": 200, "cloth": 30}},
@@ -26,6 +27,11 @@ const RECIPES := {
 	"pistol": {"cat": "weapons", "out": 1, "time": 20.0, "wb": 1, "bp": 75, "cost": {"metal_frag": 80, "pipe": 1, "spring": 1}},
 	"shotgun": {"cat": "weapons", "out": 1, "time": 25.0, "wb": 1, "bp": 125, "cost": {"metal_frag": 120, "pipe": 2, "wood": 50}},
 	"rifle": {"cat": "weapons", "out": 1, "time": 35.0, "wb": 2, "bp": 250, "cost": {"metal_frag": 180, "pipe": 2, "spring": 2, "gears": 2, "wood": 80}},
+	"att_flashlight": {"cat": "weapons", "out": 1, "time": 10.0, "wb": 1, "bp": 30, "cost": {"metal_frag": 35, "cloth": 5}},
+	"att_extmag": {"cat": "weapons", "out": 1, "time": 12.0, "wb": 1, "bp": 60, "cost": {"metal_frag": 50, "spring": 1}},
+	"att_laser": {"cat": "weapons", "out": 1, "time": 14.0, "wb": 2, "bp": 80, "cost": {"metal_frag": 45, "gears": 1, "scrap": 10}},
+	"att_holo": {"cat": "weapons", "out": 1, "time": 18.0, "wb": 2, "bp": 120, "cost": {"metal_frag": 60, "gears": 2, "scrap": 15}},
+	"att_silencer": {"cat": "weapons", "out": 1, "time": 18.0, "wb": 2, "bp": 150, "cost": {"metal_frag": 70, "pipe": 1, "cloth": 10}},
 	"ammo_pistol": {"cat": "ammo", "out": 4, "time": 3.0, "wb": 1, "bp": 20, "cost": {"metal_frag": 5, "gunpowder": 5}},
 	"ammo_shell": {"cat": "ammo", "out": 2, "time": 3.0, "wb": 1, "bp": 30, "cost": {"metal_frag": 4, "gunpowder": 8}},
 	"ammo_rifle": {"cat": "ammo", "out": 3, "time": 4.0, "wb": 2, "bp": 100, "cost": {"metal_frag": 8, "gunpowder": 10}},
@@ -70,13 +76,15 @@ const TECH := {
 		["helmet", 60, [], 1, 3], ["armor", 130, ["helmet"], 2, 3],
 		["gunpowder", 35, [], 1, 4], ["ammo_pistol", 30, ["gunpowder"], 2, 4], ["pistol", 95, ["ammo_pistol"], 3, 4],
 		["ammo_shell", 40, ["pistol"], 4, 4], ["shotgun", 160, ["ammo_shell"], 5, 4],
+		["att_flashlight", 35, [], 1, 5], ["att_extmag", 65, ["att_flashlight"], 2, 5],
 	],
 	2: [
 		["gears", 50, [], 1, 0], ["spring", 65, ["gears"], 2, 0], ["pipe", 80, ["spring"], 3, 0],
 		["ammo_rifle", 125, [], 1, 2], ["rifle", 320, ["ammo_rifle", "spring"], 3, 2],
+		["att_laser", 90, [], 1, 4], ["att_holo", 130, ["att_laser"], 2, 4], ["att_silencer", 160, ["att_holo"], 3, 4],
 	],
 }
-const TECH_ROOT_ROW := {1: 2, 2: 1}
+const TECH_ROOT_ROW := {1: 2, 2: 2}
 
 static func tech_node(level: int, rid: String) -> Array:
 	for n in TECH[level]:

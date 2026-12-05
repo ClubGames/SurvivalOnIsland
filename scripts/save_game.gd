@@ -169,6 +169,9 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 			match String(it["type"]):
 				"container":
 					objs[uid] = {"items": Inv.copy(it["items"]), "empty": it["empty"], "timer": it["timer"], "looted": bool(it.get("looted", false))}
+					if it.has("at"):
+						objs[uid]["at"] = (it["at"] as Array).duplicate()
+						objs[uid]["model"] = String(it["model"])
 					if it.has("hack"):
 						objs[uid]["hs"] = int(it["hack_state"])
 						objs[uid]["ht"] = float(it["hack_t"])
@@ -323,6 +326,10 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 					if it.has("hack") and o.has("hs"):
 						it["hack_state"] = int(o["hs"])
 						it["hack_t"] = float(o["ht"])
+					if o.has("at") and it.get("loose", false):
+						var at: Array = o["at"]
+						g.world.place_loose(it, float(at[0]), float(at[1]), float(at[2]), String(o["model"]))
+					g.world.apply_container(it)
 				elif String(it["type"]) == "mondoor":
 					it["open"] = bool(o["open"])
 					it["timer"] = float(o["timer"])

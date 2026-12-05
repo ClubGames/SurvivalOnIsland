@@ -917,6 +917,72 @@ func scatter_loose() -> void:
 		Monuments.new(self, m).build()
 		n += 1
 
+## Опустошённый контейнер мира (монумента или в глуши) исчезает вместе с коллизией, пока не появится новый лут.
+## Сумки (без uid) удаляются сами (remove_on_empty)
+func apply_container(it: Dictionary) -> void:
+	if not it.has("uid") or String(it.get("type", "")) != "container":
+		return
+	var gone := bool(it["empty"])
+	var nd = it.get("node")
+	if nd != null and is_instance_valid(nd):
+		(nd as Node3D).visible = not gone
+	var cs = it.get("cs")
+	if cs != null and is_instance_valid(cs):
+		(cs as CollisionShape3D).set_deferred("disabled", gone)
+
+## Новое место для контейнера в глуши: ровная суша вдали от монументов, ресурсов и игроков. false — места не нашлось
+func relocate_loose(it: Dictionary) -> bool:
+	for t in 300:
+		var a := randf() * TAU
+		var d := sqrt(randf()) * Terrain.ISLAND_RADIUS * 0.95
+		var x := cos(a) * d
+		var z := sin(a) * d
+		var hh := h(x, z)
+		if hh < 1.0 or terrain.slope(x, z) > 0.25:
+			continue
+		var near := near_monument(x, z, 8)
+		if not near.is_empty() and not is_same(near, it.get("lmon")):
+			continue
+		if not harvest_near(Vector3(x, hh, z), 2.5).is_empty() or not _clear_of_player(Vector3(x, hh, z), SMALL_CLEAR + 12.0):
+			continue
+		place_loose(it, x, z, randf() * TAU, _loose_kind(randf()))
+		return true
+	return false
+
+## Поставить контейнер в глуши в точку (x, z) с видом kind: двигается весь его «монумент» (модель и коллизия)
+func place_loose(it: Dictionary, x: float, z: float, rot: float, kind: String) -> void:
+	var root = it.get("mroot")
+	if root == null or not is_instance_valid(root):
+		return
+	var r3 := root as Node3D
+	r3.position = Vector3(x, h(x, z) - 0.05, z)
+	r3.rotation.y = rot
+	var old = it.get("node")
+	var node := Models.crate(kind, absi(int(x * 7.0) + int(z * 13.0)) % 2)
+	r3.add_child(node)
+	if old != null and is_instance_valid(old):
+		(old as Node).queue_free()
+	it["node"] = node
+	var size := Monuments.crate_size(kind)
+	var cs = it.get("cs")
+	if cs != null and is_instance_valid(cs):
+		var bs := BoxShape3D.new()
+		bs.size = size
+		(cs as CollisionShape3D).shape = bs
+		(cs as CollisionShape3D).position = Vector3(0, size.y / 2.0, 0)
+	it["model"] = kind
+	it["kind"] = kind
+	it["name"] = String(Monuments.CRATE_NAMES.get(kind, "Ящик"))
+	it["respawn"] = float(Monuments.CRATE_RESPAWN.get(kind, 420.0))
+	it["pos"] = r3.transform * Vector3(0, size.y * 0.6, 0)
+	it["at"] = [x, z, rot]
+	var lm = it.get("lmon")
+	if lm is Dictionary:
+		lm["x"] = x
+		lm["z"] = z
+		lm["kind"] = kind
+	apply_container(it)
+
 func set_berries(it: Dictionary, visible: bool) -> void:
 	berry_mm.set_instance_transform(it["index"], it["xf"] if visible else Transform3D(Basis.IDENTITY.scaled(Vector3(0.001, 0.001, 0.001)), it["pos"]))
 
@@ -946,12 +1012,16 @@ func _update_regrowth(dt: float) -> void:
 			if float(it["respawn"]) > 0.0 and (it["empty"] or it.get("looted", false)):
 				it["timer"] = maxf(0.0, float(it["timer"]) - dt)
 				if it["timer"] <= 0.0 and _clear_of_player(it["pos"], SMALL_CLEAR):
+					# опустошённый ящик в глуши появляется в новом месте и, может быть, другим (бочка, ящик, сундук)
+					if it.get("loose", false) and bool(it["empty"]) and not relocate_loose(it):
+						continue
 					it["items"] = Inv.from_dict(Items.roll_loot(String(it.get("loot", it["kind"]))), 12)
 					it["empty"] = false
 					it["looted"] = false
 					if it.has("hack"):
 						it["hack_state"] = 0   # новый груз — снова под замком
 						it["hack_t"] = 0.0
+					apply_container(it)
 					mark(it)
 		elif (tp == "plant" or tp == "collect" or tp == "bush") and not it["has"]:
 			it["timer"] = maxf(0.0, float(it["timer"]) - dt)

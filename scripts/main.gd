@@ -260,8 +260,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			player.reload()
 	elif event.is_action("flashlight"):
-		player.flash_on = not player.flash_on
-		sfx.play("click")
+		if not player.can_flash():
+			hud.message("Нечем светить: возьмите в руки фонарик или поставьте фонарь на оружие", "info")
+		else:
+			player.flash_on = not player.flash_on
+			sfx.play("click")
 	elif event.is_action("heal"):
 		player.quick_heal()
 	elif event.is_action("eat"):
@@ -716,10 +719,39 @@ func damage_actor(t: Object, amount: float, source: Object, dir: Vector3) -> voi
 	elif is_instance_valid(t) and t.has_method("take_damage"):
 		t.take_damage(amount, source, dir)
 
-func _ray(from: Vector3, to: Vector3, mask: int) -> Dictionary:
+func _ray(from: Vector3, to: Vector3, mask: int, inside: bool = false) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(from, to, mask)
 	q.exclude = [player.get_rid()]
+	q.hit_from_inside = inside
 	return game3d.get_world_3d().direct_space_state.intersect_ray(q)
+
+## Цель в упор: игрок и NPC не сталкиваются, и при выстреле вплотную глаз оказывается внутри чужой капсулы —
+## луч изнутри её не видит. Ближайший враг в узком конусе перед стволом (до 1.6 м) получает пулю наверняка
+func point_blank_target(fwd: Vector3) -> Actor:
+	var eye := player.eye_pos()
+	var best: Actor = null
+	var bd := 1.6
+	for a in actors + net.puppet_list():
+		if not is_instance_valid(a) or not a.alive or a.removed:
+			continue
+		var c: Vector3 = a.chest_pos()
+		var dx: float = a.position.x - eye.x
+		var dz: float = a.position.z - eye.z
+		var d := sqrt(dx * dx + dz * dz)
+		if d > bd or eye.y < a.position.y - 0.3 or eye.y > a.position.y + 2.6:
+			continue
+		var fl := Vector2(fwd.x, fwd.z)
+		if fl.length() > 0.05 and d > 0.25 and (dx * fl.x + dz * fl.y) / (d * fl.length()) < 0.6:
+			continue
+		# взгляд вниз/вверх: прицел должен быть примерно на высоте тела
+		var aim_y := eye.y + fwd.y / maxf(0.2, fl.length()) * d
+		if aim_y < a.position.y - 0.2 or aim_y > c.y + 1.0:
+			continue
+		if blocked_view(eye, c, a):
+			continue
+		best = a
+		bd = d
+	return best
 
 func line_of_sight(a: Vector3, b: Vector3) -> bool:
 	return _ray(a, b, 1).is_empty()
@@ -729,9 +761,12 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	var fwd := player.forward()
 	var muzzle := player.muzzle_world()
 	var silent := bool(def.get("silent", false))
-	if not silent:
+	var held = player.held()
+	# глушитель: нет вспышки, выстрел тише, банды его не слышат
+	var suppressed := Items.has_att(held, "att_silencer")
+	if not silent and not suppressed:
 		fx.flash(muzzle)
-	sfx.play(id, 1.0, 0.04)
+	sfx.play(id, 0.35 if suppressed else 1.0, 0.04)
 	# механика после выстрела: затвор винтовки, гильза на землю
 	if id == "rifle":
 		sfx.play_later("bolt", 0.42, 0.8)
@@ -739,13 +774,24 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	elif id == "pistol":
 		sfx.play_later("shell", 0.35, 0.4)
 	var spread: float = def["spread"] * (2.2 if player.speed_now > 5.0 else (1.4 if player.speed_now > 0.0 else 1.0)) * (0.6 if player.crouching else 1.0)
+	# прицеливание (ПКМ) сужает разброс, коллиматор — ещё сильнее; лазер помогает при стрельбе от бедра
+	if player.ads_k > 0.7:
+		spread *= 0.3 if Items.has_att(held, "att_holo") else 0.45
+	elif Items.has_att(held, "att_laser"):
+		spread *= 0.6
+	var pb := point_blank_target(fwd)
 	var any_hit := false
 	var head := false
 	var warned := false
 	var ends := PackedVector3Array()
 	for i in int(def["pellets"]):
 		var d := (fwd + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
-		var r := _ray(o, o + d * float(def["range"]), 1 | 2)
+		var r := _ray(o, o + d * float(def["range"]), 1 | 2, true)
+		if not r.is_empty() and (r["normal"] as Vector3) == Vector3.ZERO:
+			r["position"] = o + d * 0.3    # луч начался внутри цели
+		if pb != null and (r.is_empty() or not is_same(r["collider"], pb)):
+			var hp_: Vector3 = o + fwd * maxf(0.1, Vector2(pb.position.x - o.x, pb.position.z - o.z).length())
+			r = {"collider": pb, "position": hp_, "normal": -fwd}
 		var point: Vector3 = r["position"] if not r.is_empty() else o + d * float(def["range"])
 		if i < 3:
 			if silent:
@@ -778,8 +824,8 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	if any_hit:
 		hud.hit_marker(head)
 		sfx.play("hit")
-	net.send_shot(muzzle, ends, id)
-	if net.mode != "client" and not silent:
+	net.send_shot(muzzle, ends, id + ("|s" if suppressed else ""))
+	if net.mode != "client" and not silent and not suppressed:
 		noise_alert(player, player.position)
 
 ## Выстрел слышат банды и охрана базы поблизости
@@ -1048,12 +1094,16 @@ func on_container_changed(cont: Dictionary) -> void:
 		if float(cont.get("respawn", 0.0)) > 0.0 and not cont["empty"] and not cont.get("looted", false):
 			cont["looted"] = true
 			cont["timer"] = cont["respawn"]
+		world.apply_container(cont)
 		return
 	if not cont.get("looted", false):
 		cont["timer"] = cont.get("respawn", 0.0)
 	cont["empty"] = true
 	if cont.get("remove_on_empty", false):
 		remove_interactable(cont)
+		return
+	# опустошённый ящик исчезает до обновления лута (в глуши — появится в другом месте)
+	world.apply_container(cont)
 
 func remove_interactable(it: Dictionary) -> void:
 	if it.has("node") and is_instance_valid(it["node"]) and it["type"] != "bush":
@@ -1233,6 +1283,8 @@ func find_interact():
 		if absf(p.x - eye.x) > 4.0 or absf(p.z - eye.z) > 4.0:
 			continue
 		if (it["type"] == "bush" or it["type"] == "plant" or it["type"] == "collect") and not it["has"]:
+			continue
+		if it["type"] == "container" and it.has("uid") and it["empty"]:
 			continue
 		var s := _score(p, eye, fwd, 2.6)
 		if s > bs and not blocked_view(eye, p, it.get("node")):
@@ -3231,6 +3283,181 @@ func _test_v13() -> bool:
 	_log("лестницы, прочность, баланс v0.13: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
 	return errs.is_empty()
 
+## v0.14: ключ-карты, исчезающие ящики, фонарик, прицеливание, выстрел в упор, модули на оружии
+func _test_v14() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.hp = 100000.0
+	var keep_pos := player.position
+	# 1–2. картинки — квадратные, у ключ-карт есть модель
+	for id in ["keycard_green", "keycard_blue", "keycard_red", "flashlight", "att_silencer", "att_laser", "att_flashlight", "att_holo", "att_extmag"]:
+		var tx := Icons.tex(id)
+		if tx == null:
+			errs.append("нет картинки " + id)
+		elif tx.get_width() != tx.get_height():
+			errs.append("картинка %s не квадратная: %dx%d" % [id, tx.get_width(), tx.get_height()])
+	for id in ["keycard_green", "keycard_blue", "keycard_red", "att_holo", "att_silencer"]:
+		var hm := Models.held_item(id)
+		var n := hm.find_children("*", "MeshInstance3D", true, false).size()
+		if n < 3:
+			errs.append("у %s нет модели в руке (%d деталей)" % [id, n])
+		hm.free()
+	# 3. контейнеры: вид по ценности, пустые исчезают, ящики в глуши переезжают
+	var models := {}
+	var loose: Dictionary = {}
+	var fixed: Dictionary = {}
+	for it in world.interactables:
+		if String(it.get("type", "")) != "container" or not it.has("uid"):
+			continue
+		var mk := String(it.get("model", ""))
+		models[mk] = int(models.get(mk, 0)) + 1
+		if it.get("loose", false):
+			if loose.is_empty() and float(it["respawn"]) > 0.0:
+				loose = it
+		elif fixed.is_empty() and float(it["respawn"]) > 0.0 and not it.has("hack") and mk == "military":
+			fixed = it
+	_log("  контейнеры v14: %s" % str(models))
+	for mk in ["case_green", "case_blue", "case_red", "elite"]:
+		if not models.has(mk):
+			errs.append("нет контейнеров вида " + mk)
+	var bb := world.monuments_of("bandit_base")
+	if not bb.is_empty():
+		var bm: Dictionary = bb[0]
+		var elites := 0
+		for it in world.interactables:
+			if String(it.get("model", "")) == "elite" and Vector2(it["pos"].x - bm["x"], it["pos"].z - bm["z"]).length() < 40.0:
+				elites += 1
+		if elites < 2:
+			errs.append("в казне банды меньше двух ценных ящиков: %d" % elites)
+	if fixed.is_empty() or loose.is_empty():
+		errs.append("нет ящика для проверки: монумент %s, глушь %s" % [str(not fixed.is_empty()), str(not loose.is_empty())])
+	else:
+		for c in [fixed, loose]:
+			var p0: Vector3 = c["pos"]
+			c["items"] = Inv.make(12)
+			on_container_changed(c)
+			await get_tree().physics_frame
+			var nd: Node3D = c["node"]
+			if not c["empty"] or nd.visible or not (c["cs"] as CollisionShape3D).disabled:
+				errs.append("опустошённый ящик (%s) не исчез" % String(c["model"]))
+			# время прошло, игрок далеко — лут появился снова
+			c["timer"] = 0.0
+			world.player_pos = Vector3(p0.x + 300.0, p0.y, p0.z)
+			world._update_regrowth(0.05)
+			world.player_pos = player.position
+			await get_tree().physics_frame
+			nd = c["node"]
+			if c["empty"] or not nd.visible or Inv.is_empty(c["items"]):
+				errs.append("ящик (%s) не обновился" % String(c["model"]))
+			if is_same(c, loose):
+				_log("  ящик в глуши переехал на %.0f м: %s" % [p0.distance_to(c["pos"]), String(c["model"])])
+				if p0.distance_to(c["pos"]) < 5.0 or not c.has("at"):
+					errs.append("ящик в глуши не переехал")
+	# 4. фонарик — отдельная вещь
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.wear = Inv.make(3)
+	player.sel = -1
+	player.changed()
+	if player.can_flash() or player.light_on():
+		errs.append("фонарь светит без фонарика")
+	player.belt[0] = Inv.new_stack("flashlight", 1)
+	player.sel = 0
+	player.flash_on = true
+	player.changed()
+	player.tick(0.05, true)
+	if not player.light_on() or not player.flashlight.visible:
+		errs.append("фонарик в руках не светит")
+	# 5–6. прицеливание и модули
+	player.pitch = 0.0
+	player.camera.rotation.x = 0.0
+	player.belt[0] = Inv.new_stack("pistol", 1)
+	player.belt[0]["mag"] = 10
+	player.main[0] = Inv.new_stack("att_silencer", 1)
+	player.main[1] = Inv.new_stack("att_extmag", 1)
+	player.main[2] = Inv.new_stack("att_laser", 1)
+	player.main[3] = Inv.new_stack("att_holo", 1)
+	player.changed()
+	for k in 4:
+		var e: String = player.attach(player.main, k, player.belt, 0)
+		if e != "":
+			errs.append("модуль не встал: " + e)
+	var wrong := Inv.new_stack("att_holo", 1)
+	if player.attach([wrong], 0, [Inv.new_stack("rifle", 1)], 0) == "":
+		errs.append("коллиматор встал на винтовку")
+	var att := Items.att_of(player.belt[0])
+	_log("  модули на пистолете: %s, магазин %d" % [str(att), Items.mag_of(player.belt[0])])
+	if att.size() != 4 or Items.mag_of(player.belt[0]) != 15:
+		errs.append("модули на пистолете: %s, магазин %d" % [str(att), Items.mag_of(player.belt[0])])
+	for t in 20:
+		player.tick(0.05, true)
+	if player.vm.item == null or player.vm.item.get_node_or_null("Att_muzzle") == null or player.vm.item.get_node_or_null("Att_sight") == null:
+		errs.append("модули не видны на оружии в руках")
+	if player.laser_beam == null or not player.laser_beam.visible:
+		errs.append("лазер не светит")
+	player.force_ads = true
+	for t in 12:
+		player.tick(0.05, true)
+	var vs := game3d.get_viewport().get_visible_rect().size
+	if player.ads_k < 0.99 or player.camera.fov > 55.0:
+		errs.append("прицеливание не сработало: k %.2f, обзор %.0f" % [player.ads_k, player.camera.fov])
+	elif player.vm.sight != null:
+		var sp := player.camera.unproject_position(player.vm.node_global(player.vm.sight))
+		var off := (sp - vs / 2.0).length() / vs.y
+		_log("  прицел коллиматора от центра экрана: %.3f высоты" % off)
+		if off > 0.03:
+			errs.append("в прицеле мушка не по центру: %.3f" % off)
+	else:
+		errs.append("у пистолета нет точки прицеливания")
+	# в упор: глаз внутри капсулы мертвеца — пуля всё равно попадает
+	var fwd := player.forward()
+	var zp := player.position + Vector3(fwd.x, 0, fwd.z).normalized() * 0.25
+	var z := Zombie.new()
+	z.setup(self, "zombie", zp, {"hp": 500.0})
+	actors.append(z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var hp0 := z.hp
+	player_shoot(Items.WEAPONS["pistol"], "pistol")
+	_log("  выстрел в упор: урон %.0f" % (hp0 - z.hp))
+	if z.hp >= hp0:
+		errs.append("выстрел в упор не попал")
+	actors.erase(z)
+	z.remove()
+	# винтовка: оптика
+	player.belt[0] = Inv.new_stack("rifle", 1)
+	player.changed()
+	for t in 12:
+		player.tick(0.05, true)
+	if not player.scoped or player.camera.fov > 30.0:
+		errs.append("у винтовки нет оптики: %s, обзор %.0f" % [str(player.scoped), player.camera.fov])
+	player.force_ads = false
+	for t in 12:
+		player.tick(0.05, true)
+	if player.scoped or absf(player.camera.fov - Player.FOV) > 0.5:
+		errs.append("после прицеливания обзор не вернулся: %.0f" % player.camera.fov)
+	# снятие модуля возвращает его в инвентарь
+	player.belt[1] = Inv.new_stack("pistol", 1)
+	player.belt[1]["att"] = {"mag": "att_extmag"}
+	player.belt[1]["mag"] = 15
+	player.detach(player.belt, 1, "mag")
+	if player.count("att_extmag") != 1 or int(player.belt[1]["mag"]) != 10 or player.count("ammo_pistol") != 5 or player.belt[1].has("att"):
+		errs.append("снятие модуля: модулей %d, магазин %d, патронов %d" % [player.count("att_extmag"), int(player.belt[1]["mag"]), player.count("ammo_pistol")])
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.wear = Inv.make(3)
+	player.sel = -1
+	player.changed()
+	player.tick(0.05, true)
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	player.hp = 100.0
+	for e in errs:
+		_log("  ОШИБКА V14: " + str(e))
+	_log("ящики, фонарик, прицел, модули v0.14: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
+	return errs.is_empty()
+
 ## NPC идёт к точке (с лестницами); true — дошёл по высоте и почти по месту
 func _npc_go(a: Actor, goal: Vector3, limit: float) -> bool:
 	var t := 0.0
@@ -3257,7 +3484,7 @@ func _probe_nocol() -> void:
 		var t: Transform3D = e[0]
 		var sz: Vector3 = e[1]
 		var hx := maxf(sz.x, sz.z)
-		if sz.y < 0.7 or hx < 0.5 or minf(sz.x, sz.z) < 0.04:
+		if sz.y < 0.5 or hx < 0.4 or minf(sz.x, sz.z) < 0.04:
 			continue
 		var hit := false
 		for k in [Vector3.ZERO, Vector3(0.35, 0, 0), Vector3(-0.35, 0, 0), Vector3(0, 0, 0.35), Vector3(0, 0, -0.35), Vector3(0, 0.3, 0), Vector3(0, -0.3, 0)]:
@@ -5321,6 +5548,12 @@ func _run_autotest() -> void:
 		_log("V13 FAIL")
 		await _frames(2)
 		get_tree().quit(14)
+		return
+	var v14_ok: bool = await _test_v14()
+	if not v14_ok:
+		_log("V14 FAIL")
+		await _frames(2)
+		get_tree().quit(15)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

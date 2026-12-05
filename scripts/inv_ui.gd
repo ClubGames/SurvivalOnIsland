@@ -314,6 +314,13 @@ func _fill(w: Panel, s, ph: String = "") -> void:
 		if s.has("mag"):
 			tag.text = str(int(s["mag"]))
 		w.tooltip_text = "%s\n%s" % [Items.item_name(id), String(Items.ITEMS.get(id, {}).get("desc", ""))]
+		var att := Items.att_of(s)
+		if not att.is_empty():
+			cnt.text = "+%d" % att.size()
+			var names: Array = []
+			for k in att:
+				names.append(Items.item_name(String(att[k])))
+			w.tooltip_text += "\nМодули: " + ", ".join(names)
 		var fr := Items.dur_frac(s)
 		if fr >= 0.0:
 			w.tooltip_text += "\nПрочность: %d / %d" % [ceili(Items.dur_of(s)), int(Items.max_dur(id))]
@@ -361,8 +368,11 @@ func _build_cont_grid() -> void:
 		icon_id = "chest"
 	else:
 		# контейнеры монументов: своя картинка у каждого типа
-		var ck := String(cont.get("kind", ""))
-		var cid := String({"barrel": "cont_barrel", "wood": "cont_crate", "wreck": "cont_crate", "chest": "cont_chest", "military": "cont_military"}.get(ck, ""))
+		var ck := String(cont.get("model", cont.get("kind", "")))
+		if ck.begins_with("case_") or ck.begins_with("card_"):
+			ck = "case"
+		var cid := String({"barrel": "cont_barrel", "wood": "cont_crate", "wreck": "cont_crate", "chest": "cont_chest", "military": "cont_military",
+			"elite": "cont_elite", "case": "cont_case"}.get(ck, ""))
 		if cid != "" and Icons.has(cid):
 			icon_id = cid
 	cont_icon.add_child(Icons.rect(icon_id, 34))
@@ -463,8 +473,10 @@ func _refresh_detail() -> void:
 		detail.add_child(hud._stat_row("Урон", "%d%s" % [int(wd["damage"]), (" ×%d" % int(wd["pellets"])) if int(wd.get("pellets", 1)) > 1 else ""]))
 		detail.add_child(hud._stat_row("Дальность", "%d м" % int(wd["range"])))
 		if not wd["melee"]:
-			detail.add_child(hud._stat_row("Магазин", "%d / %d" % [int(s.get("mag", 0)), int(wd["mag"])]))
+			detail.add_child(hud._stat_row("Магазин", "%d / %d" % [int(s.get("mag", 0)), Items.mag_of(s)]))
 			detail.add_child(hud._stat_row("Патроны", "%s — %d" % [Items.item_name(wd["ammo"]), game.player.count(wd["ammo"])]))
+		if not wd["melee"]:
+			_att_rows(s, id)
 		if wd.has("gather"):
 			var gth: Dictionary = wd["gather"]
 			detail.add_child(hud._stat_row("Добыча за удар", "дерево %d · камень %d" % [int(gth["wood"]), int(gth["ore"])]))
@@ -497,6 +509,14 @@ func _refresh_detail() -> void:
 		if u.has("water"):
 			parts.append("+%d воды" % u["water"])
 		detail.add_child(hud._stat_row("Эффект", ", ".join(parts)))
+	if Items.is_att(id):
+		var guns: Array = []
+		for g in Items.ATTACH[id]["guns"]:
+			guns.append(Items.item_name(String(g)))
+		detail.add_child(hud._stat_row("Место", String(Items.ATT_SLOT_NAMES[Items.ATTACH[id]["slot"]])))
+		var gl: Label = hud._label("Подходит: " + ", ".join(guns) + ". Перетащите модуль на оружие в инвентаре — он встанет на своё место.", 14, Hud.C_GOOD)
+		gl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail.add_child(gl)
 	if Crafting.SMELT.has(id):
 		detail.add_child(hud._stat_row("В печи", Items.item_name(Crafting.SMELT[id])))
 	detail.add_child(hud._stat_row("В стопке", "%d / %d" % [int(s["n"]), Items.stack_of(id)]))
@@ -537,8 +557,47 @@ func _refresh_detail() -> void:
 		bh.add_child(hud._button("Разделить", _split_sel, 15))
 	bh.add_child(hud._button("Выбросить", _drop_sel, 15))
 
+## Модули на оружии в карточке: каждое место — значок, название и кнопка «Снять»
+func _att_rows(s: Dictionary, id: String) -> void:
+	var slots: Array = []
+	for aid in Items.ATTACH:
+		var sl := String(Items.ATTACH[aid]["slot"])
+		if Items.can_attach(id, String(aid)) and not slots.has(sl):
+			slots.append(sl)
+	if slots.is_empty():
+		return
+	detail.add_child(hud._label("МОДУЛИ", 13, Hud.C_DIM, hud.f_bold))
+	var att := Items.att_of(s)
+	for sl in slots:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var aid := String(att.get(sl, ""))
+		if aid != "":
+			row.add_child(Icons.rect(aid, 30))
+		else:
+			var ph := Control.new()
+			ph.custom_minimum_size = Vector2(30, 30)
+			row.add_child(ph)
+		var l: Label = hud._label("%s: %s" % [Items.ATT_SLOT_NAMES[sl], Items.item_name(aid) if aid != "" else "пусто"], 14, Hud.C_TEXT if aid != "" else Hud.C_DIM)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(l)
+		if aid != "" and sel_key != "cont":
+			row.add_child(hud._button("Снять", _detach_sel.bind(String(sl)), 13))
+		detail.add_child(row)
+
+func _detach_sel(slot: String) -> void:
+	var a: Array = arr(sel_key)
+	if sel_i < 0 or sel_i >= a.size() or a[sel_i] == null:
+		return
+	game.player.detach(a, sel_i, slot)
+	game.sfx.play("click", 0.5)
+	refresh()
+
 func _kind_name(id: String) -> String:
 	var it: Dictionary = Items.ITEMS.get(id, {})
+	if it.get("att", false):
+		return "Модуль для оружия"
 	if it.get("tool", false):
 		return "Инструмент"
 	if it.get("weapon", false):
@@ -576,6 +635,18 @@ func move(fk: String, i: int, tk: String, j: int, n: int) -> bool:
 	if not _can_place(tk, j, src["id"]):
 		return false
 	var dst = B[j]
+	# модуль, брошенный на оружие в инвентаре, ставится на него
+	if dst != null and Items.is_att(String(src["id"])) and tk != "cont" and Items.WEAPONS.has(String(dst["id"])) \
+			and Items.can_attach(String(dst["id"]), String(src["id"])):
+		var err: String = game.player.attach(A, i, B, j)
+		if err != "":
+			hud.message(err, "warn")
+			return false
+		hud.message("Установлено: %s → %s" % [Items.item_name(String(src["id"])), Items.item_name(String(dst["id"]))], "good")
+		sel_key = tk
+		sel_i = j
+		_after_change(fk == "cont")
+		return true
 	if dst == null:
 		if n >= int(src["n"]):
 			B[j] = src

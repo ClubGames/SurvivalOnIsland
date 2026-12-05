@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 7   # 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 8   # 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -635,17 +635,21 @@ func p_shot(muzzle: Vector3, ends: PackedVector3Array, wid: String) -> void:
 	if game.world == null or game.player == null:
 		return
 	var id := multiplayer.get_remote_sender_id()
+	# «|s» — выстрел с глушителем: без вспышки, тише и без тревоги для банд
+	var sup := wid.ends_with("|s")
+	wid = wid.trim_suffix("|s")
 	var silent := bool(Items.WEAPONS.get(wid, {}).get("silent", false))
 	if silent:
 		for e in ends:
 			game.fx.arrow(muzzle, e, true)
 	else:
-		game.fx.flash(muzzle)
+		if not sup:
+			game.fx.flash(muzzle)
 		for e in ends:
 			game.fx.tracer(muzzle, e)
-	game.sfx.at(wid, muzzle.distance_to(game.player.position), 0.08 if silent else 0.03)
+	game.sfx.at(wid, muzzle.distance_to(game.player.position), 0.08 if silent or sup else 0.03, 0.35 if sup else 1.0)
 	var pp = puppets.get(id)
-	if mode == "host" and pp != null and is_instance_valid(pp) and not silent:
+	if mode == "host" and pp != null and is_instance_valid(pp) and not silent and not sup:
 		game.noise_alert(pp, pp.position)
 
 func send_swing() -> void:
@@ -711,6 +715,9 @@ static func obj_state(it: Dictionary) -> Dictionary:
 	match String(it["type"]):
 		"container":
 			st = {"items": Inv.copy(it["items"]), "empty": bool(it["empty"]), "looted": bool(it.get("looted", false))}
+			if it.has("at"):
+				st["at"] = (it["at"] as Array).duplicate()
+				st["model"] = String(it["model"])
 			if it.has("hack"):
 				st["hs"] = int(it["hack_state"])
 				st["ht"] = float(it["hack_t"])
@@ -776,6 +783,10 @@ func h_objs(states: Array) -> void:
 				if it.has("hack") and st.has("hs"):
 					it["hack_state"] = int(st["hs"])
 					it["hack_t"] = float(st["ht"])
+				if st.has("at") and it.get("loose", false) and str(st["at"]) != str(it.get("at", [])):
+					var at: Array = st["at"]
+					game.world.place_loose(it, float(at[0]), float(at[1]), float(at[2]), String(st["model"]))
+				game.world.apply_container(it)
 			"mondoor":
 				if not it.has("exit_of"):
 					it["open"] = bool(st["open"])

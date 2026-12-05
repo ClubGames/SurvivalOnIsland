@@ -177,6 +177,8 @@ func cyl(rt: float, rb: float, hh: float, lx: float, ly: float, lz: float, m: Ma
 		t = xf * Transform3D(Basis.from_euler(rot), o["center"])
 	var collide: bool = o.get("collide", rot.x == 0.0 and rot.z == 0.0)
 	parts.append([_cyl_cache[k], t, m, collide])
+	if probe_on and not collide and not preview:
+		probe.append([root.transform * t, Vector3(maxf(rt, rb) * 2.0, hh, maxf(rt, rb) * 2.0), String(mon["type"]) + " (цилиндр)", t.origin])
 	if collide:
 		var sh := CylinderShape3D.new()
 		sh.radius = maxf(rt, rb)
@@ -221,7 +223,20 @@ static func crate_size(kind: String) -> Vector3:
 			return Vector3(1.2, 0.62, 0.62)
 		"chest":
 			return Vector3(1.0, 0.8, 0.64)
+		"elite":
+			return Vector3(1.16, 0.66, 0.7)
+		"case_green", "case_blue", "case_red":
+			return Vector3(0.74, 0.25, 0.52)
 	return Vector3(1.0, 0.72, 0.72)
+
+## Модель контейнера подбирается по ценности: кейсы с картами — алюминиевые чемоданчики, лучшая добыча — чёрный ящик
+## с красными полосами. kind — вид из кода/сцены, loot — таблица лута
+static func model_kind(kind: String, loot: String) -> String:
+	if loot.begins_with("card_"):
+		return "case_" + loot.substr(5)
+	if loot == "elite":
+		return "elite"
+	return kind
 
 ## Ящик с лутом (интерактивный объект)
 func crate(kind: String, lx: float, lz: float, ly: float = 0.0, ry: float = 0.0, opts: Dictionary = {}) -> Dictionary:
@@ -235,6 +250,12 @@ func crate(kind: String, lx: float, lz: float, ly: float = 0.0, ry: float = 0.0,
 func crate_at(kind: String, t: Transform3D, opts: Dictionary = {}) -> Dictionary:
 	# вариант модели (деревянная бочка или ржавая железная) — от места, чтобы у всех игроков совпадал
 	var wp: Vector3 = root.transform * t.origin
+	var loot_kind: String = opts.get("loot", kind)
+	if loot_kind == "" or loot_kind == "same":
+		loot_kind = kind
+	if kind.begins_with("case_") and not opts.has("loot"):
+		loot_kind = "card_" + kind.substr(5)
+	kind = model_kind(kind, loot_kind)
 	var node := Models.crate(kind, absi(int(wp.x * 7.0) + int(wp.z * 13.0)) % 2)
 	node.transform = t
 	root.add_child(node)
@@ -248,15 +269,17 @@ func crate_at(kind: String, t: Transform3D, opts: Dictionary = {}) -> Dictionary
 	cs.shape = sh
 	cs.transform = t * Transform3D(Basis.IDENTITY, Vector3(0, hh / 2.0, 0))
 	body.add_child(cs)
-	var loot_kind: String = opts.get("loot", kind)
-	if loot_kind == "":
-		loot_kind = kind
 	var gpos: Vector3 = root.transform * (t * Vector3(0, hh * 0.6, 0))
 	var cont := {
 		"type": "container", "kind": loot_kind, "name": String(opts.get("name", CRATE_NAMES.get(loot_kind, "Ящик"))), "node": node,
 		"pos": gpos, "items": Inv.from_dict(Items.roll_loot(loot_kind), 12), "respawn": 0.0 if opts.get("no_respawn", false) else float(CRATE_RESPAWN.get(loot_kind, 420.0)),
-		"timer": 0.0, "empty": false,
+		"timer": 0.0, "empty": false, "cs": cs, "model": kind,
 	}
+	# одиночный контейнер в глуши: после того как его опустошат, появится в другом месте (World.relocate_loose)
+	if String(mon["type"]) == "loose":
+		cont["loose"] = true
+		cont["mroot"] = root
+		cont["lmon"] = mon
 	# запертый ящик: сначала взлом (секунды), во время взлома к нему идут враги
 	if float(opts.get("hack", 0.0)) > 0.0:
 		cont["hack"] = float(opts["hack"])
@@ -300,9 +323,10 @@ func _tower(lx: float, lz: float, hh: float) -> void:
 	for dd: Vector2 in [Vector2(-1.2, -1.2), Vector2(1.2, -1.2), Vector2(-1.2, 1.2), Vector2(1.2, 1.2)]:
 		box(0.2, hh + 2.0, 0.2, lx + dd.x, 0, lz + dd.y, wood)
 	box(2.8, 0.2, 2.8, lx, hh, lz, wood)
-	box(2.8, 0.9, 0.1, lx, hh + 0.2, lz - 1.35, wood, {"collide": false})
-	box(2.8, 0.9, 0.1, lx, hh + 0.2, lz + 1.35, wood, {"collide": false})
-	box(0.1, 0.9, 2.8, lx - 1.35, hh + 0.2, lz, wood, {"collide": false})
+	# ограждение площадки твёрдое: с вышки не выпасть и сквозь доски не пройти
+	box(2.8, 0.9, 0.1, lx, hh + 0.2, lz - 1.35, wood)
+	box(2.8, 0.9, 0.1, lx, hh + 0.2, lz + 1.35, wood)
+	box(0.1, 0.9, 2.8, lx - 1.35, hh + 0.2, lz, wood)
 	box(3.2, 0.15, 3.2, lx, hh + 2.0, lz, M("thatch"), {"collide": false})
 
 func label(n: String) -> void:
@@ -392,7 +416,7 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 	# угловые брёвна
 	for cx: float in [-w / 2.0, w / 2.0]:
 		for cz: float in [-d / 2.0, d / 2.0]:
-			box(0.26, hh, 0.26, cx, 0, cz, fr, {"collide": false})
+			box(0.26, hh, 0.26, cx, 0, cz, fr)
 	if o.get("flat", false):
 		box(w + 0.6, 0.22, d + 0.6, 0, hh, 0, roof_m)
 		box(w + 0.7, 0.3, 0.12, 0, hh + 0.2, d / 2.0 + 0.3, fr, {"collide": false})
@@ -400,16 +424,17 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 		var rise: float = o.get("rise", minf(2.2, d * 0.42))
 		roof_gable(w, d, rise, hh, roof_m, o.get("gable", wall_m))
 	if o.get("chimney", false):
-		box(0.65, hh + 1.6, 0.65, w * 0.3, 0, -d * 0.25, M("stone"), {"collide": false})
+		box(0.65, hh + 1.6, 0.65, w * 0.3, 0, -d * 0.25, M("stone"))
 		box(0.8, 0.15, 0.8, w * 0.3, hh + 1.6, -d * 0.25, M("stone"), {"collide": false})
 	# приоткрытая дверь (no_leaf — в проёме своя дверь, например стальная с ключ-картой)
 	if dw < 2.0 and not o.get("no_leaf", false):
-		var ang := 1.15
-		box(dw - 0.08, 2.0, 0.06, -dw / 2.0 + cos(ang) * (dw / 2.0), 0.12, d / 2.0 + sin(ang) * (dw / 2.0), M("wood_dark"), {"ry": -ang, "collide": false})
+		# створка твёрдая и распахнута почти к стене — проём свободен и для игрока, и для жителей
+		var ang := 1.45
+		box(dw - 0.08, 2.0, 0.06, -dw / 2.0 + cos(ang) * (dw / 2.0), 0.12, d / 2.0 + sin(ang) * (dw / 2.0), M("wood_dark"), {"ry": -ang})
 	if o.get("porch", false):
 		box(w, 0.14, 1.7, 0, 0, d / 2.0 + 0.85, M("planks"))
 		for sd: float in [-1.0, 1.0]:
-			box(0.14, hh - 0.2, 0.14, sd * (w / 2.0 - 0.15), 0, d / 2.0 + 1.6, fr, {"collide": false})
+			box(0.14, hh - 0.2, 0.14, sd * (w / 2.0 - 0.15), 0, d / 2.0 + 1.6, fr)
 		box(w + 0.3, 0.1, 2.0, 0, hh - 0.25, d / 2.0 + 0.95, roof_m, {"rx": 0.18, "collide": false})
 		bench(w * 0.3, d / 2.0 + 1.2, 0.0, 1.4)
 	if o.get("interior", true):
@@ -976,7 +1001,7 @@ func _wreck() -> void:
 	lamp(0.0, 2.6, 0.0, 7.0)
 	pop()
 	crate("chest", rx0 + 1.5, -2.2, 4.62, PI, {"name": "Сейф капитана"})
-	crate("military", rx0 - 0.6, 2.3, 4.62, 0.0, {"loot": "card_green"})
+	crate("case_green", rx0 - 0.6, 2.3, 4.62, 0.0)
 	# труба, мачта, прожектор — на крыше рубки
 	cyl(0.25, 0.25, 3, rx0, 7.75, 0, M("metal"), {"collide": false})
 	cyl(0.85, 0.95, 3.2, rx0 - 1.8, 7.75, 0, M("dark"), {"collide": false, "seg": 14})
@@ -1153,7 +1178,7 @@ func _lighthouse() -> void:
 	box(0.25, 0.35, 0.08, 0.0, ytop + 0.1, 0.48, M("red"), {"collide": false})
 	# добыча за подъём: сундук на галерее и кейс с зелёной картой у фонаря
 	crate("chest", 2.75, 0.0, ytop, PI / 2.0, {"name": "Сундук смотрителя"})
-	crate("military", -0.95, -0.85, ytop, 4.0, {"loot": "card_green"})
+	crate("case_green", -0.95, -0.85, ytop, 4.0)
 	# дверной проём внизу: козырёк и ступени
 	box(1.7, 0.15, 0.5, 0, 2.9, 3.3, M("white"), {"collide": false})
 	box(1.8, 0.3, 1.2, 0, 0.0, 4.3, M("stone"))
@@ -1271,7 +1296,7 @@ func _radio() -> void:
 	box(10.8, 0.4, 7.8, bx, 3.5, 0, cn)
 	box(10.8, 0.5, 0.25, bx, 3.9, 3.8, cn, {"collide": false})
 	box(10.8, 0.5, 0.25, bx, 3.9, -3.8, cn, {"collide": false})
-	box(1.4, 0.8, 1.0, bx + 3.0, 3.9, -1.5, fr, {"collide": false})            # кондиционер
+	box(1.4, 0.8, 1.0, bx + 3.0, 3.9, -1.5, fr)            # кондиционер
 	cyl(0.06, 0.06, 4.0, bx - 3.5, 3.9, 1.5, fr, {"collide": false, "seg": 6})   # мачта
 	cyl(0.7, 0.7, 0.1, 0, 0, 0, M("white"), {"rx": -0.9, "collide": false, "center": Vector3(bx - 1.0, 4.7, 1.0)})
 	box(0.1, 0.1, 6.0, bx + 5.4, 0.2, 0, M("dark"), {"collide": false})
@@ -1328,7 +1353,7 @@ func _radio() -> void:
 	car_wreck(-9, 9, 0.6, Color(0.55, 0.6, 0.75))
 	crate("wood", bx - 2.5, 1.5, 0.08, 0.2)
 	crate("military", bx + 3.0, 2.6, 0.08, 0.0)
-	crate("military", bx + 3.2, -1.4, 0.08, 0.3, {"loot": "card_blue"})
+	crate("case_blue", bx + 3.2, -1.4, 0.08, 0.3)
 	crate("barrel", -5, 6)
 	crate("barrel", -4.2, 6.6)
 	crate("chest", 4, -7, 0, 0.6)
@@ -1427,8 +1452,8 @@ func _container(cx: float, cz: float, color: Color, ry: float) -> void:
 	for i in 9:
 		for sd: float in [-1.0, 1.0]:
 			box(0.08, 2.5, 0.06, -2.8 + i * 0.7, 0.05, sd * 1.28, m, {"collide": false})
-	box(0.06, 2.5, 1.2, 3.55, 0.05, -1.75, m, {"collide": false, "ry": -0.9})
-	box(0.06, 2.5, 1.2, 3.3, 0.05, 1.9, m, {"collide": false, "ry": 1.3})
+	box(0.06, 2.5, 1.2, 3.55, 0.05, -1.75, m, {"ry": -0.9})
+	box(0.06, 2.5, 1.2, 3.3, 0.05, 1.9, m, {"ry": 1.3})
 	pop()
 
 func _military() -> void:
@@ -1468,8 +1493,10 @@ func _military() -> void:
 	house(1.0, -12.0, 0.0, 6.0, 4.0, 2.7, M("olive"), M("olive"), {"flat": true, "kind": "armory", "frame": M("steel"), "no_leaf": true})
 	mon_door(1.0, -10.1, 0.0, 0.0, 1.1, 2.15, "keycard_blue", "Дверь оружейной")
 	box(1.6, 0.5, 0.04, 1.0, 2.75, -9.88, M("yellow"), {"collide": false})
-	crate("military", -0.7, -13.2, 0.12, 0.0, {"loot": "card_red"})
-	crate("military", 1.0, -12.55, 0.12, 0.0, {"loot": "elite", "name": "Оружейный ящик"})
+	# оружейная (синяя карта): кейс с красной картой, запертый оружейный ящик и военный ящик
+	crate("case_red", -1.2, -13.3, 0.12, 0.2)
+	crate("elite", 1.0, -13.25, 0.12, 0.0, {"loot": "elite", "name": "Оружейный ящик"})
+	crate("military", 3.0, -13.3, 0.12, 0.0)
 	cyl(0.05, 0.05, 6.0, 3.6, 2.9, -13.5, M("steel"), {"collide": false, "seg": 6})
 	# вышки: открытая сторона у первой смотрит внутрь базы (−X) — к восточной стене сходни не влезали
 	tower(10, 10, 4.5, PI, false)
@@ -1576,7 +1603,7 @@ func _plane() -> void:
 		var c: Color = bag_c[i % 4]
 		box(0.7, 0.25, 0.5, world.rng.randf_range(-6, 10), 0, world.rng.randf_range(-7, 7), Tex.mat("canvas", c, true, 0.6), {"ry": world.rng.randf() * 3.0, "collide": false})
 	# груз самолёта: запертый ящик — 90 секунд взлома, а на шум идут враги
-	crate("military", 1.0, -0.3, 0, 0.3, {"loot": "elite", "hack": 90.0})
+	crate("elite", 1.0, -0.3, 0, 0.3, {"loot": "elite", "hack": 90.0})
 	box(0.9, 0.06, 0.6, 1.0, 0.62, -0.3, M("yellow"), {"collide": false, "ry": 0.3})
 	crate("military", 1, -3.6, 0, 0.5)
 	crate("chest", -1, 4, 0, 0.2)
@@ -1648,7 +1675,9 @@ func _bandit_base() -> void:
 	push(Vector3(3.5, 0, -17.0), 0.0)
 	wall_open_z(4.6, 2.8, 0.2, 1.5, 0, 0, logs, [[0.0, 1.1, 0.0, 2.15]])
 	mon_door(1.5, 0.0, 0.0, -PI / 2.0, 1.1, 2.15, "keycard_red", "Дверь казны")
-	crate("chest", 2.8, 1.5, 0.12, 0.0, {"loot": "elite", "name": "Сундук главаря"})
+	# самая трудная комната острова — и самые ценные ящики: два запертых ящика с лучшей добычей
+	crate("elite", 3.3, 1.3, 0.12, PI / 2.0, {"loot": "elite", "name": "Сейф главаря"})
+	crate("elite", 3.3, -1.3, 0.12, PI / 2.0, {"loot": "elite", "name": "Оружейный ящик главаря"})
 	pop()
 	view(Vector3(1.2, 1.7, -16.2), Vector3(5.0, 1.0, -17.0))
 	view(Vector3(-14.0, 4.8, -19.8), Vector3(-14.0, 1.0, -13.0))
@@ -1662,11 +1691,11 @@ func _bandit_base() -> void:
 	# мастерская под навесом
 	push(Vector3(17.5, 0, -12.5), PI / 2.0)
 	for cp: Vector2 in [Vector2(-2, -1.3), Vector2(2, -1.3), Vector2(-2, 1.3), Vector2(2, 1.3)]:
-		box(0.16, 2.6, 0.16, cp.x, 0, cp.y, wd, {"collide": false})
+		box(0.16, 2.6, 0.16, cp.x, 0, cp.y, wd)
 	box(4.6, 0.12, 3.2, 0, 2.6, 0, M("planks"), {"collide": false, "rx": 0.08})
 	table(-0.8, 0.4, 0.0)
 	box(0.9, 0.9, 0.6, 1.2, 0, 0.6, M("steel"))
-	box(1.6, 1.2, 0.08, 0, 0.8, -1.25, wd, {"collide": false})
+	box(1.6, 1.2, 0.08, 0, 0.8, -1.25, wd)
 	for k in 4:
 		box(0.06, 0.6, 0.06, -0.6 + k * 0.4, 1.1, -1.18, M("steel"), {"collide": false, "rz": 0.1 * k})
 	pop()

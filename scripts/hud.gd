@@ -45,6 +45,7 @@ var hot_slots: Array = []  # [{panel, holder, num, ammo, count, shown}]
 var minimap: Control
 var compass: Control
 var crosshair: Control
+var scope: ColorRect          # оптический прицел винтовки (ПКМ)
 var vignette: ColorRect
 var nearmiss: ColorRect
 var hit_t := 0.0
@@ -420,6 +421,32 @@ func _build_hud() -> void:
 	nearmiss.color = Color(1, 1, 1, 0)
 	hud_root.add_child(nearmiss)
 
+	# оптика винтовки: чёрное поле вокруг круглого окуляра, тонкое перекрестие с утолщениями
+	scope = ColorRect.new()
+	scope.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scope.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ss := Shader.new()
+	ss.code = """shader_type canvas_item;
+uniform vec2 res = vec2(1920.0, 1080.0);
+void fragment(){
+	vec2 p = (UV - vec2(0.5)) * res / res.y;
+	float r = length(p);
+	float ring = smoothstep(0.43, 0.45, r);
+	float edge = smoothstep(0.36, 0.45, r) * 0.55;
+	float lw = 0.0016;
+	float thick = 0.0045;
+	float cx = (abs(p.x) < lw || (abs(p.x) < thick && abs(p.y) > 0.16)) ? 1.0 : 0.0;
+	float cy = (abs(p.y) < lw || (abs(p.y) < thick && abs(p.x) > 0.16)) ? 1.0 : 0.0;
+	float cross = max(cx, cy) * (1.0 - ring);
+	float a = max(max(ring, edge), cross * 0.9);
+	COLOR = vec4(0.0, 0.0, 0.0, a);
+}"""
+	var sm := ShaderMaterial.new()
+	sm.shader = ss
+	scope.material = sm
+	scope.visible = false
+	hud_root.add_child(scope)
+
 	crosshair = Control.new()
 	crosshair.set_anchors_preset(Control.PRESET_CENTER)
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -723,6 +750,11 @@ func _draw_crosshair() -> void:
 		spread = clampf(float(p.speed_now) / 7.0, 0.0, 1.0) * 6.0
 	var c := Color(1, 1, 1, 0.9)
 	var sh := Color(0, 0, 0, 0.45)
+	# в прицеле перекрестия нет: целятся мушкой, коллиматором или оптикой
+	var aiming: bool = p != null and float(p.ads_k) > 0.5
+	if aiming:
+		c.a = 0.0
+		sh.a = 0.0
 	crosshair.draw_circle(Vector2.ZERO, 2.6, sh)
 	crosshair.draw_circle(Vector2.ZERO, 1.6, c)
 	var g := 7.0 + spread
@@ -1117,6 +1149,9 @@ func update_hud(dt: float) -> void:
 	vmat.set_shader_parameter("base", 0.35)
 	nearmiss_t = maxf(0.0, nearmiss_t - dt)
 	nearmiss.color = Color(1, 1, 1, nearmiss_t * 0.6)
+	scope.visible = bool(p.scoped) and p.alive
+	if scope.visible:
+		(scope.material as ShaderMaterial).set_shader_parameter("res", scope.size)
 	crosshair.queue_redraw()
 	minimap.queue_redraw()
 	compass.queue_redraw()
@@ -1340,8 +1375,8 @@ void fragment(){
 	kg.add_theme_constant_override("h_separation", 18)
 	kg.add_theme_constant_override("v_separation", 7)
 	cc.add_child(kg)
-	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "удар, добыча, выстрел"], ["R", "перезарядка / поворот"],
-			["E", "действие"], ["F", "фонарик"], ["1–6, колесо", "пояс"], ["H / G / V", "лечение / еда / вода"],
+	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "удар, добыча, выстрел"], ["ПКМ", "прицелиться (с оружием)"], ["R", "перезарядка / поворот"],
+			["E", "действие"], ["F", "фонарик (если есть)"], ["1–6, колесо", "пояс"], ["H / G / V", "лечение / еда / вода"],
 			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
 		kg.add_child(_keycap(kv[0]))
 		kg.add_child(_label(kv[1], 16, C_DIM))

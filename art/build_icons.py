@@ -44,6 +44,8 @@ ORDER = [
     "wall_spikes", "cont_barrel", "cont_crate", "cont_chest", "cont_military",
     # ключ-карты монументов
     "keycard_green", "keycard_blue", "keycard_red",
+    # фонарик, обвесы на оружие, кейс и элитный ящик
+    "flashlight", "att_silencer", "att_laser", "att_flashlight", "att_holo", "att_extmag", "cont_case", "cont_elite",
 ]
 
 
@@ -114,7 +116,14 @@ def shrink_sources() -> None:
     for f in os.listdir(SRC):
         if f.endswith(".png"):
             path = os.path.join(SRC, f)
-            Image.open(path).convert("RGB").resize((WORK, WORK), Image.LANCZOS).save(path[:-4] + ".jpg", quality=93)
+            im = Image.open(path).convert("RGB")
+            if im.width != im.height:
+                # широкие картинки сначала дополняем белым до квадрата: раньше они сплющивались (ключ-карты)
+                side = max(im.size)
+                sq = Image.new("RGB", (side, side), (255, 255, 255))
+                sq.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+                im = sq
+            im.resize((WORK, WORK), Image.LANCZOS).save(path[:-4] + ".jpg", quality=93)
             os.remove(path)
 
 

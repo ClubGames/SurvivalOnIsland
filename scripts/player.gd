@@ -13,7 +13,16 @@ var vm: ViewModel
 var fishing: Fishing
 var reload_total := 1.0
 var flashlight: SpotLight3D
-var flash_on := false
+var flash_on := true          # F: фонарь включён (светит, только если в руках фонарик или фонарь на оружии)
+# прицеливание (ПКМ с огнестрелом): ads_k — плавный переход 0..1; у винтовки при полном прицеливании — оптика
+var ads := false
+var ads_k := 0.0
+var scoped := false
+var force_ads := false        # автотест: прицеливание без мыши
+var _att_sig := ""
+var laser_beam: MeshInstance3D
+var laser_dot: MeshInstance3D
+const FOV := 72.0
 
 var yaw := 0.0
 var pitch := 0.0
@@ -88,7 +97,7 @@ func setup(g) -> void:
 	cs.position.y = 0.9
 	add_child(cs)
 	camera = Camera3D.new()
-	camera.fov = 72.0
+	camera.fov = FOV
 	camera.near = 0.05
 	camera.far = 3000.0
 	camera.position.y = EYE
@@ -126,7 +135,7 @@ func forward() -> Vector3:
 
 # ---------------- вьюмодель (см. ViewModel) ----------------
 func build_viewmodel() -> void:
-	vm.build(weapon, held_id)
+	vm.build(weapon, held_id, Items.att_of(held()))
 
 func muzzle_world() -> Vector3:
 	return vm.muzzle_global()
@@ -152,8 +161,10 @@ func changed() -> void:
 		hid = h["id"]
 		if Items.is_weapon(hid):
 			w = hid
-	if w != weapon or hid != held_id or not is_same(h, _held_ref):
-		var vm_changed := w != weapon or hid != held_id
+	var sig := str(Items.att_of(h))
+	if w != weapon or hid != held_id or not is_same(h, _held_ref) or sig != _att_sig:
+		var vm_changed := w != weapon or hid != held_id or sig != _att_sig
+		_att_sig = sig
 		weapon = w
 		held_id = hid
 		_held_ref = h
@@ -530,6 +541,9 @@ func _die() -> void:
 	alive = false
 	game.sfx.play("death", 1.0, 0.03)
 	fishing.cancel()
+	flashlight.visible = false
+	_update_laser(false)
+	ads = false
 	game.on_player_death()
 
 ## Расстояние до ближайшей суши: кольца проб рельефа вокруг игрока (до 64 м)
@@ -583,7 +597,7 @@ func reload() -> void:
 	var def: Dictionary = Items.WEAPONS[weapon]
 	if def["melee"] or reloading > 0.0:
 		return
-	if active_mag() >= int(def["mag"]):
+	if active_mag() >= Items.mag_of(held()):
 		return
 	if count(def["ammo"]) <= 0:
 		game.hud.message("Нет патронов", "warn")
@@ -624,8 +638,14 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		fx = Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	crouching = walk and Input.is_action_pressed("crouch") and not swimming
 	var moving := absf(fx) > 0.01 or absf(fz) > 0.01
-	var sprint := walk and Input.is_action_pressed("sprint") and moving and fz > 0.0 and stamina > 1.0 and not crouching
+	# прицеливание: ПКМ с огнестрелом (не во время перезарядки, плавания и на лестнице)
+	ads = (force_ads or (active and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))) and not bool(Items.WEAPONS[weapon]["melee"]) \
+		and reloading <= 0.0 and not swimming and not climbing
+	ads_k = move_toward(ads_k, 1.0 if ads else 0.0, dt / 0.18)
+	var sprint := walk and Input.is_action_pressed("sprint") and moving and fz > 0.0 and stamina > 1.0 and not crouching and not ads
 	var speed := 2.6 if swimming else (2.2 if crouching else (7.2 if sprint else 4.4))
+	if ads:
+		speed *= 0.6
 	if sprint:
 		stamina = maxf(0.0, stamina - dt * 16.0)
 	else:
@@ -738,7 +758,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if reloading > 0.0:
 		reloading -= dt
 		if reloading <= 0.0 and h != null:
-			var need: int = int(def["mag"]) - int(h.get("mag", 0))
+			var need: int = Items.mag_of(h) - int(h.get("mag", 0))
 			var n := mini(need, count(def["ammo"]))
 			take(def["ammo"], n)
 			h["mag"] = int(h.get("mag", 0)) + n
@@ -808,10 +828,126 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	var rl := -1.0
 	if reloading > 0.0 and not def["melee"]:
 		rl = 1.0 - reloading / maxf(0.05, reload_total)
+	vm.ads_k = ads_k
 	vm.animate(dt, moving, sprint, crouching, bob, rl)
 	fishing.tick(dt)
-	flashlight.visible = flash_on
-	flashlight.light_energy = 4.0 if flash_on else 0.0
+	_update_aim_view()
+	var lit := light_on()
+	flashlight.visible = lit
+	flashlight.light_energy = 4.0 if lit else 0.0
+	_update_laser(active and not sprint)
+
+## Фонарь светит, только если он есть: фонарик в руках или фонарь под стволом
+func can_flash() -> bool:
+	return weapon == "flashlight" or Items.has_att(held(), "att_flashlight")
+
+func light_on() -> bool:
+	return flash_on and alive and can_flash()
+
+## Поле зрения при прицеливании: пистолет и двустволка — чуть ближе, с коллиматором — ещё ближе, винтовка — оптика
+func ads_fov() -> float:
+	if weapon == "rifle":
+		return 24.0
+	if Items.has_att(held(), "att_holo"):
+		return 50.0
+	return 60.0 if weapon != "bow" else 64.0
+
+func _update_aim_view() -> void:
+	var k := ads_k * ads_k * (3.0 - 2.0 * ads_k)
+	camera.fov = lerpf(FOV, ads_fov(), k)
+	# винтовка: в конце прицеливания руки убираются, на экране — оптический прицел (Hud)
+	var sc := weapon == "rifle" and ads_k > 0.85 and alive
+	if sc != scoped:
+		scoped = sc
+		vm.visible = not sc
+
+## Лазерный целеуказатель: луч от модуля к точке, куда смотрит прицел, и красная точка на поверхности
+func _update_laser(show: bool) -> void:
+	var on := show and alive and not scoped and Items.has_att(held(), "att_laser") and reloading <= 0.0
+	if not on:
+		if laser_beam != null:
+			laser_beam.visible = false
+			laser_dot.visible = false
+		return
+	if laser_beam == null:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.0, 0.1, 0.06, 0.45)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		laser_beam = MeshInstance3D.new()
+		laser_beam.mesh = Models.box(Vector3(0.004, 0.004, 1.0))
+		laser_beam.material_override = m
+		laser_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		game.game3d.add_child(laser_beam)
+		var dm := StandardMaterial3D.new()
+		dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dm.albedo_color = Color(1.0, 0.12, 0.08)
+		dm.no_depth_test = false
+		laser_dot = MeshInstance3D.new()
+		laser_dot.mesh = Models.sphere(0.025, 8, 5)
+		laser_dot.material_override = dm
+		laser_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		game.game3d.add_child(laser_dot)
+	var o := eye_pos()
+	var fwd := forward()
+	var r: Dictionary = game._ray(o, o + fwd * 80.0, 1 | 2)
+	var end: Vector3 = r["position"] if not r.is_empty() else o + fwd * 80.0
+	var from: Vector3 = vm.node_global(vm.laser)
+	var d := end - from
+	var ln := d.length()
+	laser_dot.visible = not r.is_empty()
+	laser_dot.global_position = end - fwd * 0.02
+	laser_beam.visible = ln > 0.05
+	if ln > 0.05:
+		var lb := Basis.looking_at(d / ln, Vector3.UP if absf(d.y / ln) < 0.98 else Vector3.RIGHT)
+		lb.z = lb.z * ln
+		laser_beam.global_transform = Transform3D(lb, from + d * 0.5)
+
+## Поставить модуль из ячейки A[i] на оружие B[j]. Модуль с того же места возвращается в инвентарь.
+## Возвращает текст ошибки ("" — получилось)
+func attach(A: Array, i: int, B: Array, j: int) -> String:
+	var a = A[i]
+	var gs = B[j]
+	if a == null or gs == null:
+		return "Нечего ставить"
+	var aid := String(a["id"])
+	if not Items.can_attach(String(gs["id"]), aid):
+		return "«%s» не подходит к оружию «%s»" % [Items.item_name(aid), Items.item_name(String(gs["id"]))]
+	var slot := String(Items.ATTACH[aid]["slot"])
+	var att: Dictionary = Items.att_of(gs).duplicate()
+	var old := String(att.get(slot, ""))
+	if old == aid:
+		return "Этот модуль уже стоит"
+	att[slot] = aid
+	gs["att"] = att
+	a["n"] = int(a["n"]) - 1
+	if int(a["n"]) <= 0:
+		A[i] = null
+	if old != "":
+		give(old, 1, true)
+	changed()
+	return ""
+
+## Снять модуль с места slot с оружия B[j] обратно в инвентарь (лишние патроны увеличенного магазина — тоже)
+func detach(B: Array, j: int, slot: String) -> void:
+	var gs = B[j]
+	if gs == null or not Items.att_of(gs).has(slot):
+		return
+	var att: Dictionary = Items.att_of(gs).duplicate()
+	var aid := String(att[slot])
+	att.erase(slot)
+	if att.is_empty():
+		gs.erase("att")
+	else:
+		gs["att"] = att
+	if aid == "att_extmag" and gs.has("mag"):
+		var extra := int(gs["mag"]) - Items.mag_of(gs)
+		if extra > 0:
+			gs["mag"] = int(gs["mag"]) - extra
+			give(String(Items.WEAPONS[String(gs["id"])]["ammo"]), extra, true)
+	give(aid, 1, true)
+	changed()
 
 ## Убрать один предмет из выбранной ячейки пояса (после установки постройки)
 func s_take_held() -> void:
@@ -854,7 +990,8 @@ func _update_ghost(show: bool, kind: String) -> void:
 		(mi as MeshInstance3D).material_override = mat
 
 func look(rel: Vector2, sens: float) -> void:
-	var s := 0.0022 * sens
+	# при прицеливании (меньше поле зрения) мышь медленнее — чтобы прицел не прыгал
+	var s := 0.0022 * sens * (camera.fov / FOV if camera != null else 1.0)
 	yaw -= rel.x * s
 	pitch = clampf(pitch - rel.y * s, -1.5, 1.5)
 	vm.add_look(rel * sens)

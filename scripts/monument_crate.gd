@@ -4,8 +4,8 @@ extends Node3D
 ## Контейнер с лутом в сцене монумента (scenes/monuments/<тип>.tscn, узел Crates).
 ## Двигайте и поворачивайте его в редакторе; Ctrl+D — ещё один такой же. Вид выбирается в инспекторе.
 
-## Вид контейнера: бочка < ящик < сундук < военный ящик (чем дороже, тем лучше лут)
-@export_enum("barrel", "wood", "chest", "military") var kind: String = "wood":
+## Вид контейнера: бочка < ящик < сундук < военный ящик < запертый (elite); case_* — кейсы с ключ-картами
+@export_enum("barrel", "wood", "chest", "military", "elite", "case_green", "case_blue", "case_red") var kind: String = "wood":
 	set(v):
 		kind = v
 		_rebuild()

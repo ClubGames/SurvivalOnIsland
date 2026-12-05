@@ -61,6 +61,7 @@ const ITEMS := {
 	"stone_pickaxe": {"name": "Каменная кирка", "icon": "⛏", "desc": "Добывает камень и руду вдвое быстрее булыжника.", "weapon": true, "tool": true, "price": 12.0},
 	"hatchet": {"name": "Топор", "icon": "⚒", "desc": "Металлический топор — лучший инструмент для дерева.", "weapon": true, "tool": true, "price": 40.0},
 	"pickaxe": {"name": "Кирка", "icon": "⛏", "desc": "Металлическая кирка — лучший инструмент для руды.", "weapon": true, "tool": true, "price": 40.0},
+	"flashlight": {"name": "Фонарик", "icon": "✧", "desc": "Возьмите в руки и нажмите F — светит далеко и ярко, в отличие от факела не гаснет и не изнашивается от света. Ударить им тоже можно, но слабо.", "weapon": true, "price": 20.0},
 	"torch": {"name": "Факел", "icon": "¡", "desc": "Освещает путь ночью. Волки не подходят к человеку с горящим факелом, а удар факелом поджигает зомби.", "weapon": true, "price": 3.0},
 	"club": {"name": "Дубина", "icon": "╱", "desc": "Палка с ржавыми гвоздями.", "weapon": true, "price": 15.0},
 	"machete": {"name": "Мачете", "icon": "⟋", "desc": "Быстрое и смертоносное.", "weapon": true, "price": 45.0},
@@ -69,6 +70,12 @@ const ITEMS := {
 	"pistol": {"name": "Самодельный пистолет", "icon": "⌐", "desc": "Ненадёжный, но стреляет.", "weapon": true, "price": 90.0},
 	"shotgun": {"name": "Двустволка", "icon": "═", "desc": "Разносит всё вблизи.", "weapon": true, "price": 170.0},
 	"rifle": {"name": "Винтовка", "icon": "━", "desc": "Точная и дальнобойная.", "weapon": true, "price": 280.0},
+	# --- модули для оружия (0.14): перетащите модуль на оружие в инвентаре, снять — в карточке оружия ---
+	"att_silencer": {"name": "Глушитель", "icon": "⊏", "desc": "На дуло пистолета или винтовки. Выстрел тихий: нет вспышки, и банды с охраной не слышат стрельбу издалека.", "att": true, "price": 60.0},
+	"att_laser": {"name": "Лазерный целеуказатель", "icon": "⌁", "desc": "Под ствол пистолета, двустволки или винтовки. Красная точка показывает, куда летит пуля; разброс при стрельбе от бедра меньше на 40%.", "att": true, "price": 45.0},
+	"att_flashlight": {"name": "Оружейный фонарь", "icon": "✧", "desc": "Под ствол пистолета, двустволки или винтовки. F — включить свет, не убирая оружие.", "att": true, "price": 30.0},
+	"att_holo": {"name": "Голографический прицел", "icon": "◎", "desc": "На пистолет или двустволку. С ним при прицеливании (ПКМ) картинка ближе, а разброс меньше.", "att": true, "price": 70.0},
+	"att_extmag": {"name": "Увеличенный магазин", "icon": "▮", "desc": "Для пистолета и винтовки: в магазин входит в полтора раза больше патронов.", "att": true, "price": 50.0},
 	# --- строительство ---
 	"fishing_rod": {"name": "Удочка", "icon": "⌇", "desc": "ЛКМ, глядя на воду, — забросить. Когда поплавок уйдёт под воду, жмите ЛКМ ещё раз, чтобы подсечь. В глубокой воде, на рассвете и на закате клюёт чаще.", "rod": true, "price": 12.0},
 	"building_plan": {"name": "План строительства", "icon": "▦", "desc": "Чертёж дома: фундаменты, стены, проёмы, перекрытия и лестницы. Детали ставятся из соломы за дерево.", "build": true, "price": 2.0},
@@ -98,6 +105,7 @@ const WEAPONS := {
 	"pickaxe": {"name": "Кирка", "melee": true, "damage": 22.0, "range": 2.4, "rate": 0.85, "gather": {"wood": 8, "ore": 45}},
 	"club": {"name": "Дубина", "melee": true, "damage": 21.0, "range": 2.5, "rate": 0.65, "gather": {"wood": 4, "ore": 2}},
 	"machete": {"name": "Мачете", "melee": true, "damage": 29.0, "range": 2.5, "rate": 0.5, "gather": {"wood": 10, "ore": 2}},
+	"flashlight": {"name": "Фонарик", "melee": true, "damage": 10.0, "range": 2.2, "rate": 0.6},
 	"torch": {"name": "Факел", "melee": true, "damage": 12.0, "range": 2.3, "rate": 0.7, "fire": 3.5},
 	"hammer": {"name": "Киянка", "melee": true, "damage": 9.0, "range": 2.4, "rate": 0.55},
 	"sword": {"name": "Самодельный меч", "melee": true, "damage": 52.0, "range": 2.8, "rate": 0.8, "gather": {"wood": 10, "ore": 2}},
@@ -112,7 +120,7 @@ const WEAPONS := {
 ## одежда — сколько урона она поглотила. На нуле вещь ломается. Чинят у верстака.
 const DURABILITY := {
 	"rock": 90, "stone_hatchet": 160, "stone_pickaxe": 160, "hatchet": 360, "pickaxe": 360, "hammer": 400,
-	"torch": 480, "club": 150, "machete": 260, "sword": 320, "bow": 180, "pistol": 220, "shotgun": 140, "rifle": 200,
+	"torch": 480, "flashlight": 300, "club": 150, "machete": 260, "sword": 320, "bow": 180, "pistol": 220, "shotgun": 140, "rifle": 200,
 	"fishing_rod": 80,
 	"burlap_hood": 100, "burlap_shirt": 100, "burlap_pants": 100, "hide_vest": 220, "wood_armor": 250, "helmet": 300, "armor": 400,
 }
@@ -135,13 +143,49 @@ static func dur_frac(s) -> float:
 		return -1.0
 	return clampf(dur_of(s) / max_dur(String(s["id"])), 0.0, 1.0)
 
+## Модули для оружия: slot — место на оружии (на каждое место — один модуль), guns — на что встают.
+## В слоте оружия модули лежат в поле att: {место: id модуля}
+const ATTACH := {
+	"att_silencer": {"slot": "muzzle", "guns": ["pistol", "rifle"]},
+	"att_laser": {"slot": "under", "guns": ["pistol", "shotgun", "rifle"]},
+	"att_flashlight": {"slot": "under", "guns": ["pistol", "shotgun", "rifle"]},
+	"att_holo": {"slot": "sight", "guns": ["pistol", "shotgun"]},
+	"att_extmag": {"slot": "mag", "guns": ["pistol", "rifle"]},
+}
+const ATT_SLOT_NAMES := {"muzzle": "Дуло", "under": "Под стволом", "sight": "Прицел", "mag": "Магазин"}
+
+static func is_att(id: String) -> bool:
+	return ATTACH.has(id)
+
+static func can_attach(gun: String, att: String) -> bool:
+	return ATTACH.has(att) and (ATTACH[att]["guns"] as Array).has(gun)
+
+## Модули на оружии в слоте s: {место: id}
+static func att_of(s) -> Dictionary:
+	if s == null or not (s is Dictionary) or not s.has("att"):
+		return {}
+	return s["att"]
+
+static func has_att(s, att: String) -> bool:
+	return att_of(s).values().has(att)
+
+## Вместимость магазина с учётом увеличенного магазина
+static func mag_of(s) -> int:
+	if s == null or not WEAPONS.has(String(s["id"])) or WEAPONS[String(s["id"])]["melee"]:
+		return 0
+	var m := int(WEAPONS[String(s["id"])]["mag"])
+	if has_att(s, "att_extmag"):
+		m = int(ceil(m * 1.5))
+	return m
+
 const TABLES := {
 	"common": [["bandage", 10, 1, 2], ["canned", 10, 1, 2], ["water", 10, 1, 2], ["rope", 6, 1, 2], ["gears", 4, 1, 1],
 		["ammo_pistol", 6, 4, 10], ["ammo_shell", 3, 2, 5], ["club", 2, 1, 1], ["berries", 4, 2, 4], ["cloth", 8, 5, 15],
-		["metal_frag", 8, 10, 30], ["pipe", 3, 1, 1], ["spring", 3, 1, 1], ["wood", 5, 30, 80], ["stone_hatchet", 1, 1, 1], ["burlap_shirt", 2, 1, 1]],
+		["metal_frag", 8, 10, 30], ["pipe", 3, 1, 1], ["spring", 3, 1, 1], ["wood", 5, 30, 80], ["stone_hatchet", 1, 1, 1], ["burlap_shirt", 2, 1, 1], ["flashlight", 3, 1, 1]],
 	"rare": [["medkit", 8, 1, 1], ["ammo_pistol", 10, 8, 16], ["ammo_shell", 8, 4, 8], ["ammo_rifle", 6, 4, 10],
 		["machete", 4, 1, 1], ["pistol", 4, 1, 1], ["shotgun", 2, 1, 1], ["rifle", 1, 1, 1], ["watch", 4, 1, 1], ["armor", 2, 1, 1],
-		["pipe", 6, 1, 2], ["spring", 6, 1, 2], ["gears", 5, 1, 2], ["metal_frag", 8, 30, 70], ["gunpowder", 5, 10, 30], ["helmet", 2, 1, 1]],
+		["pipe", 6, 1, 2], ["spring", 6, 1, 2], ["gears", 5, 1, 2], ["metal_frag", 8, 30, 70], ["gunpowder", 5, 10, 30], ["helmet", 2, 1, 1],
+		["att_flashlight", 3, 1, 1], ["att_laser", 2, 1, 1], ["att_extmag", 2, 1, 1], ["att_silencer", 1, 1, 1], ["att_holo", 1, 1, 1]],
 	# бочки: всякая мелочь
 	"junk": [["cloth", 12, 3, 10], ["wood", 10, 20, 50], ["metal_frag", 10, 5, 15], ["rope", 6, 1, 1], ["water", 8, 1, 1],
 		["canned", 5, 1, 1], ["berries", 5, 2, 3], ["bandage", 5, 1, 1], ["ammo_pistol", 3, 2, 5], ["spring", 1, 1, 1], ["gears", 1, 1, 1]],
@@ -155,7 +199,8 @@ const TABLES := {
 const SHOPS := {
 	"weapons": {"title": "Оружейник", "greet": "Железо не врёт, друг. Компоненты есть?",
 		"stock": [["club", 1], ["machete", 1], ["sword", 1], ["bow", 1], ["arrow", 10], ["pistol", 1], ["shotgun", 1], ["rifle", 1], ["ammo_pistol", 10], ["ammo_shell", 6], ["ammo_rifle", 5], ["armor", 1],
-			["metal_frag", 25], ["pipe", 1], ["spring", 1], ["gunpowder", 10], ["hatchet", 1], ["pickaxe", 1]]},
+			["metal_frag", 25], ["pipe", 1], ["spring", 1], ["gunpowder", 10], ["hatchet", 1], ["pickaxe", 1],
+			["flashlight", 1], ["att_flashlight", 1], ["att_laser", 1], ["att_holo", 1], ["att_extmag", 1]]},
 	"medic": {"title": "Знахарка", "greet": "Опять ранен? Садись, подлатаем.",
 		"stock": [["bandage", 1], ["medkit", 1], ["water", 1], ["cloth", 20]]},
 	"food": {"title": "Рыбак", "greet": "Свежий улов! Ну... почти свежий.",
@@ -222,6 +267,8 @@ static func roll_loot(kind: String) -> Dictionary:
 			add.call([["rifle", "shotgun", "armor", "helmet", "pistol"][randi() % 5], 1])
 			add.call([["ammo_rifle", "ammo_shell", "ammo_pistol"][randi() % 3], randi_range(10, 20)])
 			add.call(["medkit", randi_range(1, 2)])
+			if randf() < 0.6:
+				add.call([ATTACH.keys()[randi() % ATTACH.size()], 1])
 			for i in 2:
 				add.call(_roll_table(TABLES["rare"]))
 		"boss":
