@@ -38,6 +38,8 @@ ORDER = [
     "bow", "arrow", "sword",
     # животные, рыбалка, костёр
     "raw_fish", "raw_meat", "cooked_meat", "hide", "fishing_rod", "campfire", "hide_vest", "quiver",
+    # факел и часы
+    "torch", "wristwatch",
 ]
 
 

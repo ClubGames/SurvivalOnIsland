@@ -71,6 +71,36 @@ static func weapon(id: String) -> Node3D:
 			_mi(cyl(0.026, 0.026, 0.06, 10), steel, Vector3(0, 0.4, -0.07), r90, g)
 			for sx in [-0.011, 0.011]:
 				_mi(box(Vector3(0.012, 0.022, 0.085)), metal, Vector3(sx, 0.392, 0.07), Vector3(-0.35, 0, 0), g)
+		"torch":
+			# факел: палка, обмотка из ткани сверху, пламя (светится само) и свет "Light"
+			_mi(cyl(0.017, 0.021, 0.55, 8), dark_wood, Vector3(0, 0.17, 0), Vector3.ZERO, g)
+			var rag := Tex.mat("cloth", Color(0.32, 0.24, 0.16), false, 4.0)
+			_mi(cyl(0.033, 0.028, 0.11, 9), rag, Vector3(0, 0.45, 0), Vector3.ZERO, g)
+			_mi(cyl(0.035, 0.035, 0.018, 9), rope, Vector3(0, 0.41, 0), Vector3.ZERO, g)
+			var flame := Node3D.new()
+			flame.name = "Flame"
+			flame.position = Vector3(0, 0.5, 0)
+			g.add_child(flame)
+			var fo := StandardMaterial3D.new()
+			fo.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			fo.albedo_color = Color(1.0, 0.45, 0.08)
+			fo.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			fo.albedo_color.a = 0.85
+			var fi := StandardMaterial3D.new()
+			fi.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			fi.albedo_color = Color(1.0, 0.86, 0.4)
+			_mi(cyl(0.0, 0.04, 0.14, 8), fo, Vector3(0, 0.06, 0), Vector3.ZERO, flame)
+			_mi(cyl(0.0, 0.024, 0.09, 7), fi, Vector3(0, 0.035, 0), Vector3.ZERO, flame)
+			_mi(sphere(0.036, 8, 5), fo, Vector3(0, 0.0, 0), Vector3.ZERO, flame)
+			var lt := OmniLight3D.new()
+			lt.name = "Light"
+			lt.position = Vector3(0, 0.62, 0)
+			lt.light_color = Color(1.0, 0.62, 0.3)
+			lt.light_energy = 1.6
+			lt.omni_range = 11.0
+			lt.omni_attenuation = 1.3
+			lt.shadow_enabled = false
+			g.add_child(lt)
 		"club":
 			_mi(cyl(0.046, 0.022, 0.68, 10), dark_wood, Vector3(0, 0.27, 0), Vector3.ZERO, g)
 			_mi(cyl(0.027, 0.027, 0.17, 10), wrap, Vector3(0, -0.005, 0), Vector3.ZERO, g)
@@ -378,6 +408,12 @@ static func held_item(id: String) -> Node3D:
 			_mi(cyl(0.032, 0.032, 0.012, 16), gold, Vector3.ZERO, Vector3(0.5, 0, 0), m)
 			_mi(cyl(0.027, 0.027, 0.014, 16), Tex.color_mat(Color(0.96, 0.94, 0.88)), Vector3.ZERO, Vector3(0.5, 0, 0), m)
 			_mi(box(Vector3(0.022, 0.004, 0.12)), Tex.color_mat(Color(0.35, 0.22, 0.12)), Vector3(0, -0.01, 0.0), Vector3(0.5, 0, 0), m)
+		"wristwatch":
+			var steel_w := Tex.color_mat(Color(0.78, 0.8, 0.83), {"metallic": 0.8, "roughness": 0.3})
+			_mi(cyl(0.03, 0.03, 0.012, 16), steel_w, Vector3.ZERO, Vector3(0.5, 0, 0), m)
+			_mi(cyl(0.025, 0.025, 0.014, 16), Tex.color_mat(Color(0.96, 0.95, 0.9)), Vector3.ZERO, Vector3(0.5, 0, 0), m)
+			_mi(box(Vector3(0.002, 0.003, 0.018)), Tex.color_mat(Color(0.1, 0.1, 0.1)), Vector3(0, 0.0045, -0.006), Vector3(0.5, 0, 0), m)
+			_mi(box(Vector3(0.024, 0.004, 0.13)), Tex.mat("cloth", Color(0.45, 0.28, 0.15), false, 4.0), Vector3(0, -0.01, 0.0), Vector3(0.5, 0, 0), m)
 		"helmet":
 			var hs := SphereMesh.new()
 			hs.radius = 0.07

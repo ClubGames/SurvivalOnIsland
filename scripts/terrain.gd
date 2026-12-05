@@ -200,6 +200,7 @@ func build(parent: Node3D) -> void:
 	parent.add_child(mi)
 
 	var body := StaticBody3D.new()
+	body.set_meta("terrain", true)
 	body.name = "TerrainBody"
 	body.collision_layer = 1
 	body.collision_mask = 0

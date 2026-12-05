@@ -541,6 +541,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	player.yaw = atan2(-(float(wreck["x"]) - sp.x), -(float(wreck["z"]) - sp.z))
 	if not loading:
 		player.give("rock", 1, true)
+		player.give("torch", 1, true)
 		player.give("bandage", 1, true)
 		player.give("water", 1, true)
 		player.sel = 0
@@ -722,7 +723,13 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	var silent := bool(def.get("silent", false))
 	if not silent:
 		fx.flash(muzzle)
-	sfx.play(id)
+	sfx.play(id, 1.0, 0.04)
+	# механика после выстрела: затвор винтовки, гильза на землю
+	if id == "rifle":
+		sfx.play_later("bolt", 0.42, 0.8)
+		sfx.play_later("shell", 0.85, 0.45)
+	elif id == "pistol":
+		sfx.play_later("shell", 0.35, 0.4)
 	var spread: float = def["spread"] * (2.2 if player.speed_now > 5.0 else (1.4 if player.speed_now > 0.0 else 1.0)) * (0.6 if player.crouching else 1.0)
 	var any_hit := false
 	var head := false
@@ -790,10 +797,14 @@ func player_melee(def: Dictionary) -> void:
 			continue
 		if (dx * fwd.x + dz * fwd.z) / maxf(d, 0.001) < 0.55:
 			continue
+		if blocked_view(player.eye_pos(), a.chest_pos(), a):
+			continue
 		best = a
 		bd = d
 	if best:
 		damage_actor(best, def["damage"] * randf_range(0.9, 1.1), player, fwd)
+		if float(def.get("fire", 0.0)) > 0.0 and best is Zombie and net.mode != "client":
+			(best as Zombie).ignite(float(def["fire"]))
 		player.vm.hit_kick(1.0)
 		sfx.play("hit")
 		hud.hit_marker(false)
@@ -1161,6 +1172,7 @@ func _revive(pos: Vector3) -> void:
 	player.death_cause = ""
 	player.shore_d = 0.0
 	player.give("rock", 1, true)
+	player.give("torch", 1, true)
 	player.give("bandage", 1, true)
 	player.sel = 0
 	player.changed()
@@ -1206,16 +1218,40 @@ func find_interact():
 		if (it["type"] == "bush" or it["type"] == "plant" or it["type"] == "collect") and not it["has"]:
 			continue
 		var s := _score(p, eye, fwd, 2.6)
-		if s > bs:
+		if s > bs and not blocked_view(eye, p, it.get("node")):
 			bs = s
 			best = it
 	for a in actors:
 		if is_instance_valid(a) and a.alive and not a.removed and a.is_interactable() and a.dist_to(eye) < 4.0:
 			var s := _score(a.chest_pos(), eye, fwd, 3.0)
-			if s > bs:
+			if s > bs and not blocked_view(eye, a.chest_pos(), a):
 				bs = s
 				best = a
 	return best
+
+## Есть ли между глазом и точкой стена: сквозь постройки (и стены монументов) нельзя бить,
+## подбирать и открывать. Свой коллайдер цели не считается; у построек допуск 10 см, у прочего — 60 см
+## (ящик или куст ловят луч чуть раньше своей середины).
+func blocked_view(eye: Vector3, p: Vector3, target = null) -> bool:
+	var d := eye.distance_to(p)
+	if d < 0.3:
+		return false
+	var r := _ray(eye, p, 1)
+	if r.is_empty():
+		return false
+	var col = r["collider"]
+	var hd := eye.distance_to(r["position"])
+	if col is Node and target is Node and is_instance_valid(target):
+		var n: Node = col
+		for i in 4:
+			if n == null:
+				break
+			if n == target or (target as Node).is_ancestor_of(n):
+				return false
+			n = n.get_parent()
+	if col is Node and (col as Node).has_meta("build"):
+		return hd < d - 0.1
+	return hd < d - 0.6
 
 func _score(p: Vector3, eye: Vector3, fwd: Vector3, max_d: float) -> float:
 	var d := p.distance_to(eye)
@@ -1440,9 +1476,34 @@ func _tick_npc_doors() -> void:
 		if String(b["lock"]) == "":
 			Building.apply_op(self, b, "toggle", "", "")
 
-## Урон постройке от NPC (хозяин)
-func damage_build(b: Dictionary, amount: float) -> void:
-	Building.apply_op(self, b, "damage", amount * Building.armor_of(b), "")
+## Урон постройке от мертвецов (хозяин). Своя таблица осады (Building.SIEGE): дерево держит обычных
+## зомби почти всю ночь, камень ломает только громила. Звук удара по материалу, треск на последних
+## трети прочности и предупреждение хозяину дома.
+var _siege_msg_t := 0.0
+func damage_build(b: Dictionary, amount: float, brute: bool = false) -> void:
+	if b.get("removed", false):
+		return
+	var k := Building.siege_k(b) * (Building.BRUTE_SIEGE if brute else 1.0)
+	var mx := Building.max_hp(String(b["piece"]), String(b["tier"]))
+	var before := float(b["hp"])
+	var pos: Vector3 = b.get("pos", b["base"])
+	var stone := Building.is_stone_like(b)
+	sound_at("hit_stone" if stone else "hit_wood", pos, 0.06, 1.0 if brute else 0.7)
+	fx_net("dirt", [pos + Vector3(0, 0.8, 0), 6 if brute else 3])
+	Building.apply_op(self, b, "damage", amount * k, "")
+	if b.get("removed", false):
+		return
+	var after := float(b["hp"])
+	if after < mx * 0.35 and before >= mx * 0.35:
+		sound_at("crack", pos, 0.05)
+	if elapsed > _siege_msg_t and nearest_player_dist(pos) < 90.0:
+		_siege_msg_t = elapsed + 25.0
+		var who := "Громила ломает" if brute else "Мертвецы ломают"
+		var txt := "%s постройку: %s (%s), прочность %d%%" % [who, Building.piece_name(b), Building.tier_name(String(b["tier"])) if String(b["piece"]) != "door" else "дверь", int(100.0 * after / mx)]
+		if net.mode == "host":
+			net.announce(txt, "warn")
+		else:
+			hud.message(txt, "warn")
 
 ## Постройка между NPC и его целью (зомби ломают стены)
 func build_in_way(a: Actor, target: Vector3) -> Dictionary:
@@ -1730,6 +1791,14 @@ func _tick_after() -> void:
 		if cb.is_valid():
 			cb.call()
 
+var _brute_msg_t := 0.0
+func brute_count() -> int:
+	var n := 0
+	for a in actors:
+		if a is Zombie and a.alive and a.brute:
+			n += 1
+	return n
+
 func spawn_zombie() -> bool:
 	var around = random_player()
 	if around == null:
@@ -1751,6 +1820,13 @@ func spawn_zombie() -> bool:
 			continue
 		var zb := Zombie.new()
 		zb.setup_zombie(self, Vector3(x, hh, z), day)
+		# с 3-й ночи среди мертвецов попадается громила (один, с 8-й ночи — до двух)
+		if day >= 3 and randf() < 0.1 + minf(0.1, float(day) * 0.01) and brute_count() < (1 if day < 8 else 2):
+			zb.make_brute()
+			if elapsed > _brute_msg_t:
+				_brute_msg_t = elapsed + 200.0
+				hud.message("Среди мертвецов громила — он ломает даже каменные стены!", "warn")
+				sound_at("growl", zb.position, 0.02, 0.9)
 		actors.append(zb)
 		return true
 	return false
@@ -1849,6 +1925,16 @@ func director(dt: float) -> void:
 				remove_interactable(it)
 	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
 
+## Где сейчас горят факелы в руках у игроков (волки боятся их, как костра)
+func torch_points() -> Array:
+	var out: Array = []
+	if player != null and player.alive and player.weapon == "torch":
+		out.append(player.position)
+	for pp in net.puppet_list():
+		if pp.alive and String(pp.weapon_id) == "torch":
+			out.append(pp.position)
+	return out
+
 func update_fires() -> void:
 	var pp := player.position
 	var near := []
@@ -1936,6 +2022,14 @@ func update(dt: float, input_active: bool) -> void:
 		hud.set_target("")
 	hud.update_hud(dt)
 	sfx.set_sea(maxf(0.0, 1.0 - maxf(0.0, world.h(pp.x, pp.z)) / 10.0))
+	sfx.set_daylight(sky.daylight)
+	# треск огня: факел в руке или ближайший костёр/печь
+	var fire_prox := 0.55 if player.alive and player.weapon == "torch" else 0.0
+	for f in world.fires:
+		var fd: float = (f as Vector3).distance_to(pp)
+		if fd < 12.0:
+			fire_prox = maxf(fire_prox, 1.0 - fd / 12.0)
+	sfx.set_fire(fire_prox)
 
 const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец", "guard": "Стражник",
 	"deer": "Олень", "boar": "Кабан", "wolf": "Волк"}
@@ -2106,7 +2200,8 @@ func _vm_shots() -> void:
 	var specs := [["club", "", 0.0], ["club", "swing", 0.3], ["stone_hatchet", "swing", 0.47], ["pickaxe", "", 0.0], ["machete", "swing", 0.6],
 		["rock", "smash", 0.46], ["fists", "punch", 0.42], ["pistol", "", 0.0], ["shotgun", "", 0.0], ["rifle", "reload", 0.5], ["water", "", 0.0], ["medkit", "use", 0.5], ["furnace", "", 0.0],
 		["sword", "", 0.0], ["sword", "swing", 0.45], ["bow", "", 0.0], ["arrow", "", 0.0],
-		["fishing_rod", "", 0.0], ["raw_meat", "", 0.0], ["quiver", "", 0.0], ["campfire", "", 0.0]]
+		["fishing_rod", "", 0.0], ["raw_meat", "", 0.0], ["quiver", "", 0.0], ["campfire", "", 0.0],
+		["torch", "", 0.0], ["torch", "swing", 0.45], ["wristwatch", "", 0.0], ["hatchet", "", 0.0]]
 	var n := 11
 	for sp in specs:
 		var id: String = sp[0]
@@ -2129,6 +2224,158 @@ func _vm_shots() -> void:
 		player.reloading = 0.0
 		n += 1
 	player.hp = 100.0
+
+## v0.9: факел и часы, звуки из файлов, дуло там, где его видно, осада, стены не пропускают удары и подбор
+func _test_v9() -> bool:
+	var errs: Array = []
+	_revive(player.position)
+	player.alive = true
+	player.hp = 100000.0
+	hud.close_panel(true)
+	for i in player.main.size():
+		player.main[i] = null
+	for i in player.belt.size():
+		player.belt[i] = null
+	player.changed()
+	# 1. предметы, рецепты, иконки
+	for id in ["torch", "wristwatch"]:
+		if not Items.ITEMS.has(id) or not Crafting.RECIPES.has(id) or not Icons.has(id):
+			errs.append("нет предмета/рецепта/иконки: " + id)
+	if int(Crafting.RECIPES["wristwatch"]["wb"]) != 1 or int(Crafting.RECIPES["torch"]["wb"]) != 0:
+		errs.append("часы — с верстака 1, факел — без верстака")
+	# 2. часы: без них время только на глаз
+	var t_no := Hud.clock_text(player, 3, 13.5)
+	player.give("wristwatch", 1, true)
+	var t_yes := Hud.clock_text(player, 3, 13.5)
+	if t_no.find(":") >= 0 or t_yes.find("13:30") < 0:
+		errs.append("часы: без часов «%s», с часами «%s»" % [t_no, t_yes])
+	if hud.get("scrap_lbl") != null:
+		errs.append("счётчик компонентов остался на экране")
+	# 3. звуки из файлов
+	_log("звуков из файлов: %d" % sfx.file_count())
+	if sfx.file_count() < 50:
+		errs.append("загружено мало звуков: %d" % sfx.file_count())
+	# 4. факел: в руке, свет, волки боятся
+	player.give("torch", 1, true)
+	player.set_weapon("torch")
+	await _frames(2)
+	if player.weapon != "torch" or player.vm.item == null or player.vm.item.get_node_or_null("Light") == null:
+		errs.append("факел не в руке или без света")
+	if torch_points().size() != 1:
+		errs.append("факел не считается огнём для волков")
+	# 5. дуло: нарисованная точка и точка трассера совпадают на экране, ствол смотрит в прицел
+	player.give("rifle", 1, true)
+	player.set_weapon("rifle")
+	await _frames(2)
+	player.vm.draw_t = 0.0
+	player.vm.recoil = 0.0
+	await _frames(3)
+	var cam: Camera3D = player.camera
+	var inv := cam.global_transform.affine_inverse()
+	if player.vm.muzzle == null:
+		errs.append("у винтовки нет дула")
+	else:
+		var loc: Vector3 = inv * player.vm.muzzle.global_position
+		var ndc_vm := Vector2(loc.x, loc.y) / (-loc.z) / tan(deg_to_rad(ViewModel.VM_FOV * 0.5))
+		var q: Vector3 = inv * player.muzzle_world()
+		var ndc_cam := Vector2(q.x, q.y) / (-q.z) / tan(deg_to_rad(cam.fov * 0.5))
+		var bd: Vector3 = inv.basis * (-player.vm.muzzle.global_transform.basis.z)
+		var vanish := Vector2(bd.x, bd.y) / maxf(0.001, -bd.z)
+		_log("дуло: на экране %s / %s, ствол смотрит в %s" % [str(ndc_vm), str(ndc_cam), str(vanish)])
+		if ndc_vm.distance_to(ndc_cam) > 0.002:
+			errs.append("трассер вылетает не из нарисованного дула: %s vs %s" % [str(ndc_vm), str(ndc_cam)])
+		if vanish.length() > 0.06:
+			errs.append("ствол смотрит мимо прицела: %s" % str(vanish))
+	# 6. стена: сквозь неё нельзя открыть ящик и ударить зомби
+	var spot := _flat_spot(Vector3(-150, 0, 150), 320.0)
+	if spot == Vector3.INF:
+		errs.append("нет места для проверки стен")
+	else:
+		var p := Vector3(spot.x, 0, spot.z)
+		p.y = Building._ground_top(self, p, 0.0)
+		player.give("wood", 2000, true)
+		_bcheck(errs, "foundation", p, 0.0)
+		await get_tree().physics_frame
+		_bcheck(errs, "wall", p + Vector3(0, 0, -1.5), 0.0)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var wall := _build_at(p + Vector3(0, 0, -1.5), "wall")
+		var bz := p.z - 2.5
+		var box := spawn_deploy_local("box", Vector3(p.x, world.h(p.x, bz), bz), 0.0)
+		player.velocity = Vector3.ZERO
+		player.position = p + Vector3(0, 0.1, -0.7)
+		await get_tree().physics_frame
+		_look_at((box["pos"] as Vector3))
+		await _frames(2)
+		var eye := player.eye_pos()
+		if not blocked_view(eye, box["pos"], box["node"]):
+			errs.append("стена не закрывает ящик")
+		var seen = find_interact()
+		if seen is Dictionary and is_same(seen, box):
+			errs.append("ящик открывается сквозь стену")
+		var z := Zombie.new()
+		z.setup_zombie(self, Vector3(p.x, world.h(p.x, p.z - 2.2), p.z - 2.2), day)
+		z.state = "hunt"
+		z.y_offset = 0.0
+		z.collision_layer = 2
+		actors.append(z)
+		_look_at(z.chest_pos())
+		var zhp := z.hp
+		player_melee(Items.WEAPONS["torch"])
+		if z.hp < zhp:
+			errs.append("удар прошёл сквозь стену")
+		# без стены — и ящик, и удар (факел поджигает)
+		if not wall.is_empty():
+			build_op(wall, "demolish", "")
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		_look_at((box["pos"] as Vector3))
+		if blocked_view(player.eye_pos(), box["pos"], box["node"]):
+			errs.append("без стены ящик всё равно закрыт")
+		_look_at(z.chest_pos())
+		player_melee(Items.WEAPONS["torch"])
+		if z.hp >= zhp or z.fire_t <= 0.0:
+			errs.append("факел не ударил/не поджёг зомби: %.0f → %.0f, огонь %.1f" % [zhp, z.hp, z.fire_t])
+		# громила
+		var z2 := Zombie.new()
+		z2.setup_zombie(self, Vector3(p.x + 3.0, world.h(p.x + 3.0, p.z - 4.0), p.z - 4.0), day)
+		var hp1 := z2.max_hp
+		z2.make_brute()
+		if absf(z2.max_hp - hp1 * 3.2) > 0.1 or not z2.brute:
+			errs.append("громила: %.0f → %.0f" % [hp1, z2.max_hp])
+		actors.append(z2)
+		# кадры: ночь, факел, громила рядом с обычным мертвецом
+		z.fire_t = 0.0
+		z2.state = "hunt"
+		z2.y_offset = 0.0
+		var keep_h := hour
+		hour = 23.0
+		player.set_weapon("torch")
+		player.position = p + Vector3(1.2, 0.1, 2.5)
+		_look_at(p + Vector3(1.5, 1.0, -4.0))
+		await _frames(25)
+		await _shot("43_torch_night")
+		hour = 12.0
+		player.vm.visible = false
+		_look_at(z2.chest_pos())
+		await _frames(12)
+		await _shot("44_brute")
+		player.vm.visible = true
+		hour = keep_h
+		for zz in [z, z2]:
+			if is_instance_valid(zz):
+				zz.remove()
+		actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+		remove_deploy(box)
+		var f := _build_at(p, "foundation")
+		if not f.is_empty():
+			build_op(f, "demolish", "")
+	player.hp = 100.0
+	if errs.is_empty():
+		_log("v0.9 (факел, часы, звук, дуло, стены): OK")
+		return true
+	_log("V9 ошибки: " + "; ".join(errs))
+	return false
 
 ## Скриншоты добычи: падающее дерево и мелочь на земле
 ## Скриншоты монументов с высоты под углом (+ деревня рыбаков со стороны моря и ночью)
@@ -3430,11 +3677,19 @@ func _test_building() -> bool:
 	Building.melee_hit(self, w_back, Items.WEAPONS["hammer"], "hammer", (w_back["base"] as Vector3) + Vector3(0, 1.5, 0))
 	if float(w_back["hp"]) <= hp_dmg or player.count("wood") >= wd0:
 		errs.append("ремонт: %d -> %d, дерево %d -> %d" % [int(hp_dmg), int(w_back["hp"]), wd0, player.count("wood")])
-	# урон от зомби по дереву ослаблен
+	# осада: обычный мертвец почти не берёт камень, дерево держит долго, громила бьёт в 7 раз сильнее
 	var hp_w := float(w_back["hp"])
 	damage_build(w_back, 10.0)
-	if absf(hp_w - float(w_back["hp"]) - 5.0) > 0.01:
-		errs.append("урон по деревянной стене: %.1f" % (hp_w - float(w_back["hp"])))
+	var dw := hp_w - float(w_back["hp"])
+	hp_w = float(w_back["hp"])
+	damage_build(w_back, 10.0, true)
+	var dwb := hp_w - float(w_back["hp"])
+	var hp_s := float(f0["hp"])
+	damage_build(f0, 10.0)
+	var ds := hp_s - float(f0["hp"])
+	if absf(dw - 1.2) > 0.01 or absf(dwb - 8.4) > 0.01 or absf(ds - 0.12) > 0.001:
+		errs.append("осада: дерево %.2f, громила %.2f, камень %.3f" % [dw, dwb, ds])
+	_log("осада: обычный зомби по дереву %.2f, громила %.2f, по камню %.3f за удар 10" % [dw, dwb, ds])
 	# дверь и замок
 	build_op(door, "toggle", "")
 	var opened := bool(door["open"])
@@ -3889,6 +4144,12 @@ func _run_autotest() -> void:
 		_log("ANIMALS/FISHING FAIL")
 		await _frames(2)
 		get_tree().quit(9)
+		return
+	var v9_ok: bool = await _test_v9()
+	if not v9_ok:
+		_log("V9 FAIL")
+		await _frames(2)
+		get_tree().quit(10)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

@@ -169,10 +169,24 @@ static func swing_time(rate: float) -> float:
 
 const HIT_AT := 0.42
 
+const VM_FOV := 80.0
+
+## Точка дула там, где её ВИДНО на экране. Руки рисуются со своим FOV (80°), а мир — с FOV камеры (72°),
+## поэтому настоящая позиция узла Muzzle не совпадает с нарисованным стволом: трассеры и стрелы
+## вылетали сбоку от ствола и казались кривыми. Пересчитываем точку в проекцию камеры.
 func muzzle_global() -> Vector3:
+	var cam := get_parent() as Camera3D
+	var local := transform * Vector3(0.15, -0.1, -0.6)
 	if muzzle != null and is_instance_valid(muzzle):
-		return muzzle.global_position
-	return global_position + global_transform.basis * Vector3(0.15, -0.1, -0.6)
+		if cam == null:
+			return muzzle.global_position
+		local = cam.global_transform.affine_inverse() * muzzle.global_position
+	if cam == null:
+		return global_transform * local
+	var k := tan(deg_to_rad(cam.fov * 0.5)) / tan(deg_to_rad(VM_FOV * 0.5))
+	local.x *= k
+	local.y *= k
+	return cam.global_transform * local
 
 # ---------- ключевые кадры ----------
 static func _ease(x: float) -> float:
@@ -206,17 +220,22 @@ const K_RELOAD_L := [[0.0, Z, Z], [0.25, Z, Z], [0.42, Vector3(0.0, -0.3, 0.12),
 func _rest() -> Array:
 	match kind:
 		"melee":
-			return [Vector3(0.22, -0.28, -0.46), Vector3(-0.6, -0.3, 0.35)]
+			# рукоять почти вертикально, лёгкий наклон вперёд и чуть влево на экране (~7°), лезвие/боёк смотрит вперёд.
+			# Раньше крен был 0.35 рад и рукоять ложилась по диагонали через весь экран.
+			if weapon_id == "torch":
+				return [Vector3(0.23, -0.3, -0.5), Vector3(-0.22, -0.1, 0.02)]
+			return [Vector3(0.21, -0.28, -0.47), Vector3(-0.32, -0.14, 0.04)]
 		"rock":
 			return [Vector3(0.2, -0.27, -0.44), Vector3(0.2, -0.1, 0.3)]
 		"gun":
+			# ствол (и стрела) направлены в точку прицела в ~20 м: раньше лук был развёрнут на 0.6 рад
+			# и стрела на тетиве смотрела далеко влево от прицела
 			if weapon_id == "pistol":
-				return [Vector3(0.17, -0.21, -0.45), Vector3(0.0, 0.05, 0.0)]
+				return [Vector3(0.17, -0.21, -0.45), Vector3(0.007, 0.008, 0.0)]
 			if weapon_id == "bow":
-				# лук чуть завален набок, как держат лучники
-				# и чуть развёрнут, чтобы были видны изгиб плеч и стрела на тетиве
-				return [Vector3(0.07, -0.19, -0.52), Vector3(0.0, 0.6, 0.38)]
-			return [Vector3(0.16, -0.23, -0.42), Vector3(0.0, 0.04, 0.0)]
+				# лук завален набок, как держат лучники
+				return [Vector3(0.09, -0.2, -0.5), Vector3(0.006, 0.006, 0.38)]
+			return [Vector3(0.15, -0.22, -0.46), Vector3(0.009, 0.007, 0.0)]
 		"item":
 			if item_id == "fishing_rod":
 				# удочка: кулак у пояса, удилище смотрит вперёд и вверх
@@ -305,6 +324,14 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 	pos += common_p
 	rot += common_r
 
+	# факел: пламя дрожит, свет мерцает
+	if item != null and weapon_id == "torch":
+		var fl := item.get_node_or_null("Flame") as Node3D
+		if fl != null:
+			fl.scale = Vector3(1.0 + sin(time * 17.0) * 0.08, 1.0 + sin(time * 11.0 + 1.3) * 0.16 + sin(time * 23.0) * 0.06, 1.0 + cos(time * 15.0) * 0.08)
+		var li := item.get_node_or_null("Light") as OmniLight3D
+		if li != null:
+			li.light_energy = 1.5 + sin(time * 9.0) * 0.18 + sin(time * 23.0 + 0.7) * 0.12
 	var grip_r := Transform3D(Basis.from_euler(rot), pos)
 	_solve(arm_r, SH_R, grip_r, 1.0)
 

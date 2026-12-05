@@ -460,6 +460,8 @@ func _spawn_info(a) -> Dictionary:
 		d["ti"] = String(a.title)
 		if a is Bandit and a.boss:
 			d["boss"] = true
+	if a is Zombie and a.brute:
+		d["brute"] = true
 	if a is Villager:
 		d["name"] = String(a.display_name)
 	elif a is Trader:
@@ -527,6 +529,8 @@ func _make_actor(d: Dictionary) -> void:
 			z.faction = "zombie"
 			z.pose = "zombie"
 			z.state = "hunt"
+			if bool(d.get("brute", false)):
+				z.make_brute()
 			a = z
 		"bandit":
 			var w := Fighter.fix_wid(String(d.get("w", "club")), "club")

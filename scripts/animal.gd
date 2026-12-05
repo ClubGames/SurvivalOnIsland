@@ -268,6 +268,10 @@ func _wander(dt: float) -> void:
 
 ## Ближайший огонь (костёр, печь, кострища деревень) в радиусе r от точки
 func _fire_near(p: Vector3, r: float) -> Vector3:
+	for f in game.torch_points():
+		var tv: Vector3 = f
+		if Vector2(tv.x - p.x, tv.z - p.z).length() < r:
+			return tv
 	for f in game.world.fires:
 		var fv: Vector3 = f
 		if Vector2(fv.x - p.x, fv.z - p.z).length() < r:

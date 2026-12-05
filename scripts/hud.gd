@@ -33,7 +33,6 @@ var phase_box: HBoxContainer
 var nightwarn_lbl: Label
 var save_box: HBoxContainer
 var bars := {}             # id -> {row, bar, val}
-var scrap_lbl: Label
 var ammo_box: VBoxContainer
 var ammo_mag: Label
 var ammo_res: Label
@@ -499,18 +498,7 @@ func _build_hud() -> void:
 	chips.add_child(save_box)
 	save_box.add_child(Icons.rect("ui_save", 22))
 	save_box.add_child(_label("Сохранено", 14, C_DIM, f_bold, true))
-	var sc := PanelContainer.new()
-	sc.theme_type_variation = "Chip"
-	sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sc.tooltip_text = "Ржавые компоненты"
-	chips.add_child(sc)
-	var srow := HBoxContainer.new()
-	srow.add_theme_constant_override("separation", 6)
-	sc.add_child(srow)
-	srow.add_child(Icons.rect("scrap", 26, C_ACC))
-	scrap_lbl = _label("0", 18, C_ACC, f_title)
-	scrap_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	srow.add_child(scrap_lbl)
+	# счётчик ржавых компонентов на главном экране убран: их видно в инвентаре и у торговца
 	# сетевая игра: кто в игре
 	net_lbl = _label("", 14, C_DIM, f_bold, true)
 	net_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -985,6 +973,23 @@ func _update_hud_queue() -> void:
 		_hud_queue_bar.value = 100.0 * (1.0 - float(q[0]["t"]) / tot)
 		_hud_queue_lbl.text = "×%d · %dс" % [int(q[0]["left"]), int(ceil(float(q[0]["t"])))]
 
+## Есть ли у игрока часы (обычные или золотые) — только тогда видно точное время
+static func has_watch(p) -> bool:
+	return p != null and (p.count("wristwatch") > 0 or p.count("watch") > 0)
+
+## Подпись часов: с часами — точное время, без них — только день и время суток на глаз
+static func clock_text(p, day: int, hr: float) -> String:
+	if has_watch(p):
+		return "День %d · %02d:%02d" % [day, int(hr), int(fmod(hr, 1.0) * 60.0)]
+	var part := "ночь"
+	if hr >= 5.0 and hr < 11.0:
+		part = "утро"
+	elif hr >= 11.0 and hr < 17.0:
+		part = "день"
+	elif hr >= 17.0 and hr < 21.0:
+		part = "вечер"
+	return "День %d · %s" % [day, part]
+
 func update_hud(dt: float) -> void:
 	var p = game.player
 	pulse += dt
@@ -1008,7 +1013,7 @@ func update_hud(dt: float) -> void:
 		else:
 			row.modulate = Color.WHITE
 	var hr: float = game.hour
-	clock_lbl.text = "День %d · %02d:%02d" % [game.day, int(hr), int(fmod(hr, 1.0) * 60.0)]
+	clock_lbl.text = clock_text(p, game.day, hr)
 	_net_lbl_t -= dt
 	if _net_lbl_t <= 0.0:
 		_net_lbl_t = 1.0
@@ -1062,7 +1067,6 @@ func update_hud(dt: float) -> void:
 			c.queue_free()
 	if panel == "craft":
 		inv_ui.tick_ui()
-	scrap_lbl.text = str(p.count("scrap"))
 	var st: float = game.save_msg_t
 	save_box.visible = st > 0.0
 	save_box.modulate.a = clampf(st, 0.0, 1.0)

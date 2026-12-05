@@ -15,6 +15,11 @@ const FD := 3.0         # глубина фундамента
 const STEPS := 10       # ступенек в пролёте лестницы
 const DOOR_HP := 200.0
 const DOOR_ARMOR := 0.4
+## Осада: какая доля удара мертвеца проходит в постройку. Солому зомби рвут сразу, дерево держит
+## обычных мертвецов почти всю ночь, камень им почти не по зубам — его ломает только громила (×BRUTE_SIEGE)
+const SIEGE := {"twig": 1.0, "wood": 0.12, "stone": 0.012, "metal": 0.005}
+const DOOR_SIEGE := 0.1
+const BRUTE_SIEGE := 7.0
 const DOOR_REPAIR := {"wood": 150}
 
 const PIECES := {
@@ -62,6 +67,15 @@ static func armor_of(b: Dictionary) -> float:
 	if String(b["piece"]) == "door":
 		return DOOR_ARMOR
 	return float(TIER[String(b["tier"])]["armor"])
+
+static func siege_k(b: Dictionary) -> float:
+	if String(b["piece"]) == "door":
+		return DOOR_SIEGE
+	return float(SIEGE.get(String(b["tier"]), 1.0))
+
+## Камень или металл: обычный мертвец у такой стены долго не стоит и идёт искать слабое место
+static func is_stone_like(b: Dictionary) -> bool:
+	return String(b["piece"]) != "door" and (String(b["tier"]) == "stone" or String(b["tier"]) == "metal")
 
 static func cost_text(c: Dictionary) -> String:
 	var parts := PackedStringArray()
@@ -679,7 +693,7 @@ static func melee_hit(g, b: Dictionary, def: Dictionary, weapon: String, point: 
 		var hp := float(b["hp"])
 		if hp >= mx - 0.5:
 			g.fx.impact(point, Color(0.9, 0.9, 0.85), 4)
-			g.sfx.play("hit", 0.35)
+			g.sfx.play("hit_stone" if is_stone_like(b) else "hit_wood", 0.35)
 			g.hud.message("%s цела" % piece_name(b), "info")
 			return
 		var amount := minf(mx * 0.2, mx - hp)
@@ -689,13 +703,13 @@ static func melee_hit(g, b: Dictionary, def: Dictionary, weapon: String, point: 
 			return
 		pay(p, c)
 		g.fx.impact(point, Color(1.0, 0.9, 0.6), 8)
-		g.sfx.play("chop", 0.7)
+		g.sfx.play("repair", 0.8)
 		p.vm.hit_kick(0.7)
 		g.build_op(b, "repair", amount)
 		return
 	var dmg := float(def["damage"]) * armor_of(b)
 	g.fx.impact(point, _hit_color(b), 8)
-	g.sfx.play("chop" if tier == "twig" or tier == "wood" or piece == "door" else "mine", 0.7)
+	g.sfx.play("hit_stone" if is_stone_like(b) else "hit_wood", 0.7)
 	p.vm.hit_kick(0.8)
 	g.build_op(b, "damage", dmg)
 
@@ -753,7 +767,7 @@ static func apply_op(g, b: Dictionary, op: String, arg: Variant, who: String) ->
 				return "Заперто (%s)" % String(b["lock"])
 			b["open"] = not bool(b["open"])
 			place_node(b)
-			g.sound_at("open", b["pos"], 0.06)
+			g.sound_at("door_open" if bool(b["open"]) else "door_close", b["pos"], 0.06)
 		"lock":
 			if piece != "door" or String(b["lock"]) != "":
 				return "На двери уже есть замок"
@@ -782,5 +796,5 @@ static func destroy(g, b: Dictionary) -> void:
 	for o in gone:
 		nids.append(int(o["nid"]))
 	g.fx_net("dirt", [c, 14])
-	g.sound_at("timber", c, 0.05, 0.8)
+	g.sound_at("break_stone" if is_stone_like(b) else "break_wood", c, 0.05, 0.9)
 	g.net.on_build_del(nids)

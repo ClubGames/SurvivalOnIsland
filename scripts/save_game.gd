@@ -248,7 +248,7 @@ static func collect(g) -> Dictionary:
 		if not is_instance_valid(a) or a.removed or not a.alive:
 			continue
 		if a is Zombie:
-			list.append({"t": "zombie", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "rising": a.state == "rising"})
+			list.append({"t": "zombie", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "rising": a.state == "rising", "brute": bool(a.brute)})
 		elif a is Villager:
 			var gi := -1
 			if a.captor != null:
@@ -474,6 +474,8 @@ static func apply(g, d: Dictionary) -> void:
 			"zombie":
 				var z := Zombie.new()
 				z.setup_zombie(g, e["pos"], g.day)
+				if bool(e.get("brute", false)):
+					z.make_brute()
 				z.hp = float(e["hp"])
 				z.rotation.y = float(e["yaw"])
 				if not e["rising"]:

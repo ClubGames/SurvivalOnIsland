@@ -1,29 +1,85 @@
 class_name Sfx
 extends Node
-## Процедурный звук: всё синтезируется при запуске в AudioStreamWAV (без файлов)
+## Звук. Сначала берём настоящие записи из res://sounds/<имя>.ogg или <имя>_1..8.ogg
+## (собраны art/build_sounds.py из CC0 / CC BY 4.0 библиотек, см. sounds/CREDITS.md).
+## Если файла нет — используется процедурный синтез (_build_all), так игра звучит всегда.
 
 const RATE := 22050
+const DIR := "res://sounds/"
+## Все звуки, которые ищем в файлах (варианты <имя>_N подхватываются сами)
+const NAMES := [
+	"pistol", "pistol_far", "shotgun", "shotgun_far", "rifle", "rifle_far", "bow", "arrow_by",
+	"reload", "reload_pistol", "reload_shotgun", "reload_rifle", "reload_bow", "bolt", "dry", "shell",
+	"swing", "hit", "hurt", "death", "click", "coin", "pickup", "open", "door_open", "door_close", "craft", "bag",
+	"eat", "groan", "rise", "burn", "fire_loop", "torch_on", "step", "step_wood", "step_stone", "step_dirt",
+	"step_water", "splash", "surf", "forest_day", "forest_night", "mine", "chop", "timber", "thud", "place",
+	"hit_wood", "hit_stone", "crack", "break_wood", "break_stone", "repair", "grunt", "growl", "howl", "bell",
+	"reel", "tick",
+]
+const LOOPS := ["surf", "forest_day", "forest_night", "fire_loop"]
 var streams := {}
+var from_file := {}
 var pool: Array[AudioStreamPlayer] = []
 var next := 0
 var ambient: AudioStreamPlayer
 var amb_target := 0.05
+var forest_day: AudioStreamPlayer
+var forest_night: AudioStreamPlayer
+var fire: AudioStreamPlayer
+var daylight := 1.0
+var fire_target := 0.0
 var volume := 0.6
 
 func _ready() -> void:
 	_build_all()
-	for i in 20:
+	_load_files()
+	for i in 24:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		pool.append(p)
-	ambient = AudioStreamPlayer.new()
-	ambient.stream = streams["surf"]
-	ambient.volume_db = -30.0
-	add_child(ambient)
+	ambient = _loop_player("surf")
+	forest_day = _loop_player("forest_day")
+	forest_night = _loop_player("forest_night")
+	fire = _loop_player("fire_loop")
+
+func _loop_player(nm: String) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	if streams.has(nm):
+		var st = streams[nm]
+		p.stream = st[0] if st is Array else st
+	p.volume_db = -60.0
+	add_child(p)
+	return p
+
+## Подгружаем записи. Имя → один поток или массив вариантов (случайный выбор при play)
+func _load_files() -> void:
+	for nm in NAMES:
+		var list: Array = []
+		var one: String = DIR + nm + ".ogg"
+		if ResourceLoader.exists(one):
+			list.append(load(one))
+		for i in range(1, 9):
+			var pth: String = DIR + "%s_%d.ogg" % [nm, i]
+			if not ResourceLoader.exists(pth):
+				break
+			list.append(load(pth))
+		list = list.filter(func(x): return x != null)
+		if list.is_empty():
+			continue
+		if nm in LOOPS:
+			for st in list:
+				if st is AudioStreamOggVorbis:
+					st.loop = true
+		streams[nm] = list if list.size() > 1 else list[0]
+		from_file[nm] = true
+
+func file_count() -> int:
+	return from_file.size()
 
 func start_ambient() -> void:
-	if not ambient.playing:
-		ambient.play()
+	for p in [ambient, forest_day, forest_night, fire]:
+		if p != null and p.stream != null and not p.playing:
+			p.play()
 
 func set_volume(v: float) -> void:
 	volume = v
@@ -40,17 +96,55 @@ func play(name: String, gain: float = 1.0, pitch_var: float = 0.08) -> void:
 	p.pitch_scale = 1.0 + randf_range(-pitch_var, pitch_var)
 	p.play()
 
+## Звук с задержкой (гильза после выстрела, затвор и т.п.)
+func play_later(name: String, delay: float, gain: float = 1.0) -> void:
+	if not is_inside_tree():
+		return
+	get_tree().create_timer(delay).timeout.connect(func(): play(name, gain))
+
+## Звук на расстоянии: громкость падает с дистанцией, у выстрелов вдали — отдельная «дальняя» запись
 func at(name: String, dist: float, k: float = 0.04, gain: float = 1.0) -> void:
-	play(name, gain / (1.0 + dist * k))
+	var nm := name
+	if dist > 45.0 and streams.has(name + "_far"):
+		nm = name + "_far"
+		gain *= 1.6
+	play(nm, gain / (1.0 + dist * k))
+
+## Перезарядка: своя запись под каждое оружие, иначе общий щелчок
+func reload_sound(wid: String) -> void:
+	var nm := "reload_" + wid
+	if streams.has(nm):
+		play(nm, 0.9, 0.03)
+	elif wid == "bow":
+		play("swing", 0.5)
+	else:
+		play("reload")
 
 func set_sea(prox: float) -> void:
 	amb_target = 0.03 + prox * 0.12
 
+func set_daylight(d: float) -> void:
+	daylight = clampf(d, 0.0, 1.0)
+
+## Огонь рядом (0..1): факел в руке, костёр
+func set_fire(prox: float) -> void:
+	fire_target = clampf(prox, 0.0, 1.0)
+
+func _fade(p: AudioStreamPlayer, g: float, delta: float, rate: float = 2.0) -> void:
+	if p == null or not p.playing:
+		return
+	p.volume_db = lerpf(p.volume_db, linear_to_db(maxf(0.0001, g)), clampf(delta * rate, 0.0, 1.0))
+
 func _process(delta: float) -> void:
-	if ambient and ambient.playing:
-		var t := Time.get_ticks_msec() / 1000.0
-		var g := amb_target * (0.75 + 0.25 * sin(t * 0.75))
-		ambient.volume_db = lerpf(ambient.volume_db, linear_to_db(maxf(0.0001, g)), clampf(delta * 2.0, 0.0, 1.0))
+	var t := Time.get_ticks_msec() / 1000.0
+	var sea_file := from_file.has("surf")
+	var g := amb_target * (1.6 if sea_file else 1.0) * (0.75 + 0.25 * sin(t * 0.75))
+	_fade(ambient, g, delta)
+	# лес: днём птицы, ночью сверчки; у моря лес тише
+	var forest := clampf(0.16 - amb_target * 0.6, 0.03, 0.14)
+	_fade(forest_day, forest * daylight, delta, 1.0)
+	_fade(forest_night, forest * (1.0 - daylight) * 1.1, delta, 1.0)
+	_fade(fire, fire_target * 0.5, delta, 4.0)
 
 # ---------------- синтез ----------------
 func _to_wav(buf: PackedFloat32Array, loop: bool = false) -> AudioStreamWAV:
@@ -171,6 +265,25 @@ func _surf() -> PackedFloat32Array:
 		out[i] = out[i] * k + out[n - fade + i] * (1.0 - k)
 	return out
 
+## Треск костра: низкий шум пламени + случайные щелчки угольков
+func _crackle() -> PackedFloat32Array:
+	var n := RATE * 3
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var f := Biquad.new("lp", 600.0, 0.7, RATE)
+	var hp := Biquad.new("hp", 1800.0, 0.8, RATE)
+	var pop := 0.0
+	for i in n:
+		if randf() < 0.0009:
+			pop = randf_range(0.4, 1.0)
+		pop *= 0.985
+		out[i] = f.step(randf() * 2.0 - 1.0) * 0.5 + hp.step((randf() * 2.0 - 1.0) * pop) * 0.9
+	var fade := 2000
+	for i in fade:
+		var k := float(i) / fade
+		out[i] = out[i] * k + out[n - fade + i] * (1.0 - k)
+	return out
+
 func _build_all() -> void:
 	var w := func(buf: PackedFloat32Array) -> AudioStreamWAV: return _to_wav(buf)
 	streams["pistol"] = w.call(_mix(_noise(0.25, "lp", 2800, 0.7), _tone("sine", 200, 60, 0.15, 0.4)))
@@ -197,6 +310,7 @@ func _build_all() -> void:
 	streams["open"] = w.call(_mix(_noise(0.3, "bp", 400, 0.5, 0.05, 3.0), _tone("saw", 90, 70, 0.3, 0.06)))
 	streams["groan"] = [w.call(_groan()), w.call(_groan()), w.call(_groan()), w.call(_groan())]
 	streams["burn"] = w.call(_noise(0.6, "hp", 2000, 0.25, 0.1))
+	streams["fire_loop"] = _to_wav(_crackle(), true)
 	streams["rise"] = w.call(_noise(1.2, "lp", 250, 0.8, 0.3))
 	streams["step"] = [w.call(_noise(0.07, "lp", 350, 0.35, 0.005, 1.5)), w.call(_noise(0.07, "lp", 300, 0.35, 0.005, 1.5))]
 	streams["step_water"] = w.call(_noise(0.1, "bp", 900, 0.25, 0.005, 1.5))

@@ -16,6 +16,8 @@ const RECIPES := {
 	"pickaxe": {"cat": "tools", "out": 1, "time": 15.0, "wb": 1, "bp": 20, "cost": {"wood": 50, "metal_frag": 60}},
 	"building_plan": {"cat": "tools", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"wood": 20}},
 	"hammer": {"cat": "tools", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"wood": 100}},
+	"torch": {"cat": "tools", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"wood": 30, "cloth": 10}},
+	"wristwatch": {"cat": "tools", "out": 1, "time": 12.0, "wb": 1, "bp": 0, "cost": {"metal_frag": 30, "scrap": 10, "cloth": 5}},
 	"club": {"cat": "weapons", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 60}},
 	"bow": {"cat": "weapons", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"wood": 200, "cloth": 30}},
 	"arrow": {"cat": "ammo", "out": 2, "time": 2.0, "wb": 0, "bp": 0, "cost": {"wood": 25, "stones": 10}},

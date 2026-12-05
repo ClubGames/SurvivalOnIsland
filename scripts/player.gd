@@ -157,6 +157,8 @@ func changed() -> void:
 			swing_t = 0.0
 			cool = maxf(cool, 0.25)
 			build_viewmodel()
+			if w == "torch" and game != null and game.sfx != null:
+				game.sfx.play("torch_on", 0.8)
 	if game != null and game.hud != null:
 		game.hud.update_hotbar()
 		game.hud.inventory_changed()
@@ -337,9 +339,27 @@ func damage(amount: float, dir: Vector3) -> void:
 	if hp <= 0.0:
 		_die()
 
+## Звук шага по поверхности: вода, доски/камень построек, бетон монументов, песок, трава
+func _step_sound(ground: float) -> String:
+	if swimming or ground < 0.1:
+		return "step_water"
+	for i in get_slide_collision_count():
+		var c := get_slide_collision(i)
+		if c.get_normal().y < 0.6:
+			continue
+		var col = c.get_collider()
+		if col is Node and (col as Node).has_meta("build"):
+			var b: Dictionary = (col as Node).get_meta("build")
+			var t := String(b.get("tier", "wood"))
+			return "step_stone" if t == "stone" or t == "metal" else "step_wood"
+		if col is Node and not (col as Node).has_meta("terrain"):
+			return "step_stone"     # бетон и камень монументов, валуны
+	return "step_dirt" if ground < 2.4 else "step"
+
 func _die() -> void:
 	hp = 0.0
 	alive = false
+	game.sfx.play("death", 1.0, 0.03)
 	fishing.cancel()
 	game.on_player_death()
 
@@ -398,13 +418,13 @@ func reload() -> void:
 		return
 	if count(def["ammo"]) <= 0:
 		game.hud.message("Нет патронов", "warn")
-		game.sfx.play("click")
+		game.sfx.play("dry")
 		return
 	reloading = float(def["reload"])
 	if weapon == "bow" and count("quiver") > 0:
 		reloading *= 0.5      # колчан: стрела под рукой — накладываем вдвое быстрее
 	reload_total = reloading
-	game.sfx.play("swing" if weapon == "bow" else "reload", 0.5 if weapon == "bow" else 1.0)
+	game.sfx.reload_sound(weapon)
 
 func press_fire() -> void:
 	fire_latch = true
@@ -508,7 +528,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		step_t -= dt * speed
 		if step_t <= 0.0:
 			step_t = 2.2
-			g.sfx.play("step_water" if (swimming or ground < 0.1) else "step", 0.6)
+			g.sfx.play(_step_sound(ground), 0.6)
 
 	# камера
 	eye_h = lerpf(eye_h, EYE_CROUCH if crouching else EYE, minf(1.0, dt * 10.0))
