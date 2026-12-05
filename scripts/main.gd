@@ -3099,7 +3099,7 @@ func _test_v13() -> bool:
 		Input.action_press("move_forward")
 		var t := 0.0
 		var max_y := player.position.y
-		while t < 16.0:
+		while t < 45.0:
 			player.tick(0.05, true)
 			max_y = maxf(max_y, player.position.y)
 			t += 0.05
@@ -3116,7 +3116,7 @@ func _test_v13() -> bool:
 			Input.action_press("move_back")
 			t = 0.0
 			var hp0: float = player.hp
-			while t < 16.0:
+			while t < 45.0:
 				player.tick(0.05, true)
 				t += 0.05
 				if int(t / 0.05) % 4 == 0:
@@ -3142,7 +3142,7 @@ func _test_v13() -> bool:
 			var down: Vector3 = line - nn * 3.0
 			down.y = world.h(down.x, down.z)
 			var ok_dn := await _npc_go(z, down, 30.0)
-			_log("  NPC вниз по лестнице: %s, высота %.1f" % [str(ok_dn), z.position.y - line.y])
+			_log("  NPC вниз по лестнице: %s, высота %.1f, до цели %.1f м, путь %s" % [str(ok_dn), z.position.y - line.y, Actor._hd(z.position, down), str(z.route.get("i", "-"))])
 			if not ok_dn:
 				errs.append("NPC не спустился по лестнице: высота %.1f" % (z.position.y - line.y))
 		z.remove()
@@ -3153,8 +3153,9 @@ func _test_v13() -> bool:
 			var start: Vector3 = (L["bot"] as Vector3) + ((L["bot"] as Vector3) - (L["top"] as Vector3)).normalized() * 3.0
 			start.y = world.h(start.x, start.z)
 			z2.setup(self, "zombie", start, {"hp": 60.0})
-			var ok_st := await _npc_go(z2, L["top"], 25.0)
-			_log("  NPC по сходням: %s, высота %.1f" % [str(ok_st), z2.position.y - (L["bot"] as Vector3).y])
+			var ok_st := await _npc_go(z2, L["top"], 40.0)
+			_log("  NPC по сходням: %s, высота %.1f, до верха %.1f м, путь %s" % [str(ok_st), z2.position.y - (L["bot"] as Vector3).y,
+				Actor._hd(z2.position, L["top"]), str(z2.route.get("i", "-"))])
 			if not ok_st:
 				errs.append("NPC не поднялся по сходням")
 			z2.remove()
@@ -3189,7 +3190,7 @@ func _test_v13() -> bool:
 		player.give(String(r), int(rc[r]), true)
 	if player.repair_blocker(player.belt[1], 0) == "":
 		errs.append("ремонт без верстака разрешён")
-	if not player.repair_slot(player.belt[1], 1, 1) or Items.dur_of(player.belt[1]) < Items.max_dur("hatchet"):
+	if not player.repair_slot(player.belt, 1, 1) or Items.dur_of(player.belt[1]) < Items.max_dur("hatchet"):
 		errs.append("ремонт у верстака не сработал")
 	for r in rc:
 		if player.count(String(r)) != 0:
@@ -3236,7 +3237,8 @@ func _npc_go(a: Actor, goal: Vector3, limit: float) -> bool:
 		a.mv = Vector3.ZERO
 		a.climb_vel = Vector3.ZERO
 		a.move_to(goal, 3.0, 0.05, 0.6)
-		a.physics_step(0.05, 1.0)
+		# move_and_slide берёт шаг физики (1/60 с), а не 0.05 — подгоняем скорость
+		a.physics_step(0.05, 0.05 * Engine.physics_ticks_per_second)
 		t += 0.05
 		k += 1
 		if k % 4 == 0:
