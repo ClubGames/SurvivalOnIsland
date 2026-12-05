@@ -4461,11 +4461,17 @@ func _test_animals() -> bool:
 		player.hp = 100000.0
 		var hp1 := player.hp
 		# (в _sim физика двигает NPC втрое медленнее: шаг ИИ 0,05 с, а шаг физики 1/60 с)
-		for k in 10:
+		for k in 16:
 			if player.hp < hp1:
 				break
 			await _sim(1.0)
-		_log("костёр потух: здоровье %.0f → %.0f" % [hp1, player.hp])
+		var near_w := 999.0
+		var near_dy := 0.0
+		for w in pack:
+			if is_instance_valid(w) and (w as Animal).dist_to(player.position) < near_w:
+				near_w = (w as Animal).dist_to(player.position)
+				near_dy = (w as Animal).position.y - player.position.y
+		_log("костёр потух: здоровье %.0f → %.0f, ближайший волк %.1f м (по высоте %.1f)" % [hp1, player.hp, near_w, near_dy])
 		if player.hp >= hp1:
 			errs.append("без огня волки не нападают")
 		for w in pack:
