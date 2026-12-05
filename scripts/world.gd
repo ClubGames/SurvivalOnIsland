@@ -2,7 +2,7 @@ class_name World
 extends RefCounted
 ## Сборка мира: рельеф, монументы, растительность, интерактивные объекты
 
-const VILLAGE_NAMES := ["Деревня Рыбаков", "Пальмовый Посёлок", "Тихая Гавань"]
+const VILLAGE_NAMES := ["Деревня Рыбаков", "Пальмовый Посёлок", "Лесной Хутор", "Степной Хутор"]
 const CHUNK := 137.5
 
 var root: Node3D
@@ -173,8 +173,12 @@ func plan_monuments() -> void:
 	var wz: float = wreck["z"]
 	# деревня рыбаков — на берегу: в сторону от центра острова через 40–60 м уже море
 	var outward := func(x: float, z: float) -> float: return atan2(x, z)
+	var T := terrain
 	var fish_cond := func(x: float, z: float, hh: float, d: float, rl: float) -> bool:
 		if hh < 1.3 or hh > 6.5 * rl or d < R * 0.4:
+			return false
+		var fb := T.biome_dom(x, z)
+		if fb == Terrain.B_SNOW or fb == Terrain.B_MOUNT:
 			return false
 		var dw := Vector2(x - wx, z - wz).length()
 		if dw < 110.0 / rl:
@@ -194,7 +198,15 @@ func plan_monuments() -> void:
 			var dw := Vector2(x - wx, z - wz).length()
 			return hh > 3.0 and hh < 16.0 * rl and d < R * 0.75 and dw > 140.0 / rl and dw < 330.0 * rl
 		_place("village", 26, v1_cond, {"flat": 5.0, "extra": {"villageName": VILLAGE_NAMES[0]}})
-	_place("village", 26, func(x, z, hh, d, rl): return hh > 3 and hh < 18 * rl and d < R * 0.8, {"flat": 5.0, "gap": 220.0, "extra": {"villageName": VILLAGE_NAMES[1]}})
+	# посёлки — в зелёных биомах: пальмовый в джунглях, хутор в лесу или на равнинах
+	var green := func(b: int) -> bool: return b == Terrain.B_JUNGLE or b == Terrain.B_FOREST or b == Terrain.B_PLAINS
+	_place("village", 26, func(x, z, hh, d, rl): return hh > 3 and hh < 18 * rl and d < R * 0.9 and (T.biome_dom(x, z) == Terrain.B_JUNGLE or (rl > 1.0 and green.call(T.biome_dom(x, z)))),
+		{"flat": 5.0, "gap": 220.0, "extra": {"villageName": VILLAGE_NAMES[1]}})
+	var n3 := monuments.size()
+	_place("village", 26, func(x, z, hh, d, rl): return hh > 3 and hh < 20 * rl and d < R * 0.9 and (T.biome_dom(x, z) == Terrain.B_FOREST or T.biome_dom(x, z) == Terrain.B_PLAINS or (rl > 1.0 and green.call(T.biome_dom(x, z)))),
+		{"flat": 5.0, "gap": 220.0, "extra": {"villageName": VILLAGE_NAMES[2]}})
+	if monuments.size() > n3 and T.biome_dom(monuments[n3]["x"], monuments[n3]["z"]) == Terrain.B_PLAINS:
+		monuments[n3]["villageName"] = VILLAGE_NAMES[3]
 	var anchors := monuments.duplicate()
 	var far_score := func(x: float, z: float, hh: float) -> float:
 		var mn := INF
@@ -207,6 +219,11 @@ func plan_monuments() -> void:
 	_place("military", 20, func(x, z, hh, d, rl): return hh > 3 and hh < 25, {"flat": 6.0, "gap": 70.0})
 	_place("ruins", 20, func(x, z, hh, d, rl): return hh > 2.5 and hh < 25, {"flat": 6.0, "gap": 70.0})
 	_place("plane", 18, func(x, z, hh, d, rl): return hh > 2.5 and hh < 25, {"flat": 6.0, "gap": 70.0})
+	# большой остров: вторые руины — в пустыне, второй самолёт — в снегах
+	_place("ruins", 20, func(x, z, hh, d, rl): return hh > 2.5 and hh < 25 and (T.biome_dom(x, z) == Terrain.B_DESERT or rl > 1.0), {"flat": 6.0, "gap": 120.0,
+		"extra": {"title": "Руины в песках"}})
+	_place("plane", 18, func(x, z, hh, d, rl): return hh > 2.5 and hh < 32 and (T.biome_dom(x, z) == Terrain.B_SNOW or rl > 1.0), {"flat": 6.0, "gap": 120.0,
+		"extra": {"title": "Самолёт во льдах"}})
 	for m in monuments:
 		if m["type"] == "radio":
 			m["target"] = h(m["x"], m["z"])
@@ -268,15 +285,51 @@ func _tree_mesh() -> ArrayMesh:
 		parts.append([sm, Transform3D(Basis.IDENTITY.scaled(Vector3(bl.w, bl.w, bl.w)), Vector3(bl.x, bl.y, bl.z)), leaf])
 	return Models.merge(parts)
 
-func _pine_mesh() -> ArrayMesh:
+func _pine_mesh(snow: bool = false) -> ArrayMesh:
 	var bark := Tex.mat("bark", Color.WHITE, false, 1.0)
-	var leaf := Tex.mat("leaves", Color(0.65, 0.8, 0.6), true, 0.6)
+	var leaf := Tex.mat("leaves", Color(0.5, 0.66, 0.6) if snow else Color(0.65, 0.8, 0.6), true, 0.6)
+	var white := Tex.color_mat(Color(0.94, 0.96, 1.0), {"roughness": 0.85})
 	var parts := [[Models.cyl(0.15, 0.25, 2.5, 6), Transform3D(Basis.IDENTITY, Vector3(0, 1.25, 0)), bark]]
 	for i in 3:
-		parts.append([Models.cyl(0.0, 2.2 - i * 0.55, 2.6, 8), Transform3D(Basis.IDENTITY, Vector3(0, 2.4 + i * 1.6, 0)), leaf])
+		var rr := 2.2 - i * 0.55
+		var y := 2.4 + i * 1.6
+		parts.append([Models.cyl(0.0, rr, 2.6, 8), Transform3D(Basis.IDENTITY, Vector3(0, y, 0)), leaf])
+		if snow:
+			# снежные шапки на ярусах
+			parts.append([Models.cyl(0.0, rr * 0.46, 1.1, 8), Transform3D(Basis.IDENTITY, Vector3(0, y + 0.78, 0)), white])
 	return Models.merge(parts)
 
-func _grass_mesh() -> ArrayMesh:
+## Дерево джунглей: высокий ствол с корнями-подпорками и широкая плоская крона
+func _jungle_tree_mesh() -> ArrayMesh:
+	var bark := Tex.mat("bark", Color(0.85, 0.8, 0.7), false, 1.0)
+	var leaf := Tex.mat("leaves", Color(0.6, 0.85, 0.5), true, 0.6)
+	var parts := [[Models.cyl(0.26, 0.42, 7.6, 8), Transform3D(Basis.IDENTITY, Vector3(0, 3.8, 0)), bark]]
+	for i in 4:
+		var a := i * TAU / 4.0 + 0.4
+		var b := Basis(Vector3.UP, a) * Basis(Vector3.FORWARD, 0.5)
+		parts.append([Models.box(Vector3(0.12, 1.6, 0.9)), Transform3D(b, Vector3(cos(a) * 0.45, 0.6, -sin(a) * 0.45)), bark])
+	var blobs := [Vector4(0, 8.2, 0, 2.6), Vector4(1.8, 7.6, 0.6, 1.9), Vector4(-1.6, 7.8, -0.9, 2.0), Vector4(0.4, 7.4, 1.8, 1.8), Vector4(-0.5, 7.5, -1.9, 1.7)]
+	for i in blobs.size():
+		var bl: Vector4 = blobs[i]
+		var sm := Models.deformed(Models.sphere(1.0, 10, 6), 0.25, 300 + i, Vector3(1, 0.55, 1))
+		parts.append([sm, Transform3D(Basis.IDENTITY.scaled(Vector3(bl.w, bl.w, bl.w)), Vector3(bl.x, bl.y, bl.z)), leaf])
+	return Models.merge(parts)
+
+## Кактус: колонна с двумя «руками»
+func _cactus_mesh() -> ArrayMesh:
+	var green := Tex.color_mat(Color(0.3, 0.5, 0.24), {"roughness": 0.85})
+	var parts := [[Models.cyl(0.26, 0.3, 3.2, 10), Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0)), green],
+		[Models.sphere(0.26, 10, 6), Transform3D(Basis.IDENTITY, Vector3(0, 3.2, 0)), green]]
+	for side in [[1.0, 1.3, 1.0], [-1.0, 1.9, 0.75]]:
+		var sx: float = side[0]
+		var y: float = side[1]
+		var up: float = side[2]
+		parts.append([Models.cyl(0.13, 0.15, 0.7, 8), Transform3D(Basis(Vector3.FORWARD, PI / 2.0), Vector3(sx * 0.5, y, 0)), green])
+		parts.append([Models.cyl(0.13, 0.14, up, 8), Transform3D(Basis.IDENTITY, Vector3(sx * 0.82, y + up / 2.0, 0)), green])
+		parts.append([Models.sphere(0.13, 8, 5), Transform3D(Basis.IDENTITY, Vector3(sx * 0.82, y + up, 0)), green])
+	return Models.merge(parts)
+
+func _grass_mesh(base: Color = Color(0.2, 0.34, 0.1), tip: Color = Color(0.5, 0.68, 0.26)) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in 5:
@@ -294,6 +347,8 @@ func _grass_mesh() -> ArrayMesh:
 	var m := st.commit()
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/grass.gdshader")
+	mat.set_shader_parameter("base_color", base)
+	mat.set_shader_parameter("tip_color", tip)
 	m.surface_set_material(0, mat)
 	return m
 
@@ -308,7 +363,7 @@ func _add_collider(x: float, z: float, r: float, y0: float, y1: float) -> Collis
 	return cs
 
 func _chunk_key(x: float, z: float, size: float) -> Vector2i:
-	return Vector2i(floori((x + 600.0) / size), floori((z + 600.0) / size))
+	return Vector2i(floori((x + Terrain.WORLD_SIZE / 2.0) / size), floori((z + Terrain.WORLD_SIZE / 2.0) / size))
 
 func _emit_multimesh(mesh: Mesh, xforms: Array, vis_end: float, shadow: bool, nm: String) -> MultiMesh:
 	if xforms.is_empty():
@@ -329,20 +384,33 @@ func _emit_multimesh(mesh: Mesh, xforms: Array, vis_end: float, shadow: bool, nm
 	root.add_child(mmi)
 	return mm
 
+## Деревья, добываемые топором: тип -> [запас древесины, радиус ствола, высота коллизии]
+const TREE_KINDS := {"palm": [220, 0.3, 8.0], "tree": [320, 0.35, 9.0], "pine": [300, 0.3, 8.0],
+	"jtree": [420, 0.45, 12.0], "spine": [300, 0.3, 8.0], "cactus": [90, 0.32, 4.0]}
+const GRASS_KINDS := ["grass", "grass_lush", "grass_dry", "grass_sand"]
+
+## Растительность по биомам: пальмы на пляжах, густые джунгли, лиственный лес, луга на равнинах,
+## ели и камни в горах, кактусы в пустыне, заснеженные ели в снегах
 func scatter_vegetation() -> void:
 	var R := Terrain.ISLAND_RADIUS
 	var T := terrain
 	var palm := _palm_meshes()
 	var meshes := {
-		"palm_t": palm[0], "palm_l": palm[1], "tree": _tree_mesh(), "pine": _pine_mesh(),
+		"palm_t": palm[0], "palm_l": palm[1], "tree": _tree_mesh(), "pine": _pine_mesh(), "jtree": _jungle_tree_mesh(),
+		"spine": _pine_mesh(true), "cactus": _cactus_mesh(),
 		"rock": Models.deformed(Models.sphere(1.0, 10, 6), 0.3, seed_v, Vector3(1, 0.7, 1)),
 		"bush": Models.deformed(Models.sphere(0.8, 9, 6), 0.25, seed_v + 5, Vector3(1, 0.7, 1)),
+		"dbush": Models.deformed(Models.sphere(0.6, 8, 5), 0.35, seed_v + 9, Vector3(1, 0.6, 1)),
 		"grass": _grass_mesh(),
+		"grass_lush": _grass_mesh(Color(0.1, 0.26, 0.06), Color(0.3, 0.56, 0.16)),
+		"grass_dry": _grass_mesh(Color(0.3, 0.37, 0.12), Color(0.66, 0.7, 0.3)),
+		"grass_sand": _grass_mesh(Color(0.42, 0.38, 0.2), Color(0.8, 0.7, 0.44)),
 	}
 	(meshes["rock"] as ArrayMesh).surface_set_material(0, Tex.mat("rock", Color.WHITE, true, 0.5))
 	(meshes["bush"] as ArrayMesh).surface_set_material(0, Tex.mat("leaves", Color(0.6, 0.75, 0.45), true, 0.8))
+	(meshes["dbush"] as ArrayMesh).surface_set_material(0, Tex.mat("leaves", Color(0.72, 0.56, 0.34), true, 0.8))
 	var chunks := {}   # type -> {Vector2i: Array[Transform3D]}
-	for k in ["palm", "tree", "pine", "rock", "bush", "grass"]:
+	for k in ["rock", "bush", "dbush"] + TREE_KINDS.keys() + GRASS_KINDS:
 		chunks[k] = {}
 	var add := func(type: String, t: Transform3D, size: float) -> int:
 		var key := _chunk_key(t.origin.x, t.origin.z, size)
@@ -351,80 +419,133 @@ func scatter_vegetation() -> void:
 			d[key] = []
 		d[key].append(t)
 		return d[key].size() - 1
-	var counts := {"palm": 0, "tree": 0, "pine": 0, "rock": 0, "bush": 0, "berry": 0, "grass": 0}
+	var counts := {"rock": 0, "bush": 0, "dbush": 0, "berry": 0, "grass": 0}
+	for k in TREE_KINDS:
+		counts[k] = 0
 	var berry_xf := []
-	var limits := {"palm": 420, "tree": 900, "pine": 300, "rock": 320, "bush": 700, "berry": 140, "grass": 30000}
-	for t in 45000:
+	var limits := {"palm": 700, "tree": 1300, "pine": 600, "jtree": 900, "spine": 650, "cactus": 300,
+		"rock": 750, "bush": 1500, "dbush": 300, "berry": 320, "grass": 70000}
+	var plant_tree := func(type: String, x: float, z: float, hh: float, s: float, sy: float) -> void:
+		var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * sy, s)), Vector3(x, hh - (0.1 if type == "palm" else 0.2), z))
+		var idx: int = add.call(type, tf, 275.0)
+		counts[type] += 1
+		var tk: Array = TREE_KINDS[type]
+		_add_tree(type, tf, idx, _add_collider(x, z, float(tk[1]) * s, hh - 1.0, hh + float(tk[2]) * sy), int(tk[0]))
+	for t in 120000:
 		var a := rng.randf() * TAU
-		var d := sqrt(rng.randf()) * R
+		var d := sqrt(rng.randf()) * R * 1.12
 		var x := cos(a) * d
 		var z := sin(a) * d
 		var hh := T.height(x, z)
 		if hh < 0.4:
 			continue
 		var sl := T.slope(x, z)
+		var b := T.biome(x, z)
 		var r := rng.randf()
-		if hh < 5.5 and hh > 0.9 and counts["palm"] < limits["palm"] and r < 0.07 and near_monument(x, z, 5).is_empty():
-			var s := rng.randf_range(0.8, 1.25)
-			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh - 0.1, z))
-			var idx: int = add.call("palm", tf, 275.0)
-			counts["palm"] += 1
-			_add_tree("palm", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 220)
-			if rng.randf() < 0.25:
-				add_collect("coconut", x + rng.randf_range(-1.5, 1.5), z + rng.randf_range(-1.5, 1.5))
-		elif hh > 3 and hh < 26 and sl < 0.35 and counts["tree"] < limits["tree"] and r < 0.05 + T.forest(x, z) * 0.25 and near_monument(x, z, 5).is_empty():
-			var s := rng.randf_range(0.75, 1.35)
-			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.85, 1.2), s)), Vector3(x, hh - 0.2, z))
-			var idx: int = add.call("tree", tf, 275.0)
-			counts["tree"] += 1
-			_add_tree("tree", tf, idx, _add_collider(x, z, 0.35 * s, hh - 1.0, hh + 9.0), 320)
-		elif hh > 18 and counts["pine"] < limits["pine"] and r < 0.25 and near_monument(x, z, 4).is_empty():
-			var s := rng.randf_range(0.8, 1.4)
-			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh - 0.2, z))
-			var idx: int = add.call("pine", tf, 275.0)
-			counts["pine"] += 1
-			_add_tree("pine", tf, idx, _add_collider(x, z, 0.3 * s, hh - 1.0, hh + 8.0), 300)
-		elif counts["rock"] < limits["rock"] and r < 0.02 + sl * 0.1 and near_monument(x, z, 3).is_empty():
+		var free5 := near_monument(x, z, 5).is_empty()
+		var grass_kind := "grass"
+		var grass_n := 3
+		if b == Terrain.B_BEACH:
+			grass_n = 0
+			if hh > 0.9 and r < 0.08 and counts["palm"] < limits["palm"] and free5 and T.biome_dom(x, z) != Terrain.B_SNOW:
+				plant_tree.call("palm", x, z, hh, rng.randf_range(0.8, 1.25), 1.0)
+				if rng.randf() < 0.25:
+					add_collect("coconut", x + rng.randf_range(-1.5, 1.5), z + rng.randf_range(-1.5, 1.5))
+				continue
+		elif b == Terrain.B_JUNGLE:
+			grass_kind = "grass_lush"
+			if sl < 0.4 and free5:
+				if r < 0.05 and counts["palm"] < limits["palm"]:
+					plant_tree.call("palm", x, z, hh, rng.randf_range(0.9, 1.35), 1.0)
+					if rng.randf() < 0.3:
+						add_collect("coconut", x + rng.randf_range(-1.5, 1.5), z + rng.randf_range(-1.5, 1.5))
+					continue
+				if r < 0.2 and counts["jtree"] < limits["jtree"]:
+					plant_tree.call("jtree", x, z, hh, rng.randf_range(0.8, 1.3), rng.randf_range(0.9, 1.2))
+					continue
+		elif b == Terrain.B_FOREST:
+			if sl < 0.35 and free5:
+				if r < 0.06 + T.forest(x, z) * 0.3 and counts["tree"] < limits["tree"]:
+					plant_tree.call("tree", x, z, hh, rng.randf_range(0.75, 1.35), rng.randf_range(0.85, 1.2))
+					continue
+				if hh > 16.0 and r < 0.4 and counts["pine"] < limits["pine"]:
+					plant_tree.call("pine", x, z, hh, rng.randf_range(0.8, 1.4), 1.0)
+					continue
+		elif b == Terrain.B_PLAINS:
+			grass_kind = "grass_dry"
+			grass_n = 5
+			if sl < 0.35 and free5 and r < 0.012 and counts["tree"] < limits["tree"]:
+				plant_tree.call("tree", x, z, hh, rng.randf_range(0.9, 1.5), rng.randf_range(0.85, 1.1))
+				continue
+		elif b == Terrain.B_MOUNT:
+			grass_n = 2 if hh < 22.0 else 0
+			if hh < 48.0 and sl < 0.45 and r < 0.07 and counts["pine"] < limits["pine"] and near_monument(x, z, 4).is_empty():
+				plant_tree.call("pine" if hh < 40.0 else "spine", x, z, hh, rng.randf_range(0.7, 1.3), 1.0)
+				continue
+		elif b == Terrain.B_DESERT:
+			grass_kind = "grass_sand"
+			grass_n = 1 if rng.randf() < 0.25 else 0
+			if sl < 0.3 and free5 and r < 0.035 and counts["cactus"] < limits["cactus"]:
+				plant_tree.call("cactus", x, z, hh, rng.randf_range(0.7, 1.3), rng.randf_range(0.8, 1.25))
+				continue
+			if r < 0.06 and counts["dbush"] < limits["dbush"] and near_monument(x, z, 2).is_empty():
+				var s := rng.randf_range(0.5, 1.1)
+				add.call("dbush", Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh + 0.2 * s, z)), 275.0)
+				counts["dbush"] += 1
+				continue
+		elif b == Terrain.B_SNOW:
+			grass_n = 0
+			if sl < 0.5 and free5 and r < 0.1 and counts["spine"] < limits["spine"]:
+				plant_tree.call("spine", x, z, hh, rng.randf_range(0.75, 1.4), 1.0)
+				continue
+		# камни — везде, больше на склонах и в горах
+		var rock_p := 0.02 + sl * 0.1 + (0.04 if b == Terrain.B_MOUNT or b == Terrain.B_SNOW else 0.0)
+		if counts["rock"] < limits["rock"] and rng.randf() < rock_p and near_monument(x, z, 3).is_empty():
 			var s := rng.randf_range(0.4, 2.2)
-			var b := Basis.from_euler(Vector3(rng.randf() * 0.4, rng.randf() * TAU, rng.randf() * 0.4)).scaled(Vector3(s * rng.randf_range(0.8, 1.4), s, s * rng.randf_range(0.8, 1.4)))
-			add.call("rock", Transform3D(b, Vector3(x, hh - s * 0.2, z)), 275.0)
+			var bb := Basis.from_euler(Vector3(rng.randf() * 0.4, rng.randf() * TAU, rng.randf() * 0.4)).scaled(Vector3(s * rng.randf_range(0.8, 1.4), s, s * rng.randf_range(0.8, 1.4)))
+			add.call("rock", Transform3D(bb, Vector3(x, hh - s * 0.2, z)), 275.0)
 			counts["rock"] += 1
 			if s > 0.7:
 				_add_collider(x, z, s * 0.8, hh - 1.0, hh + s * 0.5)
-		elif hh > 2.5 and counts["bush"] < limits["bush"] and r < 0.06 and near_monument(x, z, 2).is_empty():
+		# кусты (часть с ягодами) — в зелёных биомах
+		elif hh > 2.5 and (b == Terrain.B_JUNGLE or b == Terrain.B_FOREST or b == Terrain.B_PLAINS) and counts["bush"] < limits["bush"] \
+				and rng.randf() < (0.12 if b == Terrain.B_JUNGLE else 0.06) and near_monument(x, z, 2).is_empty():
 			var s := rng.randf_range(0.6, 1.3)
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh + 0.35 * s, z))
 			add.call("bush", tf, 275.0)
 			counts["bush"] += 1
-			if counts["berry"] < limits["berry"] and rng.randf() < 0.25:
+			if counts["berry"] < limits["berry"] and rng.randf() < (0.3 if b == Terrain.B_JUNGLE else 0.22):
 				var bt := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh - 0.1, z))
 				interactables.append({"type": "bush", "index": berry_xf.size(), "xf": bt, "pos": Vector3(x, hh + 0.5, z), "has": true, "timer": 0.0, "name": "Ягодный куст"})
 				berry_xf.append(bt)
 				counts["berry"] += 1
-		if hh > 2.6 and sl < 0.3 and counts["grass"] < limits["grass"] and near_monument(x, z, 0).is_empty():
-			for k in 3:
+		if grass_n > 0 and hh > 2.6 and sl < 0.3 and counts["grass"] < limits["grass"] and near_monument(x, z, 0).is_empty():
+			for k in grass_n:
 				var gx := x + rng.randf_range(-3, 3)
 				var gz := z + rng.randf_range(-3, 3)
 				var gh := T.height(gx, gz)
 				if gh < 2.6:
 					continue
-				var s := rng.randf_range(0.7, 1.5)
-				add.call("grass", Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(gx, gh - 0.02, gz)), CHUNK)
+				var s := rng.randf_range(0.7, 1.5) * (1.25 if grass_kind == "grass_lush" else 1.0)
+				add.call(grass_kind, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(gx, gh - 0.02, gz)), CHUNK)
 				counts["grass"] += 1
-	chunk_mm = {"palm": {}, "tree": {}, "pine": {}}
-	for key in chunks["palm"]:
-		chunk_mm["palm"][key] = [_emit_multimesh(meshes["palm_t"], chunks["palm"][key], 900.0, true, "PalmT"),
-			_emit_multimesh(meshes["palm_l"], chunks["palm"][key], 900.0, true, "PalmL")]
-	for key in chunks["tree"]:
-		chunk_mm["tree"][key] = [_emit_multimesh(meshes["tree"], chunks["tree"][key], 900.0, true, "Trees")]
-	for key in chunks["pine"]:
-		chunk_mm["pine"][key] = [_emit_multimesh(meshes["pine"], chunks["pine"][key], 900.0, true, "Pines")]
+	chunk_mm = {}
+	for type in TREE_KINDS:
+		chunk_mm[type] = {}
+		for key in chunks[type]:
+			if type == "palm":
+				chunk_mm[type][key] = [_emit_multimesh(meshes["palm_t"], chunks[type][key], 900.0, true, "PalmT"),
+					_emit_multimesh(meshes["palm_l"], chunks[type][key], 900.0, true, "PalmL")]
+			else:
+				chunk_mm[type][key] = [_emit_multimesh(meshes[type], chunks[type][key], 900.0, true, str(type).capitalize())]
 	for key in chunks["rock"]:
 		_emit_multimesh(meshes["rock"], chunks["rock"][key], 500.0, true, "Rocks")
-	for key in chunks["bush"]:
-		_emit_multimesh(meshes["bush"], chunks["bush"][key], 260.0, true, "Bushes")
-	for key in chunks["grass"]:
-		_emit_multimesh(meshes["grass"], chunks["grass"][key], 85.0, false, "Grass")
+	for type in ["bush", "dbush"]:
+		for key in chunks[type]:
+			_emit_multimesh(meshes[type], chunks[type][key], 260.0, true, "Bushes")
+	for type in GRASS_KINDS:
+		for key in chunks[type]:
+			_emit_multimesh(meshes[type], chunks[type][key], 85.0, false, "Grass")
 	# ягоды — общий MultiMesh, сорванные прячутся
 	var parts := []
 	var berry_m := Tex.color_mat(Color(0.82, 0.09, 0.16), {"emission": Color(0.2, 0, 0), "roughness": 0.4})
@@ -454,6 +575,8 @@ func _grid_add(e: Dictionary) -> void:
 
 func _add_tree(type: String, tf: Transform3D, idx: int, cs: CollisionShape3D, amount: int) -> void:
 	var s := tf.basis.get_scale().x
+	if type == "cactus":
+		s = minf(s, 1.0)
 	_grid_add({"kind": "tree", "type": type, "pos": tf.origin, "r": 0.45 * s + 0.2, "left": int(amount * s), "max": int(amount * s),
 		"key": _chunk_key(tf.origin.x, tf.origin.z, 275.0), "idx": idx, "xf": tf, "cs": cs, "timer": 0.0})
 
@@ -741,20 +864,24 @@ func _cotton_mesh() -> Mesh:
 
 func scatter_resources() -> void:
 	var counts := {"stone": 0, "metal": 0, "sulfur": 0, "cotton": 0}
-	var limits := {"stone": 75, "metal": 55, "sulfur": 40, "cotton": 170}
+	var limits := {"stone": 160, "metal": 120, "sulfur": 90, "cotton": 360}
 	var cotton := _cotton_mesh()
-	for t in 9000:
+	for t in 22000:
 		var a := rng.randf() * TAU
-		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 0.93
+		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 1.05
 		var x := cos(a) * d
 		var z := sin(a) * d
 		var hh := h(x, z)
 		if hh < 1.2 or not near_monument(x, z, 6).is_empty():
 			continue
 		var sl := terrain.slope(x, z)
+		var b := terrain.biome(x, z)
 		var r := rng.randf()
 		if r < 0.45:
+			# хлопок растёт на равнинах и в лесу, реже в джунглях; в пустыне, горах и снегах его нет
 			if counts["cotton"] >= limits["cotton"] or hh > 22.0 or sl > 0.35:
+				continue
+			if b != Terrain.B_PLAINS and b != Terrain.B_FOREST and (b != Terrain.B_JUNGLE or rng.randf() < 0.5):
 				continue
 			var mi := MeshInstance3D.new()
 			mi.mesh = cotton
@@ -768,11 +895,23 @@ func scatter_resources() -> void:
 		else:
 			if sl > 0.55:
 				continue
+			# руды больше в горах, снегах и пустыне; в зелёных биомах — реже
+			var rich := b == Terrain.B_MOUNT or b == Terrain.B_SNOW or b == Terrain.B_DESERT
+			if not rich and rng.randf() < 0.55:
+				continue
 			var kind := "stone"
 			var q := rng.randf()
-			if q < 0.3:
+			var pm := 0.3
+			var ps := 0.2
+			if b == Terrain.B_MOUNT or b == Terrain.B_SNOW:
+				pm = 0.45
+				ps = 0.15
+			elif b == Terrain.B_DESERT:
+				pm = 0.15
+				ps = 0.45
+			if q < pm:
 				kind = "metal"
-			elif q < 0.5:
+			elif q < pm + ps:
 				kind = "sulfur"
 			if counts[kind] >= limits[kind]:
 				continue
@@ -867,28 +1006,31 @@ func add_collect(kind: String, x: float, z: float) -> void:
 
 func scatter_collectibles() -> void:
 	var counts := {"stones": 0, "wood": 0, "metal_ore": 0, "sulfur_ore": 0, "mushroom": 0}
-	var limits := {"stones": 90, "wood": 90, "metal_ore": 40, "sulfur_ore": 35, "mushroom": 60}
-	for t in 30000:
+	var limits := {"stones": 200, "wood": 200, "metal_ore": 90, "sulfur_ore": 80, "mushroom": 130}
+	for t in 70000:
 		var a := rng.randf() * TAU
-		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 0.93
+		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 1.05
 		var x := cos(a) * d
 		var z := sin(a) * d
 		var hh := h(x, z)
 		if hh < 1.0 or terrain.slope(x, z) > 0.45 or not near_monument(x, z, 5).is_empty():
 			continue
 		var fo := terrain.forest(x, z)
+		var b := terrain.biome(x, z)
+		var green := b == Terrain.B_JUNGLE or b == Terrain.B_FOREST
 		var r := rng.randf()
 		var kind := ""
 		if r < 0.3:
 			kind = "stones"
 		elif r < 0.6:
-			kind = "wood" if (fo > 0.2 or hh < 6.0) else ""
+			kind = "wood" if (b != Terrain.B_DESERT and b != Terrain.B_MOUNT and (fo > 0.2 or hh < 6.0 or green)) else ""
 		elif r < 0.75:
-			kind = "metal_ore" if hh > 7.0 else ""
+			kind = "metal_ore" if (hh > 7.0 or b == Terrain.B_MOUNT or b == Terrain.B_SNOW) else ""
 		elif r < 0.88:
-			kind = "sulfur_ore" if hh > 9.0 else ""
+			kind = "sulfur_ore" if (hh > 9.0 or b == Terrain.B_DESERT) else ""
 		else:
-			kind = "mushroom" if (fo > 0.35 and hh > 3.5) else ""
+			# грибы — в лесу и джунглях
+			kind = "mushroom" if (green and hh > 3.0 and (fo > 0.25 or b == Terrain.B_JUNGLE)) else ""
 		if kind == "" or counts[kind] >= limits[kind]:
 			continue
 		add_collect(kind, x, z)
@@ -903,11 +1045,11 @@ static func _loose_kind(r: float) -> String:
 
 func scatter_loose() -> void:
 	var n := 0
-	for t in 4000:
-		if n >= 36:
+	for t in 9000:
+		if n >= 80:
 			break
 		var a := rng.randf() * TAU
-		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 0.95
+		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 1.05
 		var x := cos(a) * d
 		var z := sin(a) * d
 		var hh := h(x, z)
@@ -934,7 +1076,7 @@ func apply_container(it: Dictionary) -> void:
 func relocate_loose(it: Dictionary) -> bool:
 	for t in 300:
 		var a := randf() * TAU
-		var d := sqrt(randf()) * Terrain.ISLAND_RADIUS * 0.95
+		var d := sqrt(randf()) * Terrain.ISLAND_RADIUS * 1.05
 		var x := cos(a) * d
 		var z := sin(a) * d
 		var hh := h(x, z)

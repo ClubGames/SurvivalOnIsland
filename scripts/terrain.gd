@@ -2,17 +2,36 @@ class_name Terrain
 extends RefCounted
 ## Карта высот острова, меш, коллизия, вода, изображение карты
 
-const WORLD_SIZE := 1100.0
-const GRID := 256
+const WORLD_SIZE := 1640.0
+const GRID := 384
 const CELL := WORLD_SIZE / GRID
-const ISLAND_RADIUS := 430.0
+const ISLAND_RADIUS := 640.0
 const N := GRID + 1
+
+# ---- биомы ----
+const B_BEACH := 0
+const B_JUNGLE := 1
+const B_FOREST := 2
+const B_PLAINS := 3
+const B_MOUNT := 4
+const B_DESERT := 5
+const B_SNOW := 6
+const BIOME_NAMES := ["Пляж", "Джунгли", "Лес", "Равнины", "Горы", "Пустыня", "Снега"]
+const BIOME_COLORS := [Color(0.95, 0.85, 0.55), Color(0.35, 0.85, 0.3), Color(0.45, 0.75, 0.35), Color(0.8, 0.85, 0.4),
+	Color(0.75, 0.72, 0.68), Color(1.0, 0.75, 0.4), Color(0.85, 0.93, 1.0)]
+const BEACH_H := 2.6       # ниже — пляж (кроме снежного берега)
+const BLEND := 34.0        # ширина перехода между биомами, м
 
 var seed_v: int
 var h := PackedFloat32Array()
 var noise := FastNoiseLite.new()
 var noise2 := FastNoiseLite.new()
 var forest_noise := FastNoiseLite.new()
+var warp := FastNoiseLite.new()
+var centers: Array[Vector2] = []   # центры биомов 1..6 (индекс = биом − 1)
+var bw := PackedFloat32Array()     # веса шести биомов в каждой вершине сетки
+var dom := PackedByteArray()       # преобладающий биом вершины (1..6)
+var vcols := PackedColorArray()    # цвета вершин рельефа (для карты)
 
 func _init(s: int) -> void:
 	seed_v = s
@@ -27,8 +46,79 @@ func _init(s: int) -> void:
 	forest_noise.seed = s + 99
 	forest_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	forest_noise.frequency = 0.008
+	warp.seed = s + 501
+	warp.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	warp.frequency = 0.0026
+	warp.fractal_octaves = 3
 	h.resize(N * N)
+	bw.resize(N * N * 6)
+	dom.resize(N * N)
+	_plan_biomes()
 	generate()
+
+## Горы — в середине острова, остальные пять биомов — кольцом вокруг них.
+## Порядок кольца постоянный, чтобы снега не соседствовали с пустыней и джунглями
+func _plan_biomes() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_v * 31 + 7
+	var ring := [B_SNOW, B_FOREST, B_JUNGLE, B_DESERT, B_PLAINS]
+	if r.randf() < 0.5:
+		ring.reverse()
+	centers.resize(6)
+	var base := r.randf() * TAU
+	for i in 5:
+		var a := base + i * TAU / 5.0 + r.randf_range(-0.25, 0.25)
+		centers[int(ring[i]) - 1] = Vector2(cos(a), sin(a)) * ISLAND_RADIUS * r.randf_range(0.5, 0.62)
+	var ma := r.randf() * TAU
+	centers[B_MOUNT - 1] = Vector2(cos(ma), sin(ma)) * ISLAND_RADIUS * r.randf_range(0.0, 0.14)
+
+## Веса биомов 1..6 в точке (сумма 1): ближайший центр с изломанной границей и плавным переходом
+func weights(x: float, z: float) -> PackedFloat32Array:
+	var wx := x + warp.get_noise_2d(x, z) * 150.0
+	var wz := z + warp.get_noise_2d(x + 917.0, z - 311.0) * 150.0
+	var d := PackedFloat32Array()
+	d.resize(6)
+	var mn := INF
+	for i in 6:
+		var c: Vector2 = centers[i]
+		var dd := Vector2(wx - c.x, wz - c.y).length()
+		if i == B_MOUNT - 1:
+			dd *= 1.25
+		d[i] = dd
+		mn = minf(mn, dd)
+	var s := 0.0
+	for i in 6:
+		var w := exp(-(d[i] - mn) / BLEND)
+		d[i] = w
+		s += w
+	for i in 6:
+		d[i] /= s
+	return d
+
+func _grid_k(x: float, z: float) -> int:
+	var i := clampi(roundi((x + WORLD_SIZE / 2.0) / CELL), 0, GRID)
+	var j := clampi(roundi((z + WORLD_SIZE / 2.0) / CELL), 0, GRID)
+	return j * N + i
+
+## Биом в точке: B_BEACH у воды, иначе преобладающий
+func biome(x: float, z: float) -> int:
+	var b := int(dom[_grid_k(x, z)])
+	if b != B_SNOW and height(x, z) < BEACH_H:
+		return B_BEACH
+	return b
+
+## Биом без учёта пляжа
+func biome_dom(x: float, z: float) -> int:
+	return int(dom[_grid_k(x, z)])
+
+## Вес биома b (1..6) в точке, 0..1
+func wt(x: float, z: float, b: int) -> float:
+	if b < 1 or b > 6:
+		return 0.0
+	return bw[_grid_k(x, z) * 6 + b - 1]
+
+static func biome_name(b: int) -> String:
+	return String(BIOME_NAMES[clampi(b, 0, BIOME_NAMES.size() - 1)])
 
 func _fbm(n: FastNoiseLite, x: float, y: float, oct: int) -> float:
 	var a := 0.5
@@ -46,15 +136,27 @@ static func smoothstep_f(a: float, b: float, x: float) -> float:
 	var t := clampf((x - a) / (b - a), 0.0, 1.0)
 	return t * t * (3.0 - 2.0 * t)
 
-func base_height(x: float, z: float) -> float:
+func base_height(x: float, z: float, w: PackedFloat32Array) -> float:
 	var d := sqrt(x * x + z * z) / ISLAND_RADIUS
-	var coast := _fbm(noise, x * 0.004, z * 0.004, 4) * 0.22 + noise2.get_noise_2d(x * 0.012, z * 0.012) * 0.05
-	var land := 1.0 - smoothstep_f(0.62, 1.02, d + coast)
-	var hills := pow(_fbm(noise, x * 0.0055 + 40.0, z * 0.0055 - 17.0, 5) * 0.5 + 0.5, 1.7) * 34.0
-	var pk := maxf(0.0, 1.0 - Vector2(x - 60.0, z + 40.0).length() / 260.0)
-	var peak := pk * pk * 26.0
+	var coast := _fbm(noise, x * 0.0032, z * 0.0032, 4) * 0.18 + noise2.get_noise_2d(x * 0.01, z * 0.01) * 0.05
+	var land := 1.0 - smoothstep_f(0.64, 1.0, d + coast)
+	if land <= 0.0:
+		return -14.0
+	var hills := _fbm(noise, x * 0.0045 + 40.0, z * 0.0045 - 17.0, 5) * 0.5 + 0.5
 	var detail := _fbm(noise2, x * 0.03, z * 0.03, 3) * 1.4
-	var hh := lerpf(-14.0, 2.2 + hills * land + peak + detail, land)
+	# у каждого биома свой рельеф; на стыках высоты смешиваются по весам
+	var top := 0.0
+	top += w[B_JUNGLE - 1] * (3.0 + pow(hills, 1.5) * 20.0)
+	top += w[B_FOREST - 1] * (4.0 + pow(hills, 1.6) * 26.0)
+	top += w[B_PLAINS - 1] * (2.5 + hills * 7.0)
+	if w[B_MOUNT - 1] + w[B_SNOW - 1] > 0.003:
+		var ridge := 1.0 - absf(_fbm(noise2, x * 0.0055 + 7.0, z * 0.0055 + 3.0, 4))
+		top += w[B_MOUNT - 1] * (12.0 + pow(ridge, 2.2) * 52.0 + hills * 12.0)
+		top += w[B_SNOW - 1] * (9.0 + hills * 16.0 + pow(ridge, 2.0) * 30.0)
+	if w[B_DESERT - 1] > 0.003:
+		var dunes := 1.0 - absf(noise.get_noise_2d(x * 0.014 + 90.0, z * 0.009))
+		top += w[B_DESERT - 1] * (3.0 + dunes * 5.0 + hills * 6.0)
+	var hh := lerpf(-14.0, 2.2 + top * land + detail, land)
 	if land > 0.05 and land < 0.6:
 		hh = lerpf(hh, minf(hh, 1.6 + (land - 0.05) * 8.0), 0.5)
 	return hh
@@ -64,7 +166,15 @@ func generate() -> void:
 		for i in N:
 			var x := -WORLD_SIZE / 2.0 + i * CELL
 			var z := -WORLD_SIZE / 2.0 + j * CELL
-			h[j * N + i] = base_height(x, z)
+			var k := j * N + i
+			var w := weights(x, z)
+			var best := 0
+			for b in 6:
+				bw[k * 6 + b] = w[b]
+				if w[b] > w[best]:
+					best = b
+			dom[k] = best + 1
+			h[k] = base_height(x, z, w)
 
 func flatten(cx: float, cz: float, radius: float, target: float, blend: float = 14.0) -> void:
 	var r2 := radius + blend
@@ -111,23 +221,46 @@ func slope(x: float, z: float) -> float:
 func forest(x: float, z: float) -> float:
 	return forest_noise.get_noise_2d(x, z) * 0.5 + 0.5
 
-func color_at(x: float, z: float, hh: float, sl: float) -> Color:
+## Цвет вершины k: смесь цветов биомов по весам, пляж у воды, скалы на склонах.
+## Альфа — доля «песчаной» фактуры (0 — песок/снег, 1 — трава)
+func color_at(k: int, x: float, z: float, hh: float, sl: float) -> Color:
 	var v := noise2.get_noise_2d(x * 0.02, z * 0.02) * 0.5 + 0.5
 	var c: Color
 	if hh < -1.0:
 		c = Color(0.55, 0.5, 0.36).lerp(Color(0.3, 0.32, 0.28), clampf(-hh / 12.0, 0.0, 1.0))
-	elif hh < 2.0:
-		c = Color(0.76, 0.68, 0.48) * (0.92 + v * 0.1)
+		c.a = 0.0
+		return c
+	var wj := bw[k * 6 + B_JUNGLE - 1]
+	var wf := bw[k * 6 + B_FOREST - 1]
+	var wp := bw[k * 6 + B_PLAINS - 1]
+	var wm := bw[k * 6 + B_MOUNT - 1]
+	var wd := bw[k * 6 + B_DESERT - 1]
+	var ws := bw[k * 6 + B_SNOW - 1]
+	var cj := Color(0.2 + v * 0.06, 0.42 + v * 0.06, 0.12)
+	var cf := Color(0.33 + v * 0.1, 0.52 + v * 0.06, 0.19).lerp(Color(0.22, 0.4, 0.15), forest(x, z) * 0.6)
+	var cp := Color(0.52 + v * 0.1, 0.6 + v * 0.05, 0.27)
+	var cm := Color(0.4, 0.5, 0.26).lerp(Color(0.47 + v * 0.06, 0.46 + v * 0.05, 0.42), clampf((hh - 10.0) / 14.0, 0.0, 1.0))
+	if hh > 56.0:
+		cm = cm.lerp(Color(0.92, 0.94, 0.97), clampf((hh - 56.0) / 8.0, 0.0, 1.0))
+	var cd := Color(0.84, 0.72, 0.49) * (0.92 + v * 0.12)
+	var cs := Color(0.9 + v * 0.06, 0.93 + v * 0.05, 0.97 + v * 0.03)
+	c = cj * wj + cf * wf + cp * wp + cm * wm + cd * wd + cs * ws
+	var sand := clampf(wd + ws * 0.85, 0.0, 1.0)
+	# берег: песок, у снегов — серая галька
+	var beach := (Color(0.76, 0.68, 0.48) * (0.92 + v * 0.1)).lerp(Color(0.62, 0.63, 0.64), ws)
+	if hh < 2.0:
+		c = beach
+		sand = 1.0
 	elif hh < 2.8:
-		c = Color(0.76, 0.68, 0.48).lerp(Color(0.42, 0.58, 0.24), (hh - 2.0) / 0.8)
-	else:
-		c = Color(0.36 + v * 0.1, 0.55 + v * 0.06, 0.2)
-		c = c.lerp(Color(0.22, 0.4, 0.15), forest(x, z) * 0.6)
-		if hh > 26.0:
-			c = c.lerp(Color(0.5, 0.5, 0.45), clampf((hh - 26.0) / 10.0, 0.0, 1.0))
+		var t := (hh - 2.0) / 0.8
+		c = beach.lerp(c, t)
+		sand = lerpf(1.0, sand, t)
 	if sl > 0.22 and hh > 1.0:
-		c = c.lerp(Color(0.45, 0.43, 0.4), clampf((sl - 0.22) * 4.0, 0.0, 1.0))
-	c.a = 1.0
+		var rock := Color(0.45, 0.43, 0.4).lerp(Color(0.66, 0.47, 0.33), wd).lerp(Color(0.42, 0.44, 0.48), ws)
+		var rt := clampf((sl - 0.22) * 4.0, 0.0, 1.0)
+		c = c.lerp(rock, rt)
+		sand *= 1.0 - rt
+	c.a = 1.0 - sand
 	return c
 
 func _grid_normal(i: int, j: int) -> Vector3:
@@ -155,7 +288,8 @@ func build(parent: Node3D) -> void:
 			verts[k] = Vector3(x, h[k], z)
 			var nn := _grid_normal(i, j)
 			norms[k] = nn
-			cols[k] = color_at(x, z, h[k], 1.0 - nn.y)
+			cols[k] = color_at(k, x, z, h[k], 1.0 - nn.y)
+	vcols = cols
 	var idx := PackedInt32Array()
 	idx.resize(GRID * GRID * 6)
 	var faces := PackedVector3Array()
@@ -238,21 +372,33 @@ func build_water(parent: Node3D) -> ShaderMaterial:
 	parent.add_child(mi)
 	return mat
 
-## Изображение карты для миникарты/большой карты
+## Изображение карты для миникарты/большой карты (цвета берутся из вершин рельефа)
 func build_map_image(size: int = 512) -> Image:
 	var img := Image.create(size, size, false, Image.FORMAT_RGB8)
 	for y in size:
 		for x in size:
-			var wx := -WORLD_SIZE / 2.0 + (float(x) / size) * WORLD_SIZE
-			var wz := -WORLD_SIZE / 2.0 + (float(y) / size) * WORLD_SIZE
+			var wx := -WORLD_SIZE / 2.0 + (float(x) + 0.5) / size * WORLD_SIZE
+			var wz := -WORLD_SIZE / 2.0 + (float(y) + 0.5) / size * WORLD_SIZE
 			var hh := height(wx, wz)
 			var c: Color
 			if hh < 0.0:
 				var t := clampf(-hh / 14.0, 0.0, 1.0)
 				c = Color(lerpf(70, 20, t) / 255.0, lerpf(160, 70, t) / 255.0, lerpf(190, 120, t) / 255.0)
 			else:
-				var c2 := color_at(wx, wz, hh, slope(wx, wz))
-				var shade := 0.8 + clampf(hh / 40.0, 0.0, 0.4)
+				var c2 := _vcol(wx, wz)
+				var shade := 0.8 + clampf(hh / 60.0, 0.0, 0.35)
 				c = Color(minf(1.0, c2.r * shade), minf(1.0, c2.g * shade), minf(1.0, c2.b * shade))
 			img.set_pixel(x, y, c)
 	return img
+
+## Цвет рельефа в точке — билинейно по вершинам
+func _vcol(x: float, z: float) -> Color:
+	var gx := clampf((x + WORLD_SIZE / 2.0) / CELL, 0.0, GRID - 0.001)
+	var gz := clampf((z + WORLD_SIZE / 2.0) / CELL, 0.0, GRID - 0.001)
+	var i := floori(gx)
+	var j := floori(gz)
+	var fx := gx - i
+	var fz := gz - j
+	var a := vcols[j * N + i].lerp(vcols[j * N + i + 1], fx)
+	var b := vcols[(j + 1) * N + i].lerp(vcols[(j + 1) * N + i + 1], fx)
+	return a.lerp(b, fz)

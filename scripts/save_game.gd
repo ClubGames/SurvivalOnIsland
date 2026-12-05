@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 8   # 8 — задания жителей, репутация, стражник-компаньон; 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 9   # 9 — большой остров с биомами (старые сохранения переносят только прогресс игрока); 8 — задания жителей, репутация, стражник-компаньон; 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -383,6 +383,40 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 		Building.spawn(g, bdata)
 
 
+
+## С этой версии остров другой (больше, с биомами): мир старого сохранения к нему не подходит
+const WORLD_GEN_VERSION := 9
+
+static func legacy_world(d: Dictionary) -> bool:
+	return not d.is_empty() and int(d.get("version", 0)) < WORLD_GEN_VERSION
+
+## Перенос со старого острова: день, вещи, изучения, задания и репутация. Постройки, сундуки и NPC — нового острова
+static func apply_progress(g, d: Dictionary) -> void:
+	g.day = int(d.get("day", 1))
+	g.hour = 8.0
+	if d.get("stats") is Dictionary:
+		for k in d["stats"]:
+			g.stats[k] = d["stats"][k]
+	var pd: Dictionary = d.get("player", {})
+	var p: Player = g.player
+	p.hp = clampf(float(pd.get("hp", 100.0)), 30.0, 100.0)
+	p.food = maxf(40.0, float(pd.get("food", 100.0)))
+	p.water = maxf(40.0, float(pd.get("water", 100.0)))
+	if g.quests != null:
+		g.quests.from_dict(pd.get("quests", {}))
+		# задания привязаны к местам старого острова — остаётся только репутация
+		g.quests.active.clear()
+		g.quests.offers.clear()
+	if pd.has("main"):
+		p.main = Inv.copy(pd["main"])
+		p.belt = Inv.copy(pd["belt"])
+		p.wear = Inv.copy(pd["wear"])
+		p.sel = int(pd["sel"])
+		p.known = (pd["known"] as Array).duplicate()
+		p.queue = (pd["queue"] as Array).duplicate(true)
+	p.weapon = ""
+	p.held_id = "-"
+	p.changed()
 
 ## Вызывается из Main._init_game после генерации острова, создания игрока и торговцев
 static func apply(g, d: Dictionary) -> void:

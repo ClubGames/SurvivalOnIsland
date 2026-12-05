@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 
-// Рельеф: цвет биома — из вершинных цветов, фактура и оттенки — из текстур (трава / песок / скала).
+// Рельеф: цвет биома (джунгли, лес, равнины, горы, пустыня, снега, пляж) — из вершинных цветов, фактура и оттенки — из текстур (трава / песок / скала).
 // Текстура делится на свой средний цвет, поэтому оттенок местности задаёт вершина, а текстура даёт детали.
 // Повторяемость разбивается вторым поворотным слоем той же текстуры, смешанным по шуму.
 uniform sampler2D tex_grass : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -53,7 +53,8 @@ void fragment() {
 	float slope = 1.0 - wnrm.y;
 	// граница песка рваная, а не ровная линия по высоте
 	float edge = (vnoise(wpos.xz * 0.35) - 0.5) * 0.7;
-	float sand_w = 1.0 - smoothstep(1.7, 2.7, wpos.y + edge);
+	// пустыня и снега — песчаная фактура везде (альфа вершины: 0 — песок/снег, 1 — трава)
+	float sand_w = max(1.0 - smoothstep(1.7, 2.7, wpos.y + edge), 1.0 - COLOR.a);
 	float rock_w = smoothstep(0.2, 0.36, slope + edge * 0.08) * step(1.0, wpos.y);
 	vec3 detail = mix(mix(grass, sand, sand_w), rock, rock_w);
 	// цветовые скачки текстуры приглушаем: оттенок задаёт биом, текстура — в основном светотень

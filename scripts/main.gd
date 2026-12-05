@@ -511,6 +511,11 @@ func restart_random() -> void:
 	start_game()
 
 func _init_game(sd: int, save: Dictionary = {}) -> void:
+	# сохранение с прежнего маленького острова: остров создаётся заново, переносится только прогресс игрока
+	var legacy := {}
+	if SaveGame.legacy_world(save):
+		legacy = save
+		save = {}
 	var loading := not save.is_empty()
 	var t0 := Time.get_ticks_msec()
 	print("Старт генерации, сид %d" % sd)
@@ -615,6 +620,8 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 		_fill_animals(40.0)
 	if loading:
 		SaveGame.apply(self, save)
+	if not legacy.is_empty():
+		SaveGame.apply_progress(self, legacy)
 	last_save_t = elapsed
 
 	for i in 3:
@@ -640,6 +647,9 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 		hud.message("Игра загружена: день %d, %02d:%02d" % [day, int(hour), int(fmod(hour, 1.0) * 60.0)], "good")
 		return
 	if client:
+		return
+	if not legacy.is_empty():
+		hud.message("Остров стал больше — теперь на нём семь биомов! Сохранение было со старого острова: день, вещи, изучения и репутация перенесены, а постройки и метки остались на старом острове.", "warn")
 		return
 	hud.message("Вы очнулись на берегу после кораблекрушения...", "info")
 	hud.message("Обыщите обломки корабля — там может быть что-то полезное.", "info")
@@ -2284,7 +2294,10 @@ func find_boss():
 
 # ---------------- животные ----------------
 ## Сколько животных держать на острове (волки — стаями)
-const ANIMAL_TARGET := {"deer": 10, "boar": 7, "wolf": 2}
+const ANIMAL_TARGET := {"deer": 16, "boar": 11, "wolf": 3}
+## Любимые биомы зверей: олени — равнины и лес, кабаны — джунгли и лес, волки — лес, горы и снега
+const ANIMAL_BIOMES := {"deer": [Terrain.B_PLAINS, Terrain.B_FOREST], "boar": [Terrain.B_JUNGLE, Terrain.B_FOREST],
+	"wolf": [Terrain.B_FOREST, Terrain.B_MOUNT, Terrain.B_SNOW]}
 
 func animals_of(sp: String) -> Array:
 	return actors.filter(func(a): return a is Animal and a.alive and not a.removed and a.species == sp)
@@ -2296,15 +2309,18 @@ func wolf_packs() -> int:
 	return seen.size()
 
 ## Место для зверя: суша, не у монументов, не ближе min_d к игрокам
-func _animal_spot(min_d: float) -> Vector3:
+func _animal_spot(min_d: float, sp: String = "") -> Vector3:
 	var R := Terrain.ISLAND_RADIUS
-	for t in 40:
+	var pref: Array = ANIMAL_BIOMES.get(sp, [])
+	for t in 60:
 		var a := randf() * TAU
-		var r := randf_range(R * 0.12, R * 0.88)
+		var r := randf_range(R * 0.12, R * 1.0)
 		var x := cos(a) * r
 		var z := sin(a) * r
 		var hh := world.h(x, z)
 		if hh < 1.5 or hh > 40.0:
+			continue
+		if not pref.is_empty() and t < 45 and not pref.has(world.terrain.biome(x, z)):
 			continue
 		if not world.near_monument(x, z, 20.0).is_empty():
 			continue
@@ -2332,11 +2348,11 @@ func _fill_animals(min_d: float) -> void:
 	for sp in ["deer", "boar"]:
 		var need := int(ANIMAL_TARGET[sp]) - animals_of(sp).size()
 		for i in need:
-			var p := _animal_spot(min_d)
+			var p := _animal_spot(min_d, sp)
 			if p != Vector3.INF:
 				spawn_animal(sp, p)
 	for i in int(ANIMAL_TARGET["wolf"]) - wolf_packs():
-		var p2 := _animal_spot(min_d + 20.0)
+		var p2 := _animal_spot(min_d + 20.0, "wolf")
 		if p2 != Vector3.INF:
 			spawn_wolf_pack(p2)
 
@@ -2352,12 +2368,12 @@ func _animal_director(dt: float) -> void:
 	# по одному зверю за раз, подальше от игроков
 	for sp in ["deer", "boar"]:
 		if animals_of(sp).size() < int(ANIMAL_TARGET[sp]):
-			var p := _animal_spot(80.0)
+			var p := _animal_spot(80.0, sp)
 			if p != Vector3.INF:
 				spawn_animal(sp, p)
 			return
 	if wolf_packs() < int(ANIMAL_TARGET["wolf"]):
-		var p3 := _animal_spot(110.0)
+		var p3 := _animal_spot(110.0, "wolf")
 		if p3 != Vector3.INF:
 			spawn_wolf_pack(p3)
 
@@ -2667,6 +2683,7 @@ func update(dt: float, input_active: bool) -> void:
 	var fo2 := get_viewport().gui_get_focus_owner()
 	var can_walk: bool = WALK_PANELS.has(hud.panel) and not (fo2 is LineEdit) and get_window().has_focus()
 	player.tick(dt, input_active, can_walk and not autotest)
+	_biome_tick(dt)
 	_tick_crafting(dt)
 	sky.update(hour)
 	world.player_pos = player.position
@@ -2710,6 +2727,25 @@ func update(dt: float, input_active: bool) -> void:
 		if fd < 12.0:
 			fire_prox = maxf(fire_prox, 1.0 - fd / 12.0)
 	sfx.set_fire(fire_prox)
+
+## Сообщение при входе в другой биом (после пары секунд в нём — чтобы не мигало на границе)
+var biome_shown := -1
+var biome_t := 0.0
+func _biome_tick(dt: float) -> void:
+	var b: int = player.biome
+	if b < 0 or b == Terrain.B_BEACH or b == biome_shown or not player.alive:
+		biome_t = 0.0
+		return
+	biome_t += dt
+	if biome_t < 2.0:
+		return
+	biome_t = 0.0
+	biome_shown = b
+	var hint := String(BIOME_HINTS.get(b, ""))
+	hud.message("Биом: %s%s" % [Terrain.biome_name(b), (" — " + hint) if hint != "" else ""], "warn" if hint != "" else "info")
+
+const BIOME_HINTS := {Terrain.B_DESERT: "днём жажда мучает почти вдвое сильнее, берите воду", Terrain.B_SNOW: "холод: без костра или факела голод растёт быстрее",
+	Terrain.B_MOUNT: "здесь больше металлической руды", Terrain.B_JUNGLE: "кокосы, ягоды и кабаны"}
 
 const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец", "guard": "Стражник",
 	"deer": "Олень", "boar": "Кабан", "wolf": "Волк"}
@@ -4507,6 +4543,195 @@ func _test_v152() -> bool:
 	for e in errs:
 		_log("V152 ERR: " + str(e))
 	_log("v0.15.2: ошибок %d" % errs.size())
+	return errs.is_empty()
+
+## v0.17: биомы и большой остров
+func _test_v17() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.downed = false
+	player.hp = 100000.0
+	var keep_pos := player.position
+	var keep_hour := hour
+	var T: Terrain = world.terrain
+	# 1. остров больше прежнего, на суше все шесть биомов
+	var land := 0
+	var cnt := {}
+	var step := 8.0
+	var x := -Terrain.WORLD_SIZE / 2.0
+	while x < Terrain.WORLD_SIZE / 2.0:
+		var z := -Terrain.WORLD_SIZE / 2.0
+		while z < Terrain.WORLD_SIZE / 2.0:
+			if world.h(x, z) > 0.5:
+				land += 1
+				var b := T.biome(x, z)
+				cnt[b] = int(cnt.get(b, 0)) + 1
+			z += step
+		x += step
+	var area := land * step * step
+	_log("биомы: суша %.2f км², %s" % [area / 1e6, str(cnt)])
+	if area < 420000.0:
+		errs.append("остров мал: %.0f м²" % area)
+	for b in range(1, 7):
+		if float(cnt.get(b, 0)) / maxf(1.0, land) < 0.04:
+			errs.append("биома «%s» почти нет: %d" % [Terrain.biome_name(b), int(cnt.get(b, 0))])
+	if int(cnt.get(Terrain.B_BEACH, 0)) == 0:
+		errs.append("нет пляжей")
+	# 2. растительность по биомам
+	var trees := {}
+	var wrong := {}
+	for e in world.harvest_all:
+		if e["kind"] != "tree":
+			continue
+		var tp := String(e["type"])
+		trees[tp] = int(trees.get(tp, 0)) + 1
+		var p: Vector3 = e["pos"]
+		var bd := T.biome_dom(p.x, p.z)
+		var ok := true
+		match tp:
+			"cactus":
+				ok = bd == Terrain.B_DESERT
+			"jtree":
+				ok = bd == Terrain.B_JUNGLE
+			"spine":
+				ok = bd == Terrain.B_SNOW or bd == Terrain.B_MOUNT
+		if not ok:
+			wrong[tp] = int(wrong.get(tp, 0)) + 1
+	_log("деревья по видам: %s, не в своём биоме: %s" % [str(trees), str(wrong)])
+	for tp in ["palm", "tree", "pine", "jtree", "spine", "cactus"]:
+		if int(trees.get(tp, 0)) < 30:
+			errs.append("мало деревьев «%s»: %d" % [tp, int(trees.get(tp, 0))])
+	for tp in wrong:
+		if int(wrong[tp]) > 0:
+			errs.append("«%s» растёт не в своём биоме: %d" % [tp, int(wrong[tp])])
+	# 3. руда гуще в горах, снегах и пустыне
+	var ore_rich := 0
+	var ore_all := 0
+	for e in world.harvest_all:
+		if e["kind"] == "ore":
+			ore_all += 1
+			var b2 := T.biome((e["pos"] as Vector3).x, (e["pos"] as Vector3).z)
+			if b2 == Terrain.B_MOUNT or b2 == Terrain.B_SNOW or b2 == Terrain.B_DESERT:
+				ore_rich += 1
+	_log("глыб: %d, из них в горах/снегах/пустыне %d" % [ore_all, ore_rich])
+	if ore_all < 200 or ore_rich * 2 < ore_all:
+		errs.append("руда распределена неверно: %d из %d" % [ore_rich, ore_all])
+	# 4. монументы: три деревни в зелёных биомах, вторые руины и самолёт
+	var vill := world.monuments_of("village")
+	if vill.size() != 3:
+		errs.append("деревень %d, нужно 3" % vill.size())
+	for v in vill:
+		var vb := T.biome_dom(float(v["x"]), float(v["z"]))
+		if vb == Terrain.B_SNOW or vb == Terrain.B_MOUNT:
+			errs.append("деревня %s в биоме %s" % [String(v["villageName"]), Terrain.biome_name(vb)])
+	if world.monuments_of("ruins").size() < 2 or world.monuments_of("plane").size() < 2:
+		errs.append("нет вторых руин или самолёта")
+	var names: Array = []
+	for m in world.monuments:
+		names.append("%s (%s)" % [String(m["name"]), Terrain.biome_name(T.biome_dom(float(m["x"]), float(m["z"])))])
+	_log("монументы: " + ", ".join(names))
+	# 5. климат: пустыня днём сушит, в снегах холодно без огня
+	var cen: Array = T.centers
+	var spot := func(b: int) -> Vector3:
+		var c: Vector2 = cen[b - 1]
+		for i in 400:
+			var a := randf() * TAU
+			var r := randf() * 160.0
+			var px := c.x + cos(a) * r
+			var pz := c.y + sin(a) * r
+			if T.biome(px, pz) == b and world.h(px, pz) > 3.0 and T.slope(px, pz) < 0.3 and world.near_monument(px, pz, 6.0).is_empty():
+				return Vector3(px, world.h(px, pz) + 0.3, pz)
+		return Vector3.INF
+	hour = 12.0
+	sky.update(hour)
+	player.weapon = ""
+	var ds: Vector3 = spot.call(Terrain.B_DESERT)
+	var ss: Vector3 = spot.call(Terrain.B_SNOW)
+	var fs: Vector3 = spot.call(Terrain.B_FOREST)
+	if ds == Vector3.INF or ss == Vector3.INF or fs == Vector3.INF:
+		errs.append("не нашлось точек в пустыне/снегах/лесу")
+	else:
+		player.position = ds
+		var k1 := player._climate()
+		if absf(k1.y - Player.CLIMATE_DESERT_THIRST) > 0.01 or player.biome != Terrain.B_DESERT:
+			errs.append("в пустыне днём жажда не сильнее: %s, биом %d" % [str(k1), player.biome])
+		player.position = fs
+		if player._climate() != Vector2.ONE:
+			errs.append("в лесу климат не обычный")
+		player.position = ss
+		var k2 := player._climate()
+		if not player.cold or k2.x < 1.5:
+			errs.append("в снегах не холодно: %s" % str(k2))
+		world.fires.append(ss + Vector3(2, 0, 0))
+		var k3 := player._climate()
+		world.fires.pop_back()
+		if player.cold or k3 != Vector2.ONE:
+			errs.append("костёр не греет в снегах: %s" % str(k3))
+		# голод в снегах за минуту растёт быстрее, чем в лесу
+		player.food = 100.0
+		for i in 60:
+			player.position = ss
+			player.velocity = Vector3.ZERO
+			player.tick(1.0, false, false)
+		var lost_snow := 100.0 - player.food
+		player.food = 100.0
+		for i in 60:
+			player.position = fs
+			player.velocity = Vector3.ZERO
+			player.tick(1.0, false, false)
+		var lost_forest := 100.0 - player.food
+		_log("голод за минуту: в снегах %.2f, в лесу %.2f" % [lost_snow, lost_forest])
+		if lost_snow < lost_forest * 1.4:
+			errs.append("в снегах голод не сильнее")
+		# сообщение о входе в биом
+		player.position = ds
+		player._climate()
+		biome_shown = -1
+		_biome_tick(1.0)
+		_biome_tick(1.5)
+		if biome_shown != Terrain.B_DESERT:
+			errs.append("нет сообщения о входе в пустыню")
+	# 6. звери держатся своих биомов
+	var good := 0
+	for i in 20:
+		var ap := _animal_spot(0.0, "boar")
+		if ap != Vector3.INF and (ANIMAL_BIOMES["boar"] as Array).has(T.biome(ap.x, ap.z)):
+			good += 1
+	if good < 15:
+		errs.append("кабаны появляются не в джунглях и лесу: %d из 20" % good)
+	# 7. карта: размер и цвет пустыни
+	if world.map_image.get_width() != 512:
+		errs.append("карта не 512 px")
+	elif ds != Vector3.INF:
+		var mp := hud._w2map(ds)
+		var mc := world.map_image.get_pixel(int(mp.x), int(mp.y))
+		if mc.r < mc.b + 0.1:
+			errs.append("пустыня на карте не песочная: %s" % str(mc))
+	# виды биомов — для проверки скриншотами
+	hud.close_panel(true)
+	for b in [Terrain.B_JUNGLE, Terrain.B_DESERT, Terrain.B_SNOW, Terrain.B_MOUNT]:
+		var sp: Vector3 = spot.call(b)
+		if sp == Vector3.INF:
+			continue
+		player.position = sp + Vector3(0, 1.5, 0)
+		var c2: Vector2 = cen[b - 1]
+		_look_at(Vector3(c2.x, world.h(c2.x, c2.y) + 4.0, c2.y))
+		await _frames(25)
+		await _shot("17_" + String(["", "jungle", "", "", "mountains", "desert", "snow"][b]))
+	player.position = keep_pos
+	hud.open_map()
+	await _frames(8)
+	await _shot("17_map")
+	hud.close_panel(true)
+	hour = keep_hour
+	sky.update(hour)
+	player.hp = 100000.0
+	player.food = 100.0
+	player.water = 100.0
+	for e in errs:
+		_log("V17 ERR: " + str(e))
+	_log("v0.17: ошибок %d" % errs.size())
 	return errs.is_empty()
 
 ## v0.16: задания жителей, репутация, стражник-компаньон
@@ -6847,6 +7072,12 @@ func _run_autotest() -> void:
 		_log("V16 FAIL")
 		await _frames(2)
 		get_tree().quit(18)
+		return
+	var v17_ok: bool = await _test_v17()
+	if not v17_ok:
+		_log("V17 FAIL")
+		await _frames(2)
+		get_tree().quit(19)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

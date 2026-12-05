@@ -64,6 +64,8 @@ var step_t := 0.0
 var melee_t := -1.0
 var auto_reload_t := -1.0
 var fire_latch := false
+var biome := -1        # биом под ногами (Terrain.B_*)
+var cold := false      # в снегах без огня рядом
 var hurt_t := 0.0
 var eye_h := EYE
 var was_on_floor := true
@@ -73,6 +75,11 @@ var last_attacker := ""      # сетевая игра: кто ранил пос
 # плавание: далеко от острова нельзя — там акулы
 const SEA_WARN := 28.0       # с этого расстояния от берега — предупреждение
 const SEA_KILL := 48.0       # дальше — мгновенная гибель
+# климат биомов
+const CLIMATE_DESERT_THIRST := 1.8
+const CLIMATE_COLD_DAY := 1.7
+const CLIMATE_COLD_NIGHT := 2.3
+const WARM_R := 9.0         # костёр греет в этом радиусе
 var shore_d := 0.0           # примерное расстояние до суши
 var shore_t := 0.0
 var sea_warn_t := 0.0
@@ -675,6 +682,28 @@ func reload() -> void:
 	reload_total = reloading
 	game.sfx.reload_sound(weapon)
 
+## Климат биома: множители голода (x) и жажды (y).
+## Пустыня днём сушит, в снегах без огня рядом холодно — голод сильнее (ночью ещё сильнее)
+func _climate() -> Vector2:
+	var g = game
+	biome = g.world.terrain.biome(position.x, position.z)
+	cold = false
+	if biome == Terrain.B_DESERT and g.sky.daylight > 0.5:
+		return Vector2(1.0, CLIMATE_DESERT_THIRST)
+	if biome == Terrain.B_SNOW and not warm():
+		cold = true
+		return Vector2(CLIMATE_COLD_DAY if g.sky.daylight > 0.5 else CLIMATE_COLD_NIGHT, 1.0)
+	return Vector2.ONE
+
+## Греет ли что-нибудь: факел в руке или костёр/печь рядом
+func warm() -> bool:
+	if weapon == "torch":
+		return true
+	for f in game.world.fires:
+		if (f as Vector3).distance_to(position) < WARM_R:
+			return true
+	return false
+
 func press_fire() -> void:
 	fire_latch = true
 
@@ -685,8 +714,9 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if not alive:
 		return
 	var g = game
-	food = maxf(0.0, food - dt * 100.0 / 1300.0)
-	water = maxf(0.0, water - dt * 100.0 / 950.0)
+	var ck := _climate()
+	food = maxf(0.0, food - dt * 100.0 / 1300.0 * ck.x)
+	water = maxf(0.0, water - dt * 100.0 / 950.0 * ck.y)
 	if downs_t > 0.0:
 		downs_t -= dt
 		if downs_t <= 0.0:
@@ -786,7 +816,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	fall_vy = pre_vy
 	# граница мира
 	var dc := Vector2(position.x, position.z).length()
-	var lim := Terrain.ISLAND_RADIUS + 90.0
+	var lim := Terrain.ISLAND_RADIUS * 1.25
 	if dc > lim:
 		position.x *= lim / dc
 		position.z *= lim / dc

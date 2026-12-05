@@ -816,7 +816,7 @@ func _draw_minimap() -> void:
 		return
 	var pp: Vector3 = game.player.position
 	var mp := _w2map(pp)
-	var span := 110.0
+	var span := 110.0 * 1100.0 / Terrain.WORLD_SIZE   # миникарта показывает ~240 м вокруг игрока
 	var src := Rect2(mp - Vector2(span, span) / 2.0, Vector2(span, span))
 	var inner := Rect2(Vector2(3, 3), sz - Vector2(6, 6))
 	minimap.draw_texture_rect_region(map_tex, inner, src, Color(1, 1, 1, 0.95))
@@ -831,6 +831,13 @@ func _draw_minimap() -> void:
 			minimap.draw_string(font, q + Vector2(-7, 6), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 14, 15, ic[1])
 	markers_ui.draw_on_minimap(minimap, inner, src, k)
 	_draw_arrow(minimap, sz / 2.0, game.player.yaw, 8.0)
+	# биом под ногами (и холод в снегах)
+	var pb: int = game.player.biome
+	if pb >= 0:
+		var bt := Terrain.biome_name(pb) + (" · холодно" if game.player.cold else "")
+		var bc: Color = Color(0.6, 0.85, 1.0) if game.player.cold else Terrain.BIOME_COLORS[pb]
+		minimap.draw_string_outline(f_bold, Vector2(0, sz.y - 10), bt, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 13, 4, Color(0, 0, 0, 0.8))
+		minimap.draw_string(f_bold, Vector2(0, sz.y - 10), bt, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 13, bc)
 	# рамка со скруглением поверх (углы закрываются цветом рамки)
 	minimap.draw_style_box(_sb(Color.TRANSPARENT, 12, Color(0.05, 0.055, 0.06, 0.95), 4, 0), Rect2(Vector2(-1, -1), sz + Vector2(2, 2)))
 	minimap.draw_style_box(_sb(Color.TRANSPARENT, 12, Color(1, 1, 1, 0.1), 1, 0), Rect2(Vector2(2, 2), sz - Vector2(4, 4)))
@@ -1896,6 +1903,15 @@ func _draw_bigmap() -> void:
 	var sz := bigmap.size
 	bigmap.draw_texture_rect(map_tex, Rect2(Vector2.ZERO, sz), false)
 	var k := sz.x / 512.0
+	# названия биомов — крупно и полупрозрачно, под значками монументов
+	var cen: Array = game.world.terrain.centers
+	for i in cen.size():
+		var c2: Vector2 = cen[i]
+		var bq := _w2map(Vector3(c2.x, 0, c2.y)) * k
+		var bn := Terrain.biome_name(i + 1).to_upper()
+		var bcol: Color = Terrain.BIOME_COLORS[i + 1]
+		bigmap.draw_string_outline(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, 5, Color(0, 0, 0, 0.45))
+		bigmap.draw_string(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, Color(bcol, 0.75))
 	for m in game.world.monuments:
 		var q := _w2map(Vector3(m["x"], 0, m["z"])) * k
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])

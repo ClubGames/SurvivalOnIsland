@@ -330,7 +330,7 @@ func _tower(lx: float, lz: float, hh: float) -> void:
 	box(3.2, 0.15, 3.2, lx, hh + 2.0, lz, M("thatch"), {"collide": false})
 
 func label(n: String) -> void:
-	mon["name"] = n
+	mon["name"] = String(mon.get("title", n))
 
 # =================== Детали: стены с окнами, крыши, дома ===================
 ## Тонкая «заплатка» земли: тропинки, площадки, гарь
