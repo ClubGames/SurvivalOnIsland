@@ -89,6 +89,10 @@ func pop() -> void:
 func wpos(lx: float, ly: float, lz: float) -> Vector3:
 	return root.transform * Vector3(lx, ly, lz)
 
+## Мировая точка в текущей локальной системе (внутри push/pop)
+func _xw(lx: float, ly: float, lz: float) -> Vector3:
+	return root.transform * (xf * Vector3(lx, ly, lz))
+
 # ---------- примитивы ----------
 static func box_mesh(size: Vector3) -> BoxMesh:
 	var k := str(size)
@@ -316,6 +320,11 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 		bench(w * 0.3, d / 2.0 + 1.2, 0.0, 1.4)
 	if o.get("interior", true):
 		_interior(w, d, o.get("kind", "home"))
+	# дом, где жители прячутся ночью и по тревоге: точка у двери и точка внутри
+	if lift <= 0.3 and dw < 2.0 and o.get("interior", true):
+		if not mon.has("houses"):
+			mon["houses"] = []
+		(mon["houses"] as Array).append({"out": _xw(0, 0, d / 2.0 + 1.5), "door": _xw(0, 0, d / 2.0 - 0.3), "in": _xw(-0.4, 0, 0.3)})
 	if lift > 0.0:
 		for cx: float in [-w / 2.0 + 0.2, 0.0, w / 2.0 - 0.2]:
 			for cz: float in [-d / 2.0 + 0.2, d / 2.0 - 0.2]:
@@ -1232,6 +1241,7 @@ func _bandit_base() -> void:
 	crate("barrel", 17, -2)
 	crate("barrel", 17, -1.2)
 	mon["guards"] = [wpos(-3, 0, 17), wpos(3, 0, 17), wpos(-8, 0, -8), wpos(8, 0, 0), wpos(0, 0, -10), wpos(-14, 0, 2)]
+	mon["bossPos"] = wpos(2.6, 0, 2.4)
 	mon["gate"] = wpos(0, 0, S + 6)
 	mon["gateIn"] = wpos(0, 0, S - 4)
 	mon["cageDoor"] = wpos(cx, 0, cz + cw / 2.0 + 1.6)
@@ -1334,6 +1344,7 @@ func _village() -> void:
 		box(0.15, 1.3, 0.15, cos(a + 0.105) * 24.0, 0, sin(a + 0.105) * 24.0, pl, {"collide": false})
 	crate("barrel", 9, -3)
 	crate("wood", -9, 0, 0, 0.5)
+	mon["guardPosts"] = [wpos(-21, 0, 1.2), wpos(21, 0, 1.2), wpos(0, 0, 20.5)]
 	mon["homePoints"] = [wpos(-4, 0, 2), wpos(4, 0, -2), wpos(-7, 0, -8), wpos(7, 0, -6), wpos(0, 0, -12), wpos(-9, 0, 4), wpos(9, 0, 3), wpos(2, 0, 14)]
 
 ## Деревня рыбаков: локальная +Z смотрит в море, причал уходит в воду
@@ -1475,4 +1486,5 @@ func _fishing_village() -> void:
 	crate("barrel", 9, -3)
 	crate("wood", -9, 0, 0, 0.5)
 	crate("wood", px + 2.5, 58.0, deck_y, 0.4)
+	mon["guardPosts"] = [wpos(-21, 0, 1.2), wpos(21, 0, 1.2), wpos(17, 0, -14)]
 	mon["homePoints"] = [wpos(-4, 0, 1), wpos(4, 0, -1), wpos(-8, 0, -9), wpos(8, 0, -8), wpos(0, 0, -13), wpos(-8, 0, 15), wpos(3, 0, 16), wpos(10, 0, 4)]

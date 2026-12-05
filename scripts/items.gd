@@ -35,6 +35,7 @@ const ITEMS := {
 	"ammo_pistol": {"name": "Патроны (пистолет)", "icon": "•", "desc": "Для самодельного пистолета.", "price": 1.2, "ammo": true, "stack": 128},
 	"ammo_shell": {"name": "Дробь", "icon": "◉", "desc": "Для двустволки.", "price": 2.5, "ammo": true, "stack": 64},
 	"ammo_rifle": {"name": "Патроны (винтовка)", "icon": "▸", "desc": "Для винтовки.", "price": 2.5, "ammo": true, "stack": 64},
+	"arrow": {"name": "Стрела", "icon": "➶", "desc": "Деревянная стрела с каменным наконечником. Для лука.", "price": 0.8, "ammo": true, "stack": 64},
 	# --- одежда ---
 	"burlap_hood": {"name": "Капюшон из мешковины", "icon": "◠", "desc": "Лёгкая защита головы.", "wear": "head", "protect": 0.08, "price": 4.0},
 	"helmet": {"name": "Самодельный шлем", "icon": "◓", "desc": "Шлем из металлолома.", "wear": "head", "protect": 0.18, "price": 45.0},
@@ -50,6 +51,8 @@ const ITEMS := {
 	"pickaxe": {"name": "Кирка", "icon": "⛏", "desc": "Металлическая кирка — лучший инструмент для руды.", "weapon": true, "tool": true, "price": 40.0},
 	"club": {"name": "Дубина", "icon": "╱", "desc": "Палка с ржавыми гвоздями.", "weapon": true, "price": 15.0},
 	"machete": {"name": "Мачете", "icon": "⟋", "desc": "Быстрое и смертоносное.", "weapon": true, "price": 45.0},
+	"sword": {"name": "Самодельный меч", "icon": "†", "desc": "Клинок, выкованный из металлолома. Бьёт сильнее мачете.", "weapon": true, "price": 70.0},
+	"bow": {"name": "Лук", "icon": ")", "desc": "Тихое оружие охотника: выстрел не слышно издалека. Стреляет стрелами.", "weapon": true, "price": 30.0},
 	"pistol": {"name": "Самодельный пистолет", "icon": "⌐", "desc": "Ненадёжный, но стреляет.", "weapon": true, "price": 90.0},
 	"shotgun": {"name": "Двустволка", "icon": "═", "desc": "Разносит всё вблизи.", "weapon": true, "price": 170.0},
 	"rifle": {"name": "Винтовка", "icon": "━", "desc": "Точная и дальнобойная.", "weapon": true, "price": 280.0},
@@ -78,6 +81,8 @@ const WEAPONS := {
 	"club": {"name": "Дубина", "melee": true, "damage": 24.0, "range": 2.5, "rate": 0.75, "gather": {"wood": 2, "ore": 1}},
 	"machete": {"name": "Мачете", "melee": true, "damage": 38.0, "range": 2.6, "rate": 0.55, "gather": {"wood": 5, "ore": 1}},
 	"hammer": {"name": "Киянка", "melee": true, "damage": 10.0, "range": 2.4, "rate": 0.55},
+	"sword": {"name": "Самодельный меч", "melee": true, "damage": 46.0, "range": 2.7, "rate": 0.65, "gather": {"wood": 6, "ore": 1}},
+	"bow": {"name": "Лук", "melee": false, "damage": 40.0, "range": 80.0, "rate": 0.9, "mag": 1, "reload": 0.8, "ammo": "arrow", "spread": 0.01, "pellets": 1, "auto": false, "silent": true},
 	"pistol": {"name": "Самодельный пистолет", "melee": false, "damage": 28.0, "range": 90.0, "rate": 0.3, "mag": 8, "reload": 1.6, "ammo": "ammo_pistol", "spread": 0.018, "pellets": 1, "auto": false},
 	"shotgun": {"name": "Двустволка", "melee": false, "damage": 16.0, "range": 32.0, "rate": 0.9, "mag": 2, "reload": 2.2, "ammo": "ammo_shell", "spread": 0.085, "pellets": 8, "auto": false},
 	"rifle": {"name": "Винтовка", "melee": false, "damage": 70.0, "range": 250.0, "rate": 1.1, "mag": 5, "reload": 2.5, "ammo": "ammo_rifle", "spread": 0.003, "pellets": 1, "auto": false},
@@ -90,14 +95,14 @@ const TABLES := {
 	"rare": [["medkit", 8, 1, 1], ["ammo_pistol", 10, 8, 16], ["ammo_shell", 8, 4, 8], ["ammo_rifle", 6, 4, 10],
 		["machete", 4, 1, 1], ["pistol", 4, 1, 1], ["shotgun", 2, 1, 1], ["rifle", 1, 1, 1], ["watch", 4, 1, 1], ["armor", 2, 1, 1],
 		["pipe", 6, 1, 2], ["spring", 6, 1, 2], ["gears", 5, 1, 2], ["metal_frag", 8, 30, 70], ["gunpowder", 5, 10, 30], ["helmet", 2, 1, 1]],
-	"bandit": [["ammo_pistol", 10, 3, 9], ["ammo_shell", 5, 2, 4], ["bandage", 8, 1, 2], ["canned", 6, 1, 1], ["water", 6, 1, 1],
-		["rope", 6, 1, 2], ["watch", 2, 1, 1], ["machete", 1, 1, 1], ["pistol", 1, 1, 1], ["cloth", 6, 5, 12],
-		["gunpowder", 4, 5, 15], ["metal_frag", 6, 10, 25], ["burlap_hood", 2, 1, 1]],
+	"bandit": [["arrow", 12, 4, 12], ["bandage", 8, 1, 2], ["canned", 6, 1, 1], ["water", 6, 1, 1],
+		["rope", 6, 1, 2], ["watch", 2, 1, 1], ["machete", 1, 1, 1], ["bow", 2, 1, 1], ["sword", 1, 1, 1], ["cloth", 6, 5, 12],
+		["gunpowder", 3, 5, 15], ["metal_frag", 6, 10, 25], ["burlap_hood", 2, 1, 1]],
 }
 
 const SHOPS := {
 	"weapons": {"title": "Оружейник", "greet": "Железо не врёт, друг. Компоненты есть?",
-		"stock": [["club", 1], ["machete", 1], ["pistol", 1], ["shotgun", 1], ["rifle", 1], ["ammo_pistol", 10], ["ammo_shell", 6], ["ammo_rifle", 5], ["armor", 1],
+		"stock": [["club", 1], ["machete", 1], ["sword", 1], ["bow", 1], ["arrow", 10], ["pistol", 1], ["shotgun", 1], ["rifle", 1], ["ammo_pistol", 10], ["ammo_shell", 6], ["ammo_rifle", 5], ["armor", 1],
 			["metal_frag", 25], ["pipe", 1], ["spring", 1], ["gunpowder", 10], ["hatchet", 1], ["pickaxe", 1]]},
 	"medic": {"title": "Знахарка", "greet": "Опять ранен? Садись, подлатаем.",
 		"stock": [["bandage", 1], ["medkit", 1], ["water", 1], ["cloth", 20]]},
@@ -135,6 +140,12 @@ static func roll_loot(kind: String) -> Dictionary:
 			if randf() < 0.6:
 				add.call(_roll_table(TABLES["rare"]))
 			add.call(_roll_table(TABLES["common"]))
+		"boss":
+			add.call(["scrap", randi_range(40, 70)])
+			add.call(["sword", 1])
+			add.call(["watch", randi_range(1, 2)])
+			add.call(_roll_table(TABLES["rare"]))
+			add.call(_roll_table(TABLES["bandit"]))
 		"bandit":
 			add.call(["scrap", randi_range(2, 10)])
 			if randf() < 0.8:

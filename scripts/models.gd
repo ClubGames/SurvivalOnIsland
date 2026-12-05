@@ -87,6 +87,42 @@ static func weapon(id: String) -> Node3D:
 			_mi(box(Vector3(0.006, 0.46, 0.06)), steel, Vector3(0, 0.33, -0.012), Vector3.ZERO, g)
 			_mi(box(Vector3(0.0075, 0.46, 0.012)), dark, Vector3(0, 0.33, 0.02), Vector3.ZERO, g)
 			_mi(box(Vector3(0.006, 0.1, 0.052)), steel, Vector3(0, 0.585, -0.024), Vector3(-0.45, 0, 0), g)
+		"sword":
+			# самодельный меч: рукоять в верёвке, гарда поперёк клинка, клинок вверх (+Y), лезвие к -Z
+			_mi(cyl(0.019, 0.021, 0.17, 8), wrap, Vector3(0, 0, 0), Vector3.ZERO, g)
+			_mi(sphere(0.028, 8, 6), metal, Vector3(0, -0.1, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.026, 0.026, 0.17)), metal, Vector3(0, 0.095, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.008, 0.6, 0.048)), steel, Vector3(0, 0.41, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.0095, 0.52, 0.01)), dark, Vector3(0, 0.39, 0), Vector3.ZERO, g)
+			_mi(box(Vector3(0.0085, 0.06, 0.034)), rust, Vector3(0, 0.3, -0.008), Vector3.ZERO, g)
+			var tip := _mi(box(Vector3(0.008, 0.06, 0.034)), steel, Vector3(0, 0.725, 0), Vector3(0.785, 0, 0), g)
+			tip.scale = Vector3(1.0, 1.0, 1.0)
+		"bow":
+			# лук: древко вертикально (+Y), рукоять в 0, плечи изогнуты к стрелку (+Z), тетива сзади
+			var L := 0.56
+			var k := 0.11
+			var n := 7
+			for side in [-1.0, 1.0]:
+				for i in n:
+					var y0 := float(i) / n * L
+					var y1 := float(i + 1) / n * L
+					var z0 := k * pow(y0 / L, 2.0)
+					var z1 := k * pow(y1 / L, 2.0)
+					var mid := Vector3(0, side * (y0 + y1) / 2.0, (z0 + z1) / 2.0)
+					var seg_len := Vector2(y1 - y0, z1 - z0).length()
+					var ang := atan2(z1 - z0, y1 - y0) * side
+					var r0 := 0.017 - 0.008 * float(i) / n
+					_mi(cyl(r0 - 0.002, r0, seg_len + 0.004, 6), wood, mid, Vector3(ang, 0, 0), g)
+				_mi(cyl(0.012, 0.012, 0.03, 6), rope, Vector3(0, side * (L - 0.03), k * 0.9), Vector3.ZERO, g)
+			_mi(cyl(0.022, 0.022, 0.13, 8), wrap, Vector3(0, 0, 0), Vector3.ZERO, g)
+			# тетива
+			_mi(cyl(0.0025, 0.0025, L * 2.0, 4), rope, Vector3(0, 0, k + 0.004), Vector3.ZERO, g)
+			# стрела на тетиве
+			_mi(cyl(0.006, 0.006, 0.68, 5), wood, Vector3(0.018, 0.02, k - 0.33), r90, g)
+			_mi(cyl(0.0, 0.014, 0.05, 4), stone, Vector3(0.018, 0.02, k - 0.69), Vector3(-PI / 2.0, 0, 0), g)
+			_mi(box(Vector3(0.002, 0.035, 0.08)), Tex.color_mat(Color(0.92, 0.9, 0.85)), Vector3(0.018, 0.02, k - 0.05), Vector3.ZERO, g)
+			_marker("Muzzle", Vector3(0.018, 0.02, -0.6), g)
+			_marker("LeftGrip", Vector3(0.0, 0.0, k + 0.03), g)
 		"stone_hatchet", "hatchet", "stone_pickaxe", "pickaxe":
 			var is_stone := id.begins_with("stone")
 			var head_m: Material = stone if is_stone else metal
@@ -218,6 +254,13 @@ static func held_item(id: String) -> Node3D:
 			_mi(box(Vector3(0.008, 0.07, 0.05)), fm, Vector3(0, 0.005, 0.1), Vector3(0.6, 0, 0), m)
 			for i in 3:
 				_mi(box(Vector3(0.056, 0.004, 0.006)), Tex.color_mat(Color(0.25, 0.14, 0.07)), Vector3(0, 0.03, -0.03 + i * 0.03), Vector3(0, 0, 0), m)
+		"arrow":
+			var wd := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
+			for i in 3:
+				var x := (i - 1) * 0.014
+				_mi(cyl(0.005, 0.005, 0.36, 5), wd, Vector3(x, 0.04, 0), Vector3(0, 0, 0.12), m)
+				_mi(cyl(0.0, 0.011, 0.04, 4), stone, Vector3(x + 0.024, 0.24, 0), Vector3(0, 0, 0.12), m)
+				_mi(box(Vector3(0.002, 0.06, 0.025)), Tex.color_mat(Color(0.92, 0.9, 0.85)), Vector3(x - 0.016, -0.1, 0), Vector3(0, 0, 0.12), m)
 		"ammo_pistol", "ammo_rifle", "ammo_shell":
 			var brass := Tex.color_mat(Color(0.85, 0.65, 0.3), {"metallic": 0.85, "roughness": 0.3})
 			for i in 3:

@@ -17,6 +17,9 @@ const RECIPES := {
 	"building_plan": {"cat": "tools", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"wood": 20}},
 	"hammer": {"cat": "tools", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"wood": 100}},
 	"club": {"cat": "weapons", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 60}},
+	"bow": {"cat": "weapons", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"wood": 200, "cloth": 30}},
+	"arrow": {"cat": "ammo", "out": 2, "time": 2.0, "wb": 0, "bp": 0, "cost": {"wood": 25, "stones": 10}},
+	"sword": {"cat": "weapons", "out": 1, "time": 16.0, "wb": 1, "bp": 40, "cost": {"metal_frag": 75, "wood": 40, "rope": 1}},
 	"machete": {"cat": "weapons", "out": 1, "time": 12.0, "wb": 1, "bp": 20, "cost": {"metal_frag": 40, "wood": 20}},
 	"pistol": {"cat": "weapons", "out": 1, "time": 20.0, "wb": 1, "bp": 75, "cost": {"metal_frag": 80, "pipe": 1, "spring": 1}},
 	"shotgun": {"cat": "weapons", "out": 1, "time": 25.0, "wb": 1, "bp": 125, "cost": {"metal_frag": 120, "pipe": 2, "wood": 50}},
@@ -55,7 +58,7 @@ const WERE_FREE := ["hatchet", "pickaxe", "ammo_pistol", "ammo_shell", "gunpowde
 const TECH := {
 	1: [
 		["hatchet", 25, [], 1, 0], ["pickaxe", 25, ["hatchet"], 2, 0],
-		["machete", 30, [], 1, 1],
+		["machete", 30, [], 1, 1], ["sword", 45, ["machete"], 2, 1],
 		["medkit", 50, [], 1, 2],
 		["helmet", 60, [], 1, 3], ["armor", 130, ["helmet"], 2, 3],
 		["gunpowder", 35, [], 1, 4], ["ammo_pistol", 30, ["gunpowder"], 2, 4], ["pistol", 95, ["ammo_pistol"], 3, 4],

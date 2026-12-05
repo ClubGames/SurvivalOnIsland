@@ -212,6 +212,9 @@ func _rest() -> Array:
 		"gun":
 			if weapon_id == "pistol":
 				return [Vector3(0.17, -0.21, -0.45), Vector3(0.0, 0.05, 0.0)]
+			if weapon_id == "bow":
+				# лук чуть завален набок, как держат лучники
+				return [Vector3(0.1, -0.17, -0.5), Vector3(0.0, 0.06, 0.45)]
 			return [Vector3(0.16, -0.23, -0.42), Vector3(0.0, 0.04, 0.0)]
 		"item":
 			return [Vector3(0.18, -0.27, -0.42), Vector3(0.35, 0.35, 0.15)]

@@ -21,6 +21,12 @@ var zombie_timer := 0.0
 var gang_timer := 30.0
 var vill_timer := 0.0
 var guard_timer := 0.0
+var vguard_timer := 0.0
+var boss_timer := 0.0
+# бандиты: добыча, которую принесли добытчики, и изученное на неё снаряжение
+var bandit_supplies := 0
+var bandit_tech := 0
+var after_list: Array = []      # отложенные действия [время, Callable] (полёт стрелы)
 var base_mon: Dictionary = {}
 var cage_used: Array = [false, false, false, false]
 var fire_lights: Array = []
@@ -516,6 +522,11 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	gang_timer = 30.0
 	vill_timer = 0.0
 	guard_timer = 0.0
+	vguard_timer = 0.0
+	boss_timer = 0.0
+	bandit_supplies = 0
+	bandit_tech = 0
+	after_list.clear()
 	cage_used = [false, false, false, false]
 	var client := net.mode == "client"
 	world.net_track = net.mode == "host"
@@ -543,6 +554,9 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 			var vl := Villager.new()
 			vl.setup_villager(self, v, hp_list[i % hp_list.size()])
 			actors.append(vl)
+		if not loading:
+			for i in (v.get("guardPosts", []) as Array).size():
+				spawn_village_guard(v, i)
 	var bases := world.monuments_of("bandit_base")
 	base_mon = bases[0] if not bases.is_empty() else {}
 	if not base_mon.is_empty() and not loading and not client:
@@ -550,6 +564,7 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 			var b := Bandit.new()
 			b.setup_bandit(self, gp, null, gp)
 			actors.append(b)
+		spawn_boss()
 		var vill := world.monuments_of("village")
 		if not vill.is_empty():
 			for i in 2:
@@ -560,7 +575,9 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 				vl.cage_slot = i
 				cage_used[i] = true
 				actors.append(vl)
-		spawn_gang()
+		spawn_gang("raid")
+		spawn_gang("scout")
+		spawn_gang("gather")
 	if loading:
 		SaveGame.apply(self, save)
 	last_save_t = elapsed
@@ -617,7 +634,7 @@ func find_target(me: Object, factions: Array, rng: float) -> Object:
 			continue
 		if a.faction == "zombie" and a.state == "rising":
 			continue
-		if a.faction == "villager" and a.state == "caged":
+		if a.faction == "villager" and (a.state == "caged" or a.state == "hidden"):
 			continue
 		var d := Vector2(a.position.x - mp.x, a.position.z - mp.z).length()
 		if d < bd:
@@ -698,7 +715,9 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	var o := player.eye_pos()
 	var fwd := player.forward()
 	var muzzle := player.muzzle_world()
-	fx.flash(muzzle)
+	var silent := bool(def.get("silent", false))
+	if not silent:
+		fx.flash(muzzle)
 	sfx.play(id)
 	var spread: float = def["spread"] * (2.2 if player.speed_now > 5.0 else (1.4 if player.speed_now > 0.0 else 1.0)) * (0.6 if player.crouching else 1.0)
 	var any_hit := false
@@ -710,7 +729,10 @@ func player_shoot(def: Dictionary, id: String) -> void:
 		var r := _ray(o, o + d * float(def["range"]), 1 | 2)
 		var point: Vector3 = r["position"] if not r.is_empty() else o + d * float(def["range"])
 		if i < 3:
-			fx.tracer(muzzle, point)
+			if silent:
+				fx.arrow(muzzle, point, r.is_empty() or not (r["collider"] is Actor))
+			else:
+				fx.tracer(muzzle, point)
 			ends.append(point)
 		if r.is_empty():
 			continue
@@ -721,7 +743,7 @@ func player_shoot(def: Dictionary, id: String) -> void:
 			var dmg: float = def["damage"] * (2.0 if is_head else 1.0)
 			if id == "shotgun":
 				dmg *= maxf(0.3, 1.0 - o.distance_to(point) / float(def["range"]))
-			if a.faction == "villager" or a.faction == "trader":
+			if a.faction == "villager" or a.faction == "trader" or a.faction == "guard":
 				if not warned:
 					hud.message("Житель: «Эй! Не стреляй в своих!»", "warn")
 					warned = true
@@ -738,7 +760,7 @@ func player_shoot(def: Dictionary, id: String) -> void:
 		hud.hit_marker(head)
 		sfx.play("hit")
 	net.send_shot(muzzle, ends, id)
-	if net.mode != "client":
+	if net.mode != "client" and not silent:
 		noise_alert(player, player.position)
 
 ## Выстрел слышат банды и охрана базы поблизости
@@ -755,7 +777,7 @@ func player_melee(def: Dictionary) -> void:
 	var best: Actor = null
 	var bd: float = def["range"] + 0.4
 	for a in actors + net.puppet_list():
-		if not is_instance_valid(a) or not a.alive or a.removed or a.faction == "trader" or a.faction == "villager":
+		if not is_instance_valid(a) or not a.alive or a.removed or a.faction == "trader" or a.faction == "villager" or a.faction == "guard":
 			continue
 		var dx: float = a.position.x - player.position.x
 		var dz: float = a.position.z - player.position.z
@@ -896,6 +918,21 @@ func alert_guards(t: Object) -> void:
 			a.target = t
 			a.alert_t = 20.0
 
+## Тревога в деревне: жители прячутся по домам, стража идёт на врага
+func village_alarm(v: Dictionary, src: Object) -> void:
+	if v.is_empty():
+		return
+	var was := elapsed < float(v.get("alarm_until", -1.0))
+	v["alarm_until"] = elapsed + 30.0
+	for a in actors:
+		if a is Guard and a.alive and is_same(a.village, v) and (not Actor.ok(a.target) or a.alert_t <= 0.0) and Actor.ok(src):
+			if a.dist_to(src.position) < 45.0:
+				a.target = src
+				a.alert_t = 10.0
+	if not was and player != null and player.alive and player.position.distance_to(Vector3(v["x"], player.position.y, v["z"])) < 70.0:
+		hud.message("%s: тревога! Жители прячутся по домам" % String(v.get("villageName", "Деревня")), "warn")
+		sound_at("bell", Vector3(v["x"], world.h(v["x"], v["z"]) + 3.0, v["z"]), 0.02, 0.8)
+
 func on_kill(actor, src: Object) -> void:
 	var by_player := src == player
 	if src is NetPlayer and actor.faction == "bandit":
@@ -909,8 +946,15 @@ func on_kill(actor, src: Object) -> void:
 	elif actor.faction == "bandit":
 		if by_player:
 			stats["bandits"] += 1
-			hud.message("Бандит убит", "good")
-		drop_bag(actor.position, Items.roll_loot("bandit"), "Сумка бандита")
+			hud.message("Главарь бандитов убит!" if actor.boss else "Бандит убит", "good")
+		var loot := Items.roll_loot("boss" if actor.boss else "bandit")
+		# добытчик бросает то, что нёс на базу
+		for k in actor.carry:
+			loot[k] = int(loot.get(k, 0)) + int(actor.carry[k])
+		drop_bag(actor.position, loot, "Сумка главаря" if actor.boss else "Сумка бандита")
+	elif actor.faction == "guard":
+		if player != null and player.position.distance_to(actor.position) < 80.0:
+			hud.message("Погиб деревенский стражник", "warn")
 	elif actor.faction == "villager":
 		hud.message("Житель %s погиб" % actor.display_name, "warn")
 		if actor.cage_slot >= 0:
@@ -999,6 +1043,8 @@ func on_player_death() -> void:
 	if player == null or player != me or player.alive:
 		return
 	hud.death_stats.text = "Вы продержались %d дн. и %d ч.\nЗомби убито: %d · Бандитов: %d · Спасено жителей: %d" % [day - 1, int(hour), stats["zombies"], stats["bandits"], stats["rescued"]]
+	if player.death_cause != "":
+		hud.death_stats.text = player.death_cause + ". Вещи выбросило на берег.\n" + hud.death_stats.text
 	hud.open_panel("death")
 
 ## Гибель в сетевой игре: все вещи остаются в рюкзаке на месте смерти (их может забрать кто угодно)
@@ -1015,6 +1061,8 @@ func _net_death() -> void:
 	if player == null or player != me or player.alive:
 		return
 	hud.death_stats.text = "Ваши вещи остались в рюкзаке на месте гибели — успейте забрать их, пока это не сделал кто-то другой."
+	if player.death_cause != "":
+		hud.death_stats.text = player.death_cause + ". Рюкзак с вещами выбросило на берег — успейте забрать его."
 	hud.open_panel("death")
 
 ## Все вещи игрока — в рюкзак на месте гибели
@@ -1034,7 +1082,7 @@ func _drop_all_to_bag(nm: String) -> Dictionary:
 	player.changed()
 	if all.is_empty():
 		return {}
-	return drop_bag(player.position, bag_items, nm)
+	return drop_bag(player.drop_pos(), bag_items, nm)
 
 ## Спальное место принадлежит этому игроку (в одиночной игре — все)
 func owns_spawn(d: Dictionary) -> bool:
@@ -1099,6 +1147,8 @@ func _revive(pos: Vector3) -> void:
 	player.water = maxf(player.water, 50.0)
 	player.stamina = 100.0
 	player.last_attacker = ""
+	player.death_cause = ""
+	player.shore_d = 0.0
 	player.give("rock", 1, true)
 	player.give("bandage", 1, true)
 	player.sel = 0
@@ -1464,11 +1514,129 @@ func _tick_crafting(dt: float) -> void:
 			hud.craft_changed()
 
 # ---------------- директор ----------------
-func spawn_gang() -> void:
+func spawn_gang(type: String = "raid") -> Gang:
 	if base_mon.is_empty():
-		return
-	var g := Gang.new(self, base_mon, randi_range(3, 7))
+		return null
+	var g := Gang.new(self, base_mon, Gang.rand_size(type), type)
 	gangs.append(g)
+	return g
+
+func gangs_of(type: String) -> Array:
+	return gangs.filter(func(g): return g.is_alive() and g.type == type)
+
+## Главарь стоит у костра в центре базы
+func spawn_boss() -> void:
+	if base_mon.is_empty() or find_boss() != null:
+		return
+	var gl: Array = base_mon["guards"]
+	var bp: Vector3 = base_mon.get("bossPos", gl[4 % gl.size()])
+	var b := Bandit.new()
+	b.setup_bandit(self, bp, null, bp, "sword", true)
+	actors.append(b)
+
+func find_boss():
+	for a in actors:
+		if a is Bandit and a.boss and a.alive and not a.removed:
+			return a
+	return null
+
+func spawn_village_guard(v: Dictionary, i: int) -> void:
+	var posts: Array = v.get("guardPosts", [])
+	if posts.is_empty():
+		return
+	var gd := Guard.new()
+	# два лучника на постах у ворот, мечник обходит деревню
+	var walks := i == 2
+	gd.setup_guard(self, v, posts[i % posts.size()], "sword" if walks else "bow", walks)
+	actors.append(gd)
+
+## Разведчики заметили игрока
+func on_scout_spotted(_g, p) -> void:
+	if p == player:
+		hud.message("Вас заметили разведчики бандитов — они бегут докладывать главарю!", "warn")
+	elif p is NetPlayer:
+		net.msg_to(p.peer_id, "Вас заметили разведчики бандитов — они бегут докладывать главарю!", "warn")
+
+## Разведка добежала до базы: главарь высылает банду
+func on_scout_report(_g, pos: Vector3) -> void:
+	if find_boss() == null:
+		return
+	var raids := gangs_of("raid")
+	var free: Array = raids.filter(func(r): return r.state != "attack" and r.captives.is_empty())
+	var gang = free[0] if not free.is_empty() else (spawn_gang("raid") if gangs.size() < 5 else null)
+	if gang == null:
+		return
+	gang.send_to(pos)
+	var msg := "Разведка доложила главарю — банда идёт туда, где вас видели!"
+	if player != null and player.alive and player.position.distance_to(pos) < 120.0:
+		hud.message(msg, "warn")
+	if net.mode == "host":
+		for pp in net.puppet_list():
+			if pp.position.distance_to(pos) < 120.0:
+				net.msg_to(pp.peer_id, msg, "warn")
+
+func on_boss_killed(_src) -> void:
+	boss_timer = 600.0
+	if player != null:
+		hud.message("Главарь банды повержен: доклады разведки теперь некому принимать", "good")
+
+## Бандитское снаряжение, которое изучается на добычу добытчиков
+const BANDIT_TECH := [
+	[350, "закалённые клинки — мечи и мачете бьют сильнее"],
+	[900, "стёганые доспехи — бандиты стали живучее"],
+	[1800, "составные луки — стрелы летят дальше и больнее"],
+]
+
+func bandit_deliver(got: Dictionary) -> void:
+	var n := 0
+	for k in got:
+		n += int(got[k])
+	if n <= 0:
+		return
+	bandit_supplies += n
+	while bandit_tech < BANDIT_TECH.size() and bandit_supplies >= int(BANDIT_TECH[bandit_tech][0]):
+		var what: String = BANDIT_TECH[bandit_tech][1]
+		bandit_tech += 1
+		if net.mode == "host":
+			net.announce("Бандиты изучили: %s" % what, "warn")
+		else:
+			hud.message("Бандиты изучили: %s" % what, "warn")
+
+## Ресурс для добытчиков: дерево или глыба в 40–170 м от базы
+func pick_bandit_resource(base: Dictionary) -> Dictionary:
+	var c := Vector2(float(base["x"]), float(base["z"]))
+	var cand: Array = []
+	for e in world.harvest_all:
+		if int(e["left"]) < int(e["max"]) / 2:
+			continue
+		var ep: Vector3 = e["pos"]
+		var d := Vector2(ep.x, ep.z).distance_to(c)
+		if d > 40.0 and d < 170.0 and ep.y > 0.8:
+			cand.append([d + randf() * 60.0, e])
+	if cand.is_empty():
+		return {}
+	cand.sort_custom(func(a, b): return a[0] < b[0])
+	return cand[randi() % mini(12, cand.size())][1]
+
+## Отложенное действие (урон от летящей стрелы)
+func after(t: float, fn: Callable) -> void:
+	after_list.append([elapsed + t, fn])
+
+func _tick_after() -> void:
+	if after_list.is_empty():
+		return
+	var keep: Array = []
+	var due: Array = []
+	for e in after_list:
+		if float(e[0]) <= elapsed:
+			due.append(e[1])
+		else:
+			keep.append(e)
+	after_list = keep
+	for fn in due:
+		var cb: Callable = fn
+		if cb.is_valid():
+			cb.call()
 
 func spawn_zombie() -> bool:
 	var around = random_player()
@@ -1521,19 +1689,29 @@ func director(dt: float) -> void:
 		if zombie_timer <= 0.0 and zcount < mx and random_player() != null:
 			zombie_timer = maxf(1.5, 5.0 - day * 0.4) * randf_range(0.6, 1.4) / sqrt(float(np))
 			spawn_zombie()
+	_tick_after()
 	gangs = gangs.filter(func(g): return g.is_alive())
-	if gangs.size() < 2:
+	if gangs.size() < 4:
 		gang_timer -= dt
 		if gang_timer <= 0.0:
-			spawn_gang()
+			# каких отрядов не хватает: одна банда, одна разведка, одни добытчики
+			var need: Array = []
+			for t in ["raid", "scout", "gather"]:
+				if gangs_of(t).is_empty():
+					need.append(t)
+			spawn_gang(need[randi() % need.size()] if not need.is_empty() else ["raid", "scout", "gather"][randi() % 3])
 			gang_timer = randf_range(200.0, 320.0)
 	for g in gangs:
 		g.update(dt)
 	if not base_mon.is_empty():
 		var guards := 0
 		for a in actors:
-			if a is Bandit and a.gang == null and a.alive:
+			if a is Bandit and a.gang == null and a.alive and not a.boss:
 				guards += 1
+		if find_boss() == null:
+			boss_timer -= dt
+			if boss_timer <= 0.0 and nearest_player_dist(Vector3(base_mon["x"], 0, base_mon["z"])) > 100.0:
+				spawn_boss()
 		if guards < 4:
 			guard_timer -= dt
 			if guard_timer <= 0.0 and nearest_player_dist(Vector3(base_mon["x"], 0, base_mon["z"])) > 90.0:
@@ -1549,12 +1727,28 @@ func director(dt: float) -> void:
 		for v in world.monuments_of("village"):
 			var n := 0
 			for a in actors:
-				if a is Villager and a.village == v and a.alive and a.state != "caged" and a.state != "captive":
+				if a is Villager and is_same(a.village, v) and a.alive and a.state != "caged" and a.state != "captive":
 					n += 1
 			if n < 5 and nearest_player_dist(Vector3(v["x"], 0, v["z"])) > 60.0:
 				var vl := Villager.new()
 				vl.setup_villager(self, v, v["homePoints"][0])
 				actors.append(vl)
+	# стража деревень пополняется, пока игрок далеко
+	vguard_timer -= dt
+	if vguard_timer <= 0.0:
+		vguard_timer = 150.0
+		for v in world.monuments_of("village"):
+			var posts: Array = v.get("guardPosts", [])
+			if posts.is_empty() or nearest_player_dist(Vector3(v["x"], 0, v["z"])) < 70.0:
+				continue
+			var have := {}
+			for a in actors:
+				if a is Guard and a.alive and is_same(a.village, v):
+					have[posts.find(a.post)] = true
+			for i in posts.size():
+				if not have.has(i):
+					spawn_village_guard(v, i)
+					break
 	for it in world.interactables.duplicate():
 		if it.has("life"):
 			it["life"] -= dt
@@ -1650,7 +1844,7 @@ func update(dt: float, input_active: bool) -> void:
 	hud.update_hud(dt)
 	sfx.set_sea(maxf(0.0, 1.0 - maxf(0.0, world.h(pp.x, pp.z)) / 10.0))
 
-const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец"}
+const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец", "guard": "Стражник"}
 
 ## Полоска здоровья над прицелом: постройка, спальное место, NPC, другой игрок, дерево или глыба
 func _update_look_target() -> void:
@@ -1676,6 +1870,8 @@ func look_info() -> Dictionary:
 		if a is NetPlayer:
 			return {"name": a.display_name}
 		var nm := String(NPC_NAMES.get(a.kind, a.kind))
+		if a is Fighter and String(a.get("title")) != "":
+			nm = String(a.get("title"))
 		if a.kind == "trader":
 			return {"name": "Торговец · " + a.display_name}
 		elif a.display_name != "":
@@ -1814,7 +2010,8 @@ func _vm_shots() -> void:
 	await _frames(3)
 	_look_at(player.position + Vector3(0, 1.0, -40.0))
 	var specs := [["club", "", 0.0], ["club", "swing", 0.3], ["stone_hatchet", "swing", 0.47], ["pickaxe", "", 0.0], ["machete", "swing", 0.6],
-		["rock", "smash", 0.46], ["fists", "punch", 0.42], ["pistol", "", 0.0], ["shotgun", "", 0.0], ["rifle", "reload", 0.5], ["water", "", 0.0], ["medkit", "use", 0.5], ["furnace", "", 0.0]]
+		["rock", "smash", 0.46], ["fists", "punch", 0.42], ["pistol", "", 0.0], ["shotgun", "", 0.0], ["rifle", "reload", 0.5], ["water", "", 0.0], ["medkit", "use", 0.5], ["furnace", "", 0.0],
+		["sword", "", 0.0], ["sword", "swing", 0.45], ["bow", "", 0.0], ["arrow", "", 0.0]]
 	var n := 11
 	for sp in specs:
 		var id: String = sp[0]
@@ -2247,9 +2444,12 @@ static func _actor_census(d: Dictionary) -> String:
 			vstates.append(String(e["state"]))
 	vstates.sort()
 	var members := 0
+	var types: Array = []
 	for gd in d["gangs"]:
 		members += (gd["members"] as Array).size()
-	return "zombie=%d villager=%d guard=%d gangs=%d members=%d states=%s" % [int(counts.get("zombie", 0)), int(counts.get("villager", 0)), int(counts.get("guard", 0)), (d["gangs"] as Array).size(), members, ",".join(vstates)]
+		types.append(String(gd.get("type", "raid")))
+	types.sort()
+	return "zombie=%d villager=%d guard=%d vguard=%d gangs=%d(%s) members=%d states=%s" % [int(counts.get("zombie", 0)), int(counts.get("villager", 0)), int(counts.get("guard", 0)), int(counts.get("vguard", 0)), (d["gangs"] as Array).size(), ",".join(types), members, ",".join(vstates)]
 
 func _test_save_load() -> bool:
 	_log("проверка сохранения... (игрок жив: %s, hp %.0f, running %s)" % [player.alive, player.hp, running])
@@ -2376,6 +2576,253 @@ func _test_save_load() -> bool:
 	await _sim(20.0)
 	player.hp = 100.0
 	_log("сохранение/загрузка: %s" % ("OK" if errs.is_empty() else "ОШИБКИ (%d)" % errs.size()))
+	return errs.is_empty()
+
+## v0.7: стража деревень, жители прячутся по домам, виды банд, главарь, исследования бандитов, лук, море с акулами
+func _test_npc_v7() -> bool:
+	var errs: Array = []
+	player.alive = true
+	player.hp = 100000.0
+	hud.close_panel(true)
+	var villages := world.monuments_of("village")
+	# 1. стража на постах
+	for v in villages:
+		var posts: Array = v.get("guardPosts", [])
+		var n := actors.filter(func(a): return a is Guard and a.alive and is_same(a.village, v)).size()
+		if posts.size() != 3:
+			errs.append("у деревни %s постов стражи: %d" % [String(v.get("villageName", "?")), posts.size()])
+		if n == 0:
+			for i in posts.size():
+				spawn_village_guard(v, i)
+			n = actors.filter(func(a): return a is Guard and a.alive and is_same(a.village, v)).size()
+		if n < posts.size():
+			errs.append("стражников в деревне: %d из %d" % [n, posts.size()])
+		var hs: Array = v.get("houses", [])
+		if hs.size() < 4:
+			errs.append("домов-укрытий в деревне: %d" % hs.size())
+	var bows := actors.filter(func(a): return a is Guard and a.wid == "bow").size()
+	var swords := actors.filter(func(a): return a is Guard and a.wid == "sword").size()
+	_log("стража: лучников %d, мечников %d" % [bows, swords])
+	if bows == 0 or swords == 0:
+		errs.append("у стражи нет луков или мечей: %d/%d" % [bows, swords])
+	# 2. банды: три вида, без огнестрела
+	for t in ["raid", "scout", "gather"]:
+		if gangs_of(t).is_empty():
+			spawn_gang(t)
+	for g in gangs:
+		var ws: Array = g.members.map(func(m): return String(m.wid))
+		_log("отряд %s (%s): %s, состояние %s" % [g.type, Gang.TYPES[g.type]["name"], ",".join(ws), g.state])
+		var n: int = g.members.size()
+		if g.type == "scout" and n >= 2 and (ws[0] != "bow" or ws[1] != "club"):
+			errs.append("разведка: у первых двух не лук и дубина: %s" % str(ws))
+		if g.type == "raid":
+			for w2 in ws:
+				if w2 != "bow" and w2 != "sword":
+					errs.append("в банде оружие %s (нужны луки и мечи)" % w2)
+	for a in actors:
+		if a is Bandit and not Fighter.WEAPONS.has(a.wid):
+			errs.append("у бандита оружие %s" % a.wid)
+	for i in 300:
+		var l := Items.roll_loot("bandit")
+		for gun in ["pistol", "shotgun", "rifle", "ammo_pistol", "ammo_shell", "ammo_rifle"]:
+			if l.has(gun):
+				errs.append("в сумке бандита огнестрел: %s" % gun)
+				break
+	if find_boss() == null:
+		spawn_boss()
+	if find_boss() == null:
+		errs.append("нет главаря на базе")
+	# 3. доклад разведки → банда идёт к игроку
+	var sc: Array = gangs_of("scout")
+	if not sc.is_empty():
+		var s0 = sc[0]
+		s0.report_cool = 0.0
+		s0.state = "patrol"
+		s0.spotted(player)
+		if s0.state != "report":
+			errs.append("разведка не побежала докладывать: %s" % s0.state)
+		on_scout_report(s0, player.position)
+		var att := gangs_of("raid").filter(func(r): return r.state == "attack")
+		if att.is_empty():
+			errs.append("после доклада ни одна банда не идёт к игроку")
+		else:
+			_log("банда идёт к игроку: до цели %.0f м" % att[0].leader().dist_to(player.position))
+	# 4. добытчики рубят и колют
+	var ga: Array = gangs_of("gather")
+	if not ga.is_empty():
+		var g1 = ga[0]
+		g1.res = pick_bandit_resource(base_mon)
+		if g1.res.is_empty():
+			errs.append("добытчики не нашли ресурс")
+		else:
+			g1.state = "work"
+			g1.timer = 60.0
+			for m in g1.members:
+				var ws2: Vector3 = g1.work_spot(m)
+				m.position = Vector3(ws2.x, world.h(ws2.x, ws2.z) + 0.1, ws2.z)
+				m.target = null
+				m.alert_t = 0.0
+			var keep := player.position
+			var rp: Vector3 = g1.res["pos"]
+			hour = 12.0
+			for k in 12:
+				var cp := rp + Vector3(cos(k * 0.52), 0, sin(k * 0.52)) * 70.0
+				if world.h(cp.x, cp.z) > 1.0:
+					player.position = Vector3(cp.x, world.h(cp.x, cp.z) + 0.5, cp.z)
+					break
+			await _sim(8.0)
+			_log("добытчики набрали: %d (%s)" % [g1.carried(), g1.res.get("kind", "?")])
+			if g1.carried() <= 0:
+				errs.append("добытчики ничего не добыли")
+			player.position = keep
+	var sup0 := bandit_supplies
+	var tech0 := bandit_tech
+	bandit_deliver({"wood": 400})
+	if bandit_tech < 1:
+		errs.append("исследование бандитов не открылось: %d / %d" % [bandit_supplies, bandit_tech])
+	bandit_supplies = sup0
+	bandit_tech = tech0
+	# 5. жители прячутся ночью и выходят утром
+	if not villages.is_empty():
+		var v0: Dictionary = villages[0]
+		var c0 := Vector3(v0["x"], 0, v0["z"])
+		player.position = Vector3(c0.x + 2.0, world.h(c0.x + 2.0, c0.z + 3.0) + 0.5, c0.z + 3.0)
+		hour = 22.0
+		await _sim(30.0)
+		var vis := actors.filter(func(a): return a is Villager and a.alive and is_same(a.village, v0) and a.state != "caged" and a.state != "captive")
+		var hid := vis.filter(func(a): return a.state == "hidden").size()
+		var going := vis.filter(func(a): return a.state == "hiding").size()
+		_log("ночью в деревне: жителей %d, спрятались %d, идут в дом %d" % [vis.size(), hid, going])
+		if vis.size() > 0 and hid == 0:
+			errs.append("ночью никто из жителей не спрятался")
+		for a in vis:
+			if a.state == "hidden":
+				var hs2: Array = v0["houses"]
+				var hin: Vector3 = hs2[a.house_i]["in"]
+				if a.dist_to(hin) > 2.5:
+					errs.append("житель «спрятался», но стоит в %.1f м от дома" % a.dist_to(hin))
+					break
+		# кадр: житель внутри дома
+		for a in vis:
+			if a.state == "hidden":
+				var h3: Dictionary = v0["houses"][a.house_i]
+				var o3: Vector3 = h3["out"]
+				player.position = Vector3(o3.x, world.h(o3.x, o3.z) + 0.2, o3.z)
+				_look_at(a.position + Vector3(0, 1.2, 0))
+				player.vm.visible = false
+				await _frames(12)
+				await _shot("16_hidden")
+				player.vm.visible = true
+				break
+		hour = 8.0
+		v0["alarm_until"] = -1.0
+		player.position = Vector3(c0.x + 2.0, world.h(c0.x + 2.0, c0.z + 3.0) + 0.5, c0.z + 3.0)
+		await _sim(40.0)
+		var hid2 := actors.filter(func(a): return a is Villager and a.alive and is_same(a.village, v0) and a.state == "hidden").size()
+		_log("утром спрятавшихся: %d" % hid2)
+		if hid > 0 and hid2 >= hid:
+			errs.append("утром жители не вышли из домов: %d -> %d" % [hid, hid2])
+		# кадр: стражник
+		for a in actors:
+			if a is Guard and a.alive and is_same(a.village, v0) and a.wid == "bow":
+				var gp: Vector3 = a.position
+				var dir := (Vector3(gp.x, 0, gp.z) - c0).normalized()
+				var cam := gp - dir * 4.5 + Vector3(1.5, 0, 0)
+				player.position = Vector3(cam.x, world.h(cam.x, cam.z) + 0.2, cam.z)
+				a.target = null
+				_look_at(a.position + Vector3(0, 1.1, 0))
+				player.vm.visible = false
+				await _frames(12)
+				await _shot("16_guard")
+				player.vm.visible = true
+				break
+	# 6. лук игрока: стрела летит, патрон-стрела тратится
+	player.give("bow", 1, true)
+	player.give("arrow", 10, true)
+	var arrows0 := player.count("arrow")
+	if not Items.WEAPONS.has("bow") or not Crafting.RECIPES.has("arrow") or not Crafting.RECIPES.has("sword"):
+		errs.append("нет лука, стрел или меча в предметах/рецептах")
+	player.set_weapon("bow")
+	if player.weapon != "bow":
+		errs.append("лук не взят в руки: %s" % player.weapon)
+	player.reload()
+	await _sim(1.5)
+	if player.count("arrow") >= arrows0:
+		errs.append("лук не зарядился стрелой: %d -> %d" % [arrows0, player.count("arrow")])
+	player_shoot(Items.WEAPONS["bow"], "bow")
+	if fx.arrows.is_empty():
+		errs.append("выстрел из лука без стрелы в полёте")
+	var ok := errs.is_empty()
+	for e in errs:
+		_log("ОШИБКА NPC: " + str(e))
+	var sw: bool = await _test_swim()
+	return ok and sw
+
+## Море: у берега можно плавать, дальше — предупреждение, ещё дальше — акулы; вещи выбрасывает на берег
+func _test_swim() -> bool:
+	var errs: Array = []
+	player.alive = true
+	player.hp = 100.0
+	var warn_p := Vector3.INF
+	var kill_p := Vector3.INF
+	var shore := Vector3.INF
+	for k in 24:
+		var a := k * TAU / 24.0
+		var dir := Vector3(cos(a), 0, sin(a))
+		var last_land := -1.0
+		var r := Terrain.ISLAND_RADIUS * 0.5
+		while r < Terrain.ISLAND_RADIUS + 140.0:
+			var p := dir * r
+			if world.h(p.x, p.z) > Player.WATER_Y + 0.2:
+				last_land = r
+			r += 2.0
+		if last_land < 0.0:
+			continue
+		var wp := dir * (last_land + (Player.SEA_WARN + Player.SEA_KILL) * 0.5)
+		var kp := dir * (last_land + Player.SEA_KILL + 14.0)
+		if world.h(wp.x, wp.z) < Player.WATER_Y - 1.5 and world.h(kp.x, kp.z) < Player.WATER_Y - 1.5:
+			warn_p = wp
+			kill_p = kp
+			shore = dir * last_land
+			break
+	if warn_p == Vector3.INF:
+		_log("ОШИБКА МОРЕ: не нашли открытой воды")
+		return false
+	# у самого берега плавать можно
+	var near := shore + (warn_p - shore).normalized() * 6.0
+	player.position = Vector3(near.x, Player.WATER_Y, near.z)
+	await _sim(1.0)
+	if not player.alive:
+		errs.append("погиб у самого берега (до суши %.0f м)" % player.shore_d)
+	player.last_shore = Vector3(shore.x, world.h(shore.x, shore.z), shore.z)
+	player.position = Vector3(warn_p.x, Player.WATER_Y, warn_p.z)
+	await _sim(1.0)
+	_log("море: до берега %.0f м, жив %s" % [player.shore_d, player.alive])
+	if not player.alive or player.shore_d < Player.SEA_WARN:
+		errs.append("в зоне предупреждения: жив %s, до берега %.0f" % [player.alive, player.shore_d])
+	player.vm.visible = false
+	_look_at(Vector3(shore.x, 2.0, shore.z))
+	await _frames(10)
+	await _shot("15_sea")
+	player.vm.visible = true
+	player.give("wood", 77, true)
+	player.position = Vector3(kill_p.x, Player.WATER_Y, kill_p.z)
+	await _sim(1.0)
+	_log("далеко в море: до берега %.0f м, жив %s, причина «%s»" % [player.shore_d, player.alive, player.death_cause])
+	if player.alive:
+		errs.append("далеко в море игрок жив (до берега %.0f м)" % player.shore_d)
+	else:
+		var dp := player.drop_pos()
+		if world.h(dp.x, dp.z) <= Player.WATER_Y:
+			errs.append("вещи утонувшего не на берегу: %s" % str(dp))
+		var bag := _drop_all_to_bag("Рюкзак")
+		if bag.is_empty() or world.h((bag["pos"] as Vector3).x, (bag["pos"] as Vector3).z) <= Player.WATER_Y:
+			errs.append("рюкзак утонувшего не выброшен на берег")
+	await _frames(2)
+	_revive(Vector3(shore.x, world.h(shore.x, shore.z) + 0.5, shore.z))
+	player.hp = 100.0
+	for e in errs:
+		_log("ОШИБКА МОРЕ: " + str(e))
 	return errs.is_empty()
 
 ## Проверка добычи до конца и восстановления: деревья, глыбы, мелочь на земле, лут в сундуках
@@ -3047,6 +3494,12 @@ func _run_autotest() -> void:
 		_log("BUILD FAIL")
 		await _frames(2)
 		get_tree().quit(7)
+		return
+	var npc_ok: bool = await _test_npc_v7()
+	if not npc_ok:
+		_log("NPC/SEA FAIL")
+		await _frames(2)
+		get_tree().quit(8)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

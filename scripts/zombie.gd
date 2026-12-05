@@ -51,7 +51,7 @@ func ai(dt: float) -> void:
 		g.sound_at("groan", position, 0.08, 0.5)
 	if think <= 0.0:
 		think = randf_range(0.4, 0.7)
-		target = g.find_target(self, ["player", "villager", "bandit"], 45.0)
+		target = g.find_target(self, ["player", "villager", "bandit", "guard"], 45.0)
 		if target == null:
 			target = g.find_target(self, ["player"], 90.0)
 	if Actor.ok(target):

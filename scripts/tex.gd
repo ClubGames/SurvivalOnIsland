@@ -235,7 +235,7 @@ static func face(kind: String) -> ImageTexture:
 	var key := "face_" + kind
 	if _tex.has(key):
 		return _tex[key]["albedo"]
-	var skins := {"villager": Color(0.77, 0.55, 0.36), "bandit": Color(0.82, 0.63, 0.48), "zombie": Color(0.44, 0.56, 0.35), "trader": Color(0.69, 0.48, 0.3)}
+	var skins := {"villager": Color(0.77, 0.55, 0.36), "bandit": Color(0.82, 0.63, 0.48), "zombie": Color(0.44, 0.56, 0.35), "trader": Color(0.69, 0.48, 0.3), "guard": Color(0.74, 0.52, 0.34)}
 	var skin: Color = skins.get(kind, Color(0.8, 0.6, 0.45))
 	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
 	img.fill(skin)

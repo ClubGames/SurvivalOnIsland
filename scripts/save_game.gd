@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 4   # 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 5   # 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -207,7 +207,8 @@ static func collect(g) -> Dictionary:
 		"day": int(g.day),
 		"elapsed": float(g.elapsed),
 		"was_night": bool(g.was_night),
-		"timers": [float(g.zombie_timer), float(g.gang_timer), float(g.vill_timer), float(g.guard_timer)],
+		"timers": [float(g.zombie_timer), float(g.gang_timer), float(g.vill_timer), float(g.guard_timer), float(g.vguard_timer), float(g.boss_timer)],
+		"bandit": {"supplies": int(g.bandit_supplies), "tech": int(g.bandit_tech)},
 		"stats": (g.stats as Dictionary).duplicate(),
 		"cage_used": (g.cage_used as Array).duplicate(),
 		"saved_str": Time.get_datetime_string_from_system(false, true),
@@ -233,9 +234,11 @@ static func collect(g) -> Dictionary:
 		var members: Array = []
 		for m in gg.members:
 			if is_instance_valid(m) and m.alive and not m.removed:
-				members.append({"pos": m.position, "yaw": m.rotation.y, "hp": m.hp, "wid": m.wid})
+				members.append({"pos": m.position, "yaw": m.rotation.y, "hp": m.hp, "wid": m.wid, "carry": (m.carry as Dictionary).duplicate()})
 		var st: String = gg.state
-		gangs.append({"state": "patrol" if st == "hunt" else st, "wp": gg.wp, "wp_is_gate": gg.wp_is_gate, "timer": gg.timer, "hunt_cool": gg.hunt_cool, "members": members})
+		gangs.append({"state": "patrol" if st == "hunt" else st, "wp": gg.wp, "wp_is_gate": gg.wp_is_gate, "timer": gg.timer, "hunt_cool": gg.hunt_cool, "members": members,
+			"type": gg.type, "searching": gg.searching, "spot": gg.spot_pos, "report_cool": gg.report_cool,
+			"res": int((gg.res as Dictionary).get("hi", -1))})
 	d["gangs"] = gangs
 	# NPC (торговцы создаются заново, бандиты из банд — выше)
 	var mons: Array = g.world.monuments
@@ -249,11 +252,17 @@ static func collect(g) -> Dictionary:
 			var gi := -1
 			if a.captor != null:
 				gi = gang_list.find(a.captor)
+			var vst: String = a.state
+			if vst == "hiding" or vst == "hidden" or vst == "leaving":
+				vst = "wander"    # после загрузки сами снова спрячутся, если нужно
 			list.append({"t": "villager", "v": _mon_index(mons, a.village), "pos": a.position, "yaw": a.rotation.y, "hp": a.hp,
-				"name": a.display_name, "state": a.state, "slot": a.cage_slot, "cage_pos": a.cage_pos,
+				"name": a.display_name, "state": vst, "slot": a.cage_slot, "cage_pos": a.cage_pos,
 				"path": (a.path as Array).duplicate(), "gang": gi})
 		elif a is Bandit and a.gang == null:
-			list.append({"t": "guard", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid, "guard": a.guard_pos})
+			list.append({"t": "guard", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid, "guard": a.guard_pos, "boss": a.boss})
+		elif a is Guard:
+			var posts: Array = a.village.get("guardPosts", [])
+			list.append({"t": "vguard", "v": _mon_index(mons, a.village), "post": posts.find(a.post), "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid})
 	d["actors"] = list
 	return d
 
@@ -344,6 +353,12 @@ static func apply(g, d: Dictionary) -> void:
 	g.gang_timer = float(tm[1])
 	g.vill_timer = float(tm[2])
 	g.guard_timer = float(tm[3])
+	if tm.size() >= 6:
+		g.vguard_timer = float(tm[4])
+		g.boss_timer = float(tm[5])
+	var bd: Dictionary = d.get("bandit", {})
+	g.bandit_supplies = int(bd.get("supplies", 0))
+	g.bandit_tech = int(bd.get("tech", 0))
 	g.stats = (d["stats"] as Dictionary).duplicate()
 	g.cage_used = (d["cage_used"] as Array).duplicate()
 
@@ -401,8 +416,17 @@ static func apply(g, d: Dictionary) -> void:
 	var gangs: Array = []
 	if not (g.base_mon as Dictionary).is_empty():
 		for gd in d["gangs"]:
-			var gg := Gang.new(g, g.base_mon, 0)
+			var gg := Gang.new(g, g.base_mon, 0, String(gd.get("type", "raid")))
 			gg.state = gd["state"]
+			gg.searching = bool(gd.get("searching", false))
+			gg.spot_pos = gd.get("spot", null)
+			gg.report_cool = float(gd.get("report_cool", 0.0))
+			var ri := int(gd.get("res", -1))
+			var hall: Array = g.world.harvest_all
+			if ri >= 0 and ri < hall.size():
+				gg.res = hall[ri]
+			if (gg.state == "go" or gg.state == "work") and gg.res.is_empty():
+				gg.state = "haul"
 			gg.wp = gd["wp"]
 			gg.wp_is_gate = gd["wp_is_gate"]
 			gg.timer = float(gd["timer"])
@@ -410,7 +434,8 @@ static func apply(g, d: Dictionary) -> void:
 			for md in gd["members"]:
 				var m := Bandit.new()
 				m.setup_bandit(g, md["pos"], gg, null, String(md["wid"]))
-				m.hp = float(md["hp"])
+				m.hp = minf(float(md["hp"]), m.max_hp)
+				m.carry = (md.get("carry", {}) as Dictionary).duplicate()
 				m.rotation.y = float(md["yaw"])
 				gg.members.append(m)
 				g.actors.append(m)
@@ -437,10 +462,25 @@ static func apply(g, d: Dictionary) -> void:
 				if (g.base_mon as Dictionary).is_empty():
 					continue
 				var b := Bandit.new()
-				b.setup_bandit(g, e["pos"], null, e["guard"], String(e["wid"]))
-				b.hp = float(e["hp"])
+				b.setup_bandit(g, e["pos"], null, e["guard"], String(e["wid"]), bool(e.get("boss", false)))
+				b.hp = minf(float(e["hp"]), b.max_hp)
 				b.rotation.y = float(e["yaw"])
 				g.actors.append(b)
+			"vguard":
+				var vgi: int = e["v"]
+				if vgi < 0 or vgi >= mons.size() or String(mons[vgi]["type"]) != "village":
+					continue
+				var vm: Dictionary = mons[vgi]
+				var posts: Array = vm.get("guardPosts", [])
+				if posts.is_empty():
+					continue
+				var pi_: int = clampi(int(e["post"]), 0, posts.size() - 1)
+				var gd2 := Guard.new()
+				gd2.setup_guard(g, vm, posts[pi_], String(e["wid"]), pi_ == 2)
+				gd2.position = e["pos"]
+				gd2.hp = minf(float(e["hp"]), gd2.max_hp)
+				gd2.rotation.y = float(e["yaw"])
+				g.actors.append(gd2)
 			"villager":
 				var vi: int = e["v"]
 				var village: Dictionary
@@ -469,3 +509,9 @@ static func apply(g, d: Dictionary) -> void:
 						st = "abandoned"
 				vl.state = st
 				g.actors.append(vl)
+	# сохранения до версии 5: стражи деревень и главаря ещё не было — ставим их
+	if int(d.get("version", 1)) < 5:
+		for v in villages:
+			for i in (v.get("guardPosts", []) as Array).size():
+				g.spawn_village_guard(v, i)
+		g.spawn_boss()

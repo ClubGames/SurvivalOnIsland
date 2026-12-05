@@ -10,6 +10,8 @@ var arm_r: Node3D
 var leg_l: Node3D
 var leg_r: Node3D
 var weapon: Node3D
+var weapon_name := ""
+var quiver: Node3D
 var meshes: Array[MeshInstance3D] = []
 
 const PALETTES := {
@@ -17,6 +19,7 @@ const PALETTES := {
 	"trader": {"skin": Color(0.69, 0.48, 0.3), "shirts": [Color(0.35, 0.49, 0.6)], "pants": Color(0.3, 0.24, 0.16)},
 	"bandit": {"skin": Color(0.82, 0.63, 0.48), "shirts": [Color(0.17, 0.17, 0.17), Color(0.23, 0.2, 0.15), Color(0.25, 0.19, 0.19)], "pants": Color(0.16, 0.19, 0.23)},
 	"player": {"skin": Color(0.86, 0.66, 0.5), "shirts": [Color(0.22, 0.42, 0.62), Color(0.62, 0.36, 0.16), Color(0.3, 0.5, 0.28), Color(0.55, 0.2, 0.42)], "pants": Color(0.3, 0.3, 0.26)},
+	"guard": {"skin": Color(0.74, 0.52, 0.34), "shirts": [Color(0.3, 0.42, 0.24), Color(0.36, 0.44, 0.28)], "pants": Color(0.33, 0.26, 0.18)},
 	"zombie": {"skin": Color(0.44, 0.56, 0.35), "shirts": [Color(0.35, 0.32, 0.28), Color(0.29, 0.35, 0.42), Color(0.42, 0.29, 0.23), Color(0.47, 0.44, 0.38)], "pants": Color(0.23, 0.23, 0.27)},
 }
 
@@ -82,6 +85,13 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 				_cyl(0.0, 0.2, 0.18, hat, Vector3(0, 0.44, 0), head_pivot, 10)
 			else:
 				_box(Vector3(0.34, 0.08, 0.34), Tex.color_mat(Color(0.16, 0.1, 0.06)), Vector3(0, 0.36, 0), head_pivot)
+		"guard":
+			# кожаный шлем, наплечный ремень и жилет
+			var leather := Tex.mat("cloth", Color(0.42, 0.28, 0.16), false, 1.0)
+			_cyl(0.19, 0.2, 0.14, leather, Vector3(0, 0.34, 0), head_pivot, 10)
+			_box(Vector3(0.36, 0.04, 0.36), leather, Vector3(0, 0.29, 0), head_pivot)
+			_box(Vector3(0.52, 0.42, 0.3), leather, Vector3(0, 0.4, 0), hips)
+			_box(Vector3(0.54, 0.08, 0.32), Tex.color_mat(Color(0.2, 0.14, 0.08)), Vector3(0, 0.05, 0), hips)
 		"trader":
 			var hat_m := Tex.mat("cloth", Color(0.42, 0.29, 0.16), false, 1.0)
 			_cyl(0.32, 0.32, 0.03, hat_m, Vector3(0, 0.35, 0), head_pivot, 14)
@@ -109,11 +119,14 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 
 ## Предмет в правой руке (пустая строка — без оружия)
 func set_weapon(weapon_id: String) -> void:
-	if weapon != null:
-		for c in weapon.find_children("*", "MeshInstance3D", true, false):
-			meshes.erase(c)
-		weapon.queue_free()
-		weapon = null
+	for n in [weapon, quiver]:
+		if n != null:
+			for c in n.find_children("*", "MeshInstance3D", true, false):
+				meshes.erase(c)
+			n.queue_free()
+	weapon = null
+	quiver = null
+	weapon_name = weapon_id
 	if weapon_id == "":
 		return
 	weapon = Models.weapon(weapon_id)
@@ -122,6 +135,16 @@ func set_weapon(weapon_id: String) -> void:
 	arm_r.add_child(weapon)
 	for c in weapon.find_children("*", "MeshInstance3D", true, false):
 		meshes.append(c)
+	if weapon_id == "bow":
+		# колчан со стрелами за спиной
+		quiver = Node3D.new()
+		quiver.position = Vector3(0.12, 0.42, -0.2)
+		quiver.rotation.z = -0.35
+		hips.add_child(quiver)
+		_cyl(0.065, 0.055, 0.5, Tex.mat("canvas", Color(0.45, 0.3, 0.18), false, 1.0), Vector3.ZERO, quiver, 8)
+		var fm := Tex.color_mat(Color(0.92, 0.9, 0.85))
+		for i in 4:
+			_box(Vector3(0.02, 0.1, 0.004), fm, Vector3((i % 2) * 0.04 - 0.02, 0.3, (i / 2) * 0.04 - 0.02), quiver)
 
 func _make_arm(side: float, shirt_m: Material, skin_m: Material) -> Node3D:
 	var p := Node3D.new()
@@ -173,6 +196,9 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 				arm_l.rotation = Vector3(-1.3, 0, -0.5)
 			else:
 				arm_r.rotation = Vector3(sw * 0.8 - attack * 2.2, 0, -0.05)
+	# лук: при прицеливании древко вертикально, в опущенной руке — вдоль руки
+	if weapon_name == "bow" and weapon != null:
+		weapon.rotation.x = -PI / 2.0 if aim and pose == "normal" else 0.0
 	if dead > 0.0:
 		var t := minf(1.0, dead * 2.5)
 		body.rotation.x = -t * PI / 2.0

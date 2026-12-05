@@ -57,6 +57,14 @@ var eye_h := EYE
 var was_on_floor := true
 var fall_vy := 0.0
 var last_attacker := ""      # сетевая игра: кто ранил последним (для сообщения о гибели)
+# плавание: далеко от острова нельзя — там акулы
+const SEA_WARN := 28.0       # с этого расстояния от берега — предупреждение
+const SEA_KILL := 48.0       # дальше — мгновенная гибель
+var shore_d := 0.0           # примерное расстояние до суши
+var shore_t := 0.0
+var sea_warn_t := 0.0
+var last_shore := Vector3.ZERO   # последняя точка на суше — сюда выбросит вещи утонувшего
+var death_cause := ""
 
 func setup(g) -> void:
 	game = g
@@ -326,6 +334,53 @@ func _die() -> void:
 	alive = false
 	game.on_player_death()
 
+## Расстояние до ближайшей суши: кольца проб рельефа вокруг игрока (до 64 м)
+func shore_distance() -> float:
+	var W = game.world
+	if W.h(position.x, position.z) > WATER_Y + 0.2:
+		return 0.0
+	var r := 4.0
+	while r <= 64.0:
+		var n := maxi(12, int(r * 0.9))
+		for i in n:
+			var a := TAU * i / n
+			if W.h(position.x + cos(a) * r, position.z + sin(a) * r) > WATER_Y + 0.2:
+				return r
+		r += 4.0
+	return 999.0
+
+## Открытое море: предупреждение, а дальше — акулы. true — игрок погиб.
+func _sea_check(dt: float, ground: float) -> bool:
+	if ground > WATER_Y + 0.2:
+		last_shore = position
+		shore_d = 0.0
+		return false
+	if not swimming:
+		return false
+	shore_t -= dt
+	if shore_t <= 0.0:
+		shore_t = 0.3
+		shore_d = shore_distance()
+	sea_warn_t -= dt
+	if shore_d >= SEA_KILL:
+		death_cause = "Вас утащили акулы: нельзя заплывать далеко от острова"
+		last_attacker = "акулы"
+		game.fx.blood(position + Vector3(0, 0.3, 0), Vector3.UP, 24)
+		game.hud.message(death_cause, "warn")
+		_die()
+		return true
+	if shore_d >= SEA_WARN and sea_warn_t <= 0.0:
+		sea_warn_t = 2.5
+		game.hud.message("Слишком далеко от берега — в глубине акулы! Плывите назад", "warn")
+		game.hud.flash_near_miss()
+	return false
+
+## Где оставить вещи погибшего: утонувших выбрасывает на берег
+func drop_pos() -> Vector3:
+	if death_cause != "" and last_shore != Vector3.ZERO:
+		return last_shore
+	return position
+
 func reload() -> void:
 	var def: Dictionary = Items.WEAPONS[weapon]
 	if def["melee"] or reloading > 0.0:
@@ -337,7 +392,7 @@ func reload() -> void:
 		game.sfx.play("click")
 		return
 	reloading = def["reload"]
-	game.sfx.play("reload")
+	game.sfx.play("swing" if weapon == "bow" else "reload", 0.5 if weapon == "bow" else 1.0)
 
 func press_fire() -> void:
 	fire_latch = true
@@ -389,6 +444,8 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 
 	var ground: float = g.world.h(position.x, position.z)
 	swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
+	if _sea_check(dt, ground):
+		return
 	var vy := velocity.y
 	if swimming:
 		vy = (WATER_Y - position.y) * 4.0

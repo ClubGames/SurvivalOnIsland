@@ -34,6 +34,8 @@ ORDER = [
     "building_plan", "hammer", "door_wood", "lock", "b_foundation", "b_wall", "b_doorway", "b_window", "b_floor", "b_stairs",
     # спальные места
     "sleeping_bag", "bed",
+    # лук, стрелы, меч
+    "bow", "arrow", "sword",
 ]
 
 

@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 2
+const PROTO := 3
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -100,7 +100,7 @@ func name_of(o: Object) -> String:
 	if o is Zombie:
 		return "зомби"
 	if o is Bandit:
-		return "бандит"
+		return "главарь бандитов" if o.boss else "бандит"
 	return ""
 
 ## Адреса этого компьютера в локальной сети (их хозяин сообщает друзьям)
@@ -455,9 +455,12 @@ func p_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> void
 # --- NPC: появление, исчезновение, снимки ---
 func _spawn_info(a) -> Dictionary:
 	var d := {"id": int(a.id), "c": String(a.kind), "pos": a.position, "yaw": a.rotation.y, "alive": bool(a.alive), "yo": float(a.y_offset)}
-	if a is Bandit:
+	if a is Fighter:
 		d["w"] = String(a.wid)
-	elif a is Villager:
+		d["ti"] = String(a.title)
+		if a is Bandit and a.boss:
+			d["boss"] = true
+	if a is Villager:
 		d["name"] = String(a.display_name)
 	elif a is Trader:
 		d["shop"] = String(a.shop)
@@ -526,15 +529,24 @@ func _make_actor(d: Dictionary) -> void:
 			z.state = "hunt"
 			a = z
 		"bandit":
-			var w := String(d.get("w", "pistol"))
-			if not Bandit.WEAPONS.has(w):
-				w = "pistol"
+			var w := Fighter.fix_wid(String(d.get("w", "club")), "club")
 			var b := Bandit.new()
 			b.setup(game, "bandit", pos, {"yaw": yw, "hp": 85.0, "weapon": w})
 			b.faction = "bandit"
-			b.wid = w
-			b.w = Bandit.WEAPONS[w]
+			b.set_wid(w)
+			b.title = String(d.get("ti", ""))
+			b.boss = bool(d.get("boss", false))
+			if b.boss:
+				b.model.scale = Vector3.ONE * 1.12
 			a = b
+		"guard":
+			var gw := Fighter.fix_wid(String(d.get("w", "bow")))
+			var gd := Guard.new()
+			gd.setup(game, "guard", pos, {"yaw": yw, "hp": 110.0, "weapon": gw})
+			gd.faction = "guard"
+			gd.set_wid(gw)
+			gd.title = String(d.get("ti", ""))
+			a = gd
 		"villager":
 			var v := Villager.new()
 			v.setup(game, "villager", pos, {"yaw": yw, "hp": 50.0})
@@ -587,7 +599,7 @@ func h_snap(hour: float, day: int, arr: PackedFloat32Array) -> void:
 		i += SNAP_STRIDE
 
 # --- эффекты и звуки NPC у клиентов ---
-const FX_OK := ["blood", "flash", "tracer", "impact", "dirt"]
+const FX_OK := ["blood", "flash", "tracer", "impact", "dirt", "arrow"]
 
 func send_fx(method: String, args: Array) -> void:
 	_to_ready("h_fx", [method, args])
@@ -615,12 +627,17 @@ func p_shot(muzzle: Vector3, ends: PackedVector3Array, wid: String) -> void:
 	if game.world == null or game.player == null:
 		return
 	var id := multiplayer.get_remote_sender_id()
-	game.fx.flash(muzzle)
-	for e in ends:
-		game.fx.tracer(muzzle, e)
-	game.sfx.at(wid, muzzle.distance_to(game.player.position), 0.03)
+	var silent := bool(Items.WEAPONS.get(wid, {}).get("silent", false))
+	if silent:
+		for e in ends:
+			game.fx.arrow(muzzle, e, true)
+	else:
+		game.fx.flash(muzzle)
+		for e in ends:
+			game.fx.tracer(muzzle, e)
+	game.sfx.at(wid, muzzle.distance_to(game.player.position), 0.08 if silent else 0.03)
 	var pp = puppets.get(id)
-	if mode == "host" and pp != null and is_instance_valid(pp):
+	if mode == "host" and pp != null and is_instance_valid(pp) and not silent:
 		game.noise_alert(pp, pp.position)
 
 func send_swing() -> void:

@@ -177,6 +177,9 @@ func _build_all() -> void:
 	streams["shotgun"] = w.call(_mix(_noise(0.5, "lp", 1800, 1.0), _tone("sine", 120, 40, 0.3, 0.6)))
 	streams["rifle"] = w.call(_mix(_noise(0.45, "lp", 3500, 0.9), _tone("sine", 160, 50, 0.25, 0.5)))
 	streams["swing"] = w.call(_noise(0.18, "bp", 900, 0.5, 0.05, 2.0))
+	# лук: щелчок тетивы и короткий «твань», колокол тревоги в деревне
+	streams["bow"] = w.call(_mix(_mix(_noise(0.05, "bp", 2400, 0.5, 0.001, 2.0), _tone("tri", 190, 150, 0.22, 0.35)), _noise(0.2, "bp", 700, 0.25, 0.01, 2.5), 0.02))
+	streams["bell"] = w.call(_mix(_mix(_tone("sine", 660, 655, 1.4, 0.35), _tone("sine", 1320, 1310, 0.9, 0.15)), _mix(_tone("sine", 660, 655, 1.4, 0.3), _tone("sine", 1720, 1700, 0.6, 0.08)), 0.7))
 	streams["hit"] = w.call(_mix(_noise(0.12, "lp", 600, 0.8), _tone("sine", 140, 60, 0.1, 0.4)))
 	streams["hurt"] = w.call(_mix(_tone("saw", 220, 110, 0.25, 0.15), _noise(0.15, "lp", 500, 0.5)))
 	streams["click"] = w.call(_tone("square", 1200, 800, 0.04, 0.1))

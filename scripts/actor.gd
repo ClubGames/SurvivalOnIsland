@@ -49,7 +49,7 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	_next_id += 1
 	game = g
 	kind = k
-	opens_doors = k == "villager" or k == "bandit" or k == "trader"
+	opens_doors = k == "villager" or k == "bandit" or k == "trader" or k == "guard"
 	max_hp = opts.get("hp", 60.0)
 	hp = max_hp
 	collision_layer = 2
