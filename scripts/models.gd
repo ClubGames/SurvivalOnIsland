@@ -443,6 +443,14 @@ static func held_item(id: String) -> Node3D:
 			_mi(box(Vector3(0.1, 0.17, 0.012)), dw, Vector3.ZERO, Vector3(0, 0.3, 0), m)
 			for y in [-0.05, 0.05]:
 				_mi(box(Vector3(0.095, 0.012, 0.016)), Tex.color_mat(Color(0.38, 0.27, 0.18)), Vector3(0, y, 0), Vector3(0, 0.3, 0), m)
+		"wall_spikes":
+			# связка заострённых кольев на перекладине
+			var bk := Tex.mat("bark", Color(0.62, 0.47, 0.32), false, 3.0)
+			var sk := Tex.mat("bark", Color(0.85, 0.7, 0.5), false, 3.0)
+			_mi(cyl(0.008, 0.008, 0.16, 6), bk, Vector3(0, -0.02, 0), rz, m)
+			for i in 4:
+				var x := -0.06 + i * 0.04
+				_mi(cyl(0.001, 0.007, 0.16, 6), sk, Vector3(x, 0.03, 0.02), Vector3(-0.5, 0, 0), m)
 		"lock":
 			var lk_brass := Tex.color_mat(Color(0.85, 0.66, 0.3), {"metallic": 0.85, "roughness": 0.3})
 			_mi(box(Vector3(0.06, 0.05, 0.026)), lk_brass, Vector3.ZERO, Vector3.ZERO, m)
@@ -488,22 +496,112 @@ static func held_item(id: String) -> Node3D:
 	return g
 
 ## Ящики/бочки/сумки. Возвращает Node3D (основание в y=0)
-static func crate(kind: String) -> Node3D:
+## Контейнеры с лутом. Ценность растёт: бочка < ящик < сундук < военный ящик — и выглядят они по-разному,
+## чтобы ценный сундук было видно издалека. Детали каждого сливаются в один меш (Models.merge).
+## variant — вид бочки: 0 — деревянная, 1 — ржавая железная
+static func crate(kind: String, variant: int = 0) -> Node3D:
 	var g := Node3D.new()
+	var parts: Array = []
+	var iron := Tex.color_mat(Color(0.19, 0.19, 0.2), {"metallic": 0.6, "roughness": 0.45})
+	var bx := func(size: Vector3, pos: Vector3, m: Material, rot: Vector3) -> void:
+		parts.append([box(size), Transform3D(Basis.from_euler(rot), pos), m])
+	var cy := func(rt: float, rb: float, h: float, pos: Vector3, m: Material, rot: Vector3, seg: int) -> void:
+		parts.append([cyl(rt, rb, h, seg), Transform3D(Basis.from_euler(rot), pos), m])
 	match kind:
-		"wood":
-			_mi(box(Vector3(1.0, 0.7, 0.7)), Tex.mat("crate", Color.WHITE, false, 1.0), Vector3(0, 0.35, 0), Vector3.ZERO, g)
-		"military":
-			_mi(box(Vector3(1.2, 0.55, 0.6)), Tex.mat("military", Color.WHITE, false, 1.0), Vector3(0, 0.275, 0), Vector3.ZERO, g)
-			_mi(box(Vector3(1.22, 0.06, 0.62)), Tex.color_mat(Color(0.17, 0.22, 0.12)), Vector3(0, 0.56, 0), Vector3.ZERO, g)
 		"barrel":
-			_mi(cyl(0.35, 0.35, 0.95, 14), Tex.mat("rust", Color(1, 0.85, 0.75), true, 1.0, {"metallic": 0.3, "roughness": 0.7}), Vector3(0, 0.475, 0), Vector3.ZERO, g)
-			_mi(cyl(0.36, 0.36, 0.05, 14), Tex.color_mat(Color(0.25, 0.25, 0.25)), Vector3(0, 0.2, 0), Vector3.ZERO, g)
-			_mi(cyl(0.36, 0.36, 0.05, 14), Tex.color_mat(Color(0.25, 0.25, 0.25)), Vector3(0, 0.75, 0), Vector3.ZERO, g)
+			if variant == 0:
+				# деревянная бочка: пузатые клёпки (каждая — две доски с изломом посередине), железные обручи
+				var st1 := Tex.mat("planks", Color(0.95, 0.74, 0.5), true, 1.4)
+				var st2 := Tex.mat("planks", Color(0.82, 0.62, 0.42), true, 1.4)
+				var hoop := Tex.mat("rust", Color(0.55, 0.45, 0.4), true, 1.0, {"metallic": 0.4, "roughness": 0.6})
+				var n := 14
+				var r0 := 0.3
+				var r1 := 0.36
+				var hh := 0.475
+				var ln := sqrt((r1 - r0) * (r1 - r0) + hh * hh)
+				var a := atan2(r1 - r0, hh)
+				var w := TAU * r1 / float(n) + 0.01
+				for i in n:
+					var th := TAU * float(i) / float(n)
+					var m: Material = st1 if i % 2 == 0 else st2
+					var rad := Vector3(sin(th), 0, cos(th)) * ((r0 + r1) * 0.5)
+					parts.append([box(Vector3(w, ln, 0.05)), Transform3D(Basis(Vector3.UP, th) * Basis(Vector3.RIGHT, a), rad + Vector3(0, hh * 0.5, 0)), m])
+					parts.append([box(Vector3(w, ln, 0.05)), Transform3D(Basis(Vector3.UP, th) * Basis(Vector3.RIGHT, -a), rad + Vector3(0, hh * 1.5, 0)), m])
+				for y in [0.09, 0.86]:
+					cy.call(0.322, 0.322, 0.05, Vector3(0, y, 0), hoop, Vector3.ZERO, 16)
+				for y in [0.33, 0.62]:
+					cy.call(0.357, 0.357, 0.05, Vector3(0, y, 0), hoop, Vector3.ZERO, 16)
+				cy.call(0.29, 0.29, 0.03, Vector3(0, 0.915, 0), Tex.mat("planks", Color(0.6, 0.45, 0.3), true, 1.4), Vector3.ZERO, 16)
+				cy.call(0.29, 0.29, 0.03, Vector3(0, 0.03, 0), Tex.mat("planks", Color(0.6, 0.45, 0.3), true, 1.4), Vector3.ZERO, 16)
+			else:
+				# ржавая железная бочка: облезлая краска, рёбра жёсткости, закраина и пробка
+				var paint := Tex.mat("rust", Color(0.95, 0.62, 0.5), true, 1.0, {"metallic": 0.3, "roughness": 0.7})
+				var rim := Tex.mat("rust", Color(0.6, 0.5, 0.45), true, 1.0, {"metallic": 0.4, "roughness": 0.6})
+				cy.call(0.34, 0.34, 0.9, Vector3(0, 0.475, 0), paint, Vector3.ZERO, 16)
+				for y in [0.04, 0.33, 0.62, 0.91]:
+					cy.call(0.352, 0.352, 0.045, Vector3(0, y, 0), rim, Vector3.ZERO, 16)
+				cy.call(0.05, 0.05, 0.03, Vector3(0.18, 0.935, 0.05), iron, Vector3.ZERO, 8)
+		"military":
+			# военный ящик: оливковый, на полозьях, рёбра, защёлки, ручки, жёлтая полоса (на текстуре)
+			var olive := Tex.color_mat(Color(0.2, 0.25, 0.13), {"roughness": 0.75})
+			var steel := Tex.color_mat(Color(0.55, 0.57, 0.6), {"metallic": 0.7, "roughness": 0.35})
+			parts.append([box(Vector3(1.2, 0.5, 0.6)), Transform3D(Basis.IDENTITY, Vector3(0, 0.29, 0)), Tex.mat("military", Color.WHITE, false, 1.0)])
+			bx.call(Vector3(1.23, 0.09, 0.63), Vector3(0, 0.575, 0), olive, Vector3.ZERO)
+			bx.call(Vector3(1.22, 0.035, 0.62), Vector3(0, 0.505, 0), Tex.color_mat(Color(0.1, 0.12, 0.07)), Vector3.ZERO)
+			for x in [-0.53, 0.53]:
+				bx.call(Vector3(0.07, 0.5, 0.63), Vector3(x, 0.29, 0), olive, Vector3.ZERO)
+			for z in [-0.2, 0.2]:
+				bx.call(Vector3(1.12, 0.05, 0.09), Vector3(0, 0.025, z), Tex.color_mat(Color(0.12, 0.12, 0.1)), Vector3.ZERO)
+			for x in [-0.3, 0.3]:
+				for sz in [-1.0, 1.0]:
+					bx.call(Vector3(0.08, 0.13, 0.025), Vector3(x, 0.5, sz * 0.318), steel, Vector3.ZERO)
+			for sx in [-1.0, 1.0]:
+				bx.call(Vector3(0.03, 0.05, 0.24), Vector3(sx * 0.63, 0.38, 0), steel, Vector3.ZERO)
+				bx.call(Vector3(0.03, 0.12, 0.03), Vector3(sx * 0.62, 0.38, 0.1), steel, Vector3.ZERO)
+				bx.call(Vector3(0.03, 0.12, 0.03), Vector3(sx * 0.62, 0.38, -0.1), steel, Vector3.ZERO)
+		"chest":
+			# сундук: тёмное дерево, полукруглая крышка, железные полосы и уголки, золотой замок
+			var wood := Tex.mat("planks", Color(0.78, 0.5, 0.32), true, 1.3)
+			var gold := Tex.color_mat(Color(0.95, 0.72, 0.25), {"metallic": 0.85, "roughness": 0.3})
+			bx.call(Vector3(1.0, 0.48, 0.62), Vector3(0, 0.24, 0), wood, Vector3.ZERO)
+			cy.call(0.31, 0.31, 1.0, Vector3(0, 0.48, 0), wood, Vector3(0, 0, PI / 2.0), 18)
+			bx.call(Vector3(1.03, 0.05, 0.65), Vector3(0, 0.47, 0), iron, Vector3.ZERO)
+			bx.call(Vector3(1.03, 0.05, 0.65), Vector3(0, 0.025, 0), iron, Vector3.ZERO)
+			for x in [-0.4, 0.0, 0.4]:
+				if x != 0.0:
+					bx.call(Vector3(0.07, 0.48, 0.645), Vector3(x, 0.24, 0), iron, Vector3.ZERO)
+				cy.call(0.322, 0.322, 0.07, Vector3(x, 0.48, 0), iron, Vector3(0, 0, PI / 2.0), 18)
+			for sx in [-1.0, 1.0]:
+				cy.call(0.318, 0.318, 0.02, Vector3(sx * 0.505, 0.48, 0), iron, Vector3(0, 0, PI / 2.0), 18)
+				bx.call(Vector3(0.03, 0.05, 0.2), Vector3(sx * 0.53, 0.3, 0), iron, Vector3.ZERO)
+			bx.call(Vector3(0.15, 0.18, 0.03), Vector3(0, 0.43, 0.322), gold, Vector3.ZERO)
+			bx.call(Vector3(0.025, 0.05, 0.01), Vector3(0, 0.41, 0.338), Tex.color_mat(Color(0.05, 0.04, 0.03)), Vector3.ZERO)
 		"bag":
 			var b := _mi(sphere(0.3, 8, 6), Tex.mat("canvas", Color(0.7, 0.6, 0.4), false, 1.0), Vector3(0, 0.2, 0), Vector3.ZERO, g)
 			b.scale = Vector3(1, 0.7, 1)
 			_mi(cyl(0.06, 0.1, 0.15, 6), Tex.mat("canvas", Color(0.7, 0.6, 0.4), false, 1.0), Vector3(0, 0.42, 0), Vector3.ZERO, g)
+		_:
+			# ящик: светлые доски, тёмные рёбра по углам, обвязка сверху и снизу, диагональные распорки
+			var body := Tex.mat("planks", Color(1.0, 0.85, 0.62), true, 1.6)
+			var batten := Tex.mat("planks", Color(0.6, 0.43, 0.28), true, 1.6)
+			bx.call(Vector3(0.96, 0.68, 0.66), Vector3(0, 0.36, 0), body, Vector3.ZERO)
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					bx.call(Vector3(0.08, 0.72, 0.08), Vector3(sx * 0.46, 0.36, sz * 0.31), batten, Vector3.ZERO)
+			for y in [0.04, 0.68]:
+				for sz in [-1.0, 1.0]:
+					bx.call(Vector3(0.96, 0.07, 0.04), Vector3(0, y, sz * 0.34), batten, Vector3.ZERO)
+				for sx in [-1.0, 1.0]:
+					bx.call(Vector3(0.04, 0.07, 0.7), Vector3(sx * 0.49, y, 0), batten, Vector3.ZERO)
+			var da := atan2(0.56, 0.84)
+			for sz in [-1.0, 1.0]:
+				bx.call(Vector3(1.0, 0.07, 0.03), Vector3(0, 0.36, sz * 0.345), batten, Vector3(0, 0, da * sz))
+			for sx in [-1.0, 1.0]:
+				bx.call(Vector3(0.03, 0.07, 0.76), Vector3(sx * 0.495, 0.36, 0), batten, Vector3(PI / 4.0 * sx, 0, 0))
+	if not parts.is_empty():
+		var mi := MeshInstance3D.new()
+		mi.mesh = merge(parts)
+		g.add_child(mi)
 	return g
 
 ## Слияние примитивов в один ArrayMesh с несколькими поверхностями. parts: [[mesh, Transform3D, material], ...]

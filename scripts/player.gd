@@ -58,6 +58,7 @@ var hurt_t := 0.0
 var eye_h := EYE
 var was_on_floor := true
 var fall_vy := 0.0
+var slow_t := 0.0             # замедление в колючках (Building.tick_spikes)
 var last_attacker := ""      # сетевая игра: кто ранил последним (для сообщения о гибели)
 # плавание: далеко от острова нельзя — там акулы
 const SEA_WARN := 28.0       # с этого расстояния от берега — предупреждение
@@ -465,6 +466,9 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		stamina = maxf(0.0, stamina - dt * 3.0)
 	if food < 10.0 or water < 10.0:
 		speed *= 0.8
+	if slow_t > 0.0:
+		slow_t -= dt
+		speed *= Building.SPIKE_SLOW
 	var wish := Vector3.ZERO
 	if moving:
 		var l := Vector2(fx, fz).normalized()

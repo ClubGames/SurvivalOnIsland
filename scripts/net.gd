@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 4
+const PROTO := 5   # 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -861,7 +861,7 @@ func c_build(piece: String, pos: Vector3, rot: float) -> void:
 	var s := multiplayer.get_remote_sender_id()
 	var why := Building.check(game, piece, pos, rot, false)
 	if why != "":
-		rpc_id(s, "h_got", {"door_wood": 1} if piece == "door" else Building.cost(piece, "twig"), "")
+		rpc_id(s, "h_got", Building.refund_of(piece), "")
 		rpc_id(s, "h_msg", why, "warn")
 		return
 	var b := Building.spawn(game, {"piece": piece, "pos": pos, "rot": rot, "owner": String(players.get(s, {}).get("name", ""))})

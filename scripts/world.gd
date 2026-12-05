@@ -894,6 +894,12 @@ func scatter_collectibles() -> void:
 		counts[kind] += 1
 	veg_counts["collect"] = counts
 
+## Одиночные контейнеры в глуши: в основном бочки и ящики, изредка сундук
+static func _loose_kind(r: float) -> String:
+	if r < 0.55:
+		return "barrel"
+	return "wood" if r < 0.92 else "chest"
+
 func scatter_loose() -> void:
 	var n := 0
 	for t in 4000:
@@ -906,7 +912,7 @@ func scatter_loose() -> void:
 		var hh := h(x, z)
 		if hh < 1.0 or terrain.slope(x, z) > 0.25 or not near_monument(x, z, 8).is_empty():
 			continue
-		var m := {"type": "loose", "kind": "barrel" if rng.randf() < 0.6 else "wood", "x": x, "z": z, "rot": rng.randf() * TAU, "baseY": hh - 0.05, "r": 1.0}
+		var m := {"type": "loose", "kind": _loose_kind(rng.randf()), "x": x, "z": z, "rot": rng.randf() * TAU, "baseY": hh - 0.05, "r": 1.0}
 		Monuments.new(self, m).build()
 		n += 1
 

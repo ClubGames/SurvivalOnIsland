@@ -11,6 +11,7 @@ var kind := ""
 var faction := ""
 var model: Humanoid
 var max_hp := 60.0
+var slow_t := 0.0             # сколько ещё секунд замедлен (колючки)
 var hp := 60.0
 var alive := true
 var dead_t := 0.0
@@ -215,7 +216,12 @@ func physics_step(dt: float, scale: float) -> void:
 		vy = -1.0
 	else:
 		vy -= GRAV * dt
-	velocity = Vector3(mv.x * scale + sep.x, vy, mv.z * scale + sep.z)
+	# в колючках (Building.tick_spikes) все еле продираются
+	var k := scale
+	if slow_t > 0.0:
+		slow_t -= dt
+		k *= Building.SPIKE_SLOW
+	velocity = Vector3(mv.x * k + sep.x, vy, mv.z * k + sep.z)
 	move_and_slide()
 	sep = Vector3.ZERO
 	if position.y < -20.0:

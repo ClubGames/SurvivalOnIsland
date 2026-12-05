@@ -334,6 +334,12 @@ func _build_cont_grid() -> void:
 		icon_id = String(cont["kind"])
 	elif cont.get("kind", "") == "bag":
 		icon_id = "chest"
+	else:
+		# контейнеры монументов: своя картинка у каждого типа
+		var ck := String(cont.get("kind", ""))
+		var cid := String({"barrel": "cont_barrel", "wood": "cont_crate", "wreck": "cont_crate", "chest": "cont_chest", "military": "cont_military"}.get(ck, ""))
+		if cid != "" and Icons.has(cid):
+			icon_id = cid
 	cont_icon.add_child(Icons.rect(icon_id, 34))
 
 func refresh() -> void:
@@ -466,6 +472,8 @@ func _refresh_detail() -> void:
 				htxt = "Возьмите в руки: ЛКМ по постройке — ремонт, ПКМ — улучшить, повернуть или снести."
 			"door_wood":
 				htxt = "Возьмите в руки и наведите на дверной проём. ЛКМ — поставить, E — открыть или закрыть."
+			"wall_spikes":
+				htxt = "Возьмите в руки и наведите на стену: колья встанут на вашу сторону. ЛКМ — поставить. Киянка — ремонт и «Перевернуть»."
 			"lock":
 				htxt = "Возьмите в руки и нажмите ЛКМ по своей двери — открывать её сможете только вы."
 		var hint: Label = hud._label(htxt, 14, Hud.C_GOOD)

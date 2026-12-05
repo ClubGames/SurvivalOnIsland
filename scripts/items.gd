@@ -69,6 +69,7 @@ const ITEMS := {
 	"building_plan": {"name": "План строительства", "icon": "▦", "desc": "Чертёж дома: фундаменты, стены, проёмы, перекрытия и лестницы. Детали ставятся из соломы за дерево.", "build": true, "price": 2.0},
 	"hammer": {"name": "Киянка", "icon": "⚒", "desc": "Улучшает постройки до дерева, камня и металла, чинит, поворачивает и сносит их.", "weapon": true, "price": 8.0},
 	"door_wood": {"name": "Деревянная дверь", "icon": "▯", "desc": "Ставится в дверной проём. Открывается клавишей E.", "build": true, "price": 30.0},
+	"wall_spikes": {"name": "Колючки", "icon": "⋀", "desc": "Ряд заострённых кольев. Ставится на стену или оконный проём с вашей стороны. Ранит и сильно замедляет всех, кто в них полезет — мертвецов, зверей, бандитов и вас самих.", "build": true, "price": 25.0, "stack": 3},
 	"lock": {"name": "Замок", "icon": "⊠", "desc": "Вешается на дверь: открыть её сможет только хозяин замка.", "build": true, "price": 12.0, "stack": 5},
 	# --- размещаемое ---
 	"box": {"name": "Деревянный ящик", "icon": "▤", "desc": "Хранилище на 18 ячеек. Возьмите в руки и нажмите ЛКМ, чтобы поставить.", "deploy": "box", "price": 15.0},
@@ -106,6 +107,9 @@ const TABLES := {
 	"rare": [["medkit", 8, 1, 1], ["ammo_pistol", 10, 8, 16], ["ammo_shell", 8, 4, 8], ["ammo_rifle", 6, 4, 10],
 		["machete", 4, 1, 1], ["pistol", 4, 1, 1], ["shotgun", 2, 1, 1], ["rifle", 1, 1, 1], ["watch", 4, 1, 1], ["armor", 2, 1, 1],
 		["pipe", 6, 1, 2], ["spring", 6, 1, 2], ["gears", 5, 1, 2], ["metal_frag", 8, 30, 70], ["gunpowder", 5, 10, 30], ["helmet", 2, 1, 1]],
+	# бочки: всякая мелочь
+	"junk": [["cloth", 12, 3, 10], ["wood", 10, 20, 50], ["metal_frag", 10, 5, 15], ["rope", 6, 1, 1], ["water", 8, 1, 1],
+		["canned", 5, 1, 1], ["berries", 5, 2, 3], ["bandage", 5, 1, 1], ["ammo_pistol", 3, 2, 5], ["spring", 1, 1, 1], ["gears", 1, 1, 1]],
 	"bandit": [["arrow", 12, 4, 12], ["bandage", 8, 1, 2], ["canned", 6, 1, 1], ["water", 6, 1, 1],
 		["rope", 6, 1, 2], ["watch", 2, 1, 1], ["machete", 1, 1, 1], ["bow", 2, 1, 1], ["sword", 1, 1, 1], ["cloth", 6, 5, 12],
 		["gunpowder", 3, 5, 15], ["metal_frag", 6, 10, 25], ["burlap_hood", 2, 1, 1]],
@@ -139,18 +143,25 @@ static func roll_loot(kind: String) -> Dictionary:
 	var add := func(pair: Array) -> void:
 		items[pair[0]] = int(items.get(pair[0], 0)) + int(pair[1])
 	match kind:
-		"wood":
-			add.call(["scrap", randi_range(3, 11)])
-			for i in randi_range(1, 3):
-				add.call(_roll_table(TABLES["common"]))
+		# ценность по типу контейнера: бочка < ящик < сундук < военный ящик
 		"barrel":
-			add.call(["scrap", randi_range(2, 7)])
-			if randf() < 0.35:
+			add.call(["scrap", randi_range(1, 4)])
+			if randf() < 0.5:
+				add.call(_roll_table(TABLES["junk"]))
+		"wood":
+			add.call(["scrap", randi_range(3, 9)])
+			for i in randi_range(1, 2):
 				add.call(_roll_table(TABLES["common"]))
+		"chest":
+			add.call(["scrap", randi_range(8, 16)])
+			for i in randi_range(2, 3):
+				add.call(_roll_table(TABLES["common"]))
+			if randf() < 0.35:
+				add.call(_roll_table(TABLES["rare"]))
 		"military":
-			add.call(["scrap", randi_range(10, 27)])
+			add.call(["scrap", randi_range(14, 28)])
 			add.call(_roll_table(TABLES["rare"]))
-			if randf() < 0.6:
+			if randf() < 0.7:
 				add.call(_roll_table(TABLES["rare"]))
 			add.call(_roll_table(TABLES["common"]))
 		"boss":
@@ -173,6 +184,9 @@ static func roll_loot(kind: String) -> Dictionary:
 		"wreck":
 			items = {"scrap": 5, "club": 1, "bandage": 2, "water": 1, "canned": 1, "cloth": 10, "wood": 40}
 	return items
+
+## Порядок ценности контейнеров (для тестов и подсказок)
+const CONTAINER_TIERS := ["barrel", "wood", "chest", "military"]
 
 static func price_of(id: String, count: int = 1) -> int:
 	return maxi(1, roundi(float(ITEMS[id]["price"]) * count))

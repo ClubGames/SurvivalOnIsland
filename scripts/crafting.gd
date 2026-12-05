@@ -44,6 +44,7 @@ const RECIPES := {
 	"box": {"cat": "deploy", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"wood": 150}},
 	"furnace": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"stones": 200, "wood": 50, "cloth": 10}},
 	"door_wood": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"wood": 300}},
+	"wall_spikes": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"wood": 200, "stones": 50, "rope": 1}},
 	"lock": {"cat": "deploy", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 75}},
 	"sleeping_bag": {"cat": "deploy", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"cloth": 30}},
 	"bed": {"cat": "deploy", "out": 1, "time": 15.0, "wb": 1, "bp": 0, "cost": {"cloth": 40, "wood": 150, "metal_frag": 50}},

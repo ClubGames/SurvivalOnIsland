@@ -1499,7 +1499,7 @@ func damage_build(b: Dictionary, amount: float, brute: bool = false) -> void:
 	if elapsed > _siege_msg_t and nearest_player_dist(pos) < 90.0:
 		_siege_msg_t = elapsed + 25.0
 		var who := "Громила ломает" if brute else "Мертвецы ломают"
-		var txt := "%s постройку: %s (%s), прочность %d%%" % [who, Building.piece_name(b), Building.tier_name(String(b["tier"])) if String(b["piece"]) != "door" else "дверь", int(100.0 * after / mx)]
+		var txt := "%s постройку: %s (%s), прочность %d%%" % [who, Building.piece_name(b), Building.tier_name(String(b["tier"])) if Building.has_tier(String(b["piece"])) else ("дверь" if String(b["piece"]) == "door" else "колья"), int(100.0 * after / mx)]
 		if net.mode == "host":
 			net.announce(txt, "warn")
 		else:
@@ -2010,6 +2010,8 @@ func update(dt: float, input_active: bool) -> void:
 		_update_npcs(dt, pp)
 		if not npc_doors.is_empty():
 			_tick_npc_doors()
+	if not builds.is_empty():
+		Building.tick_spikes(self, dt)
 	update_fires()
 	if hud.panel == "inventory" and not hud.inv_ui.cont.is_empty():
 		var cp: Vector3 = hud.inv_ui.cont["pos"]
@@ -2073,7 +2075,7 @@ func look_info() -> Dictionary:
 		if b.get("removed", false):
 			return {}
 		var nm2 := Building.piece_name(b)
-		if String(b["piece"]) != "door":
+		if Building.has_tier(String(b["piece"])):
 			nm2 += " · " + Building.tier_name(String(b["tier"]))
 		elif String(b.get("lock", "")) != "":
 			nm2 += " · с замком"
@@ -2375,6 +2377,197 @@ func _test_v9() -> bool:
 		_log("v0.9 (факел, часы, звук, дуло, стены): OK")
 		return true
 	_log("V9 ошибки: " + "; ".join(errs))
+	return false
+
+## v0.10: колючки на стенах (ранят и замедляют), контейнеры разной ценности и вида
+static func _loot_value(items: Dictionary) -> float:
+	var v := 0.0
+	for id in items:
+		v += float(Items.ITEMS[id]["price"]) * int(items[id])
+	return v
+
+func _test_v10() -> bool:
+	var errs: Array = []
+	_revive(player.position)
+	player.alive = true
+	player.hp = 100000.0
+	hud.close_panel(true)
+	for i in player.main.size():
+		player.main[i] = null
+	for i in player.belt.size():
+		player.belt[i] = null
+	player.changed()
+	# 1. предмет, рецепт, иконки
+	if not Items.ITEMS.has("wall_spikes") or not Crafting.RECIPES.has("wall_spikes") or not Icons.has("wall_spikes"):
+		errs.append("нет предмета/рецепта/иконки колючек")
+	for ic in ["cont_barrel", "cont_crate", "cont_chest", "cont_military"]:
+		if not Icons.has(ic):
+			errs.append("нет иконки " + ic)
+	if Building.refund_of("spikes") != {"wall_spikes": 1} or Building.refund_of("door") != {"door_wood": 1}:
+		errs.append("возврат при отказе: %s / %s" % [str(Building.refund_of("spikes")), str(Building.refund_of("door"))])
+	# 2. ценность лута: бочка < ящик < сундук < военный ящик
+	var avgs: Array = []
+	for k in Items.CONTAINER_TIERS:
+		var sum := 0.0
+		for i in 400:
+			sum += _loot_value(Items.roll_loot(String(k)))
+		avgs.append(sum / 400.0)
+	_log("лут, средняя цена: бочка %.1f, ящик %.1f, сундук %.1f, военный %.1f" % [avgs[0], avgs[1], avgs[2], avgs[3]])
+	for i in range(1, avgs.size()):
+		if float(avgs[i]) <= float(avgs[i - 1]) * 1.15:
+			errs.append("лут %s не ценнее %s: %.1f vs %.1f" % [Items.CONTAINER_TIERS[i], Items.CONTAINER_TIERS[i - 1], avgs[i], avgs[i - 1]])
+	# 3. в монументах есть все четыре типа, у каждого своя модель
+	var kinds := {}
+	for it in world.interactables:
+		if String(it["type"]) == "container" and it.has("uid"):
+			kinds[String(it["kind"])] = int(kinds.get(String(it["kind"]), 0)) + 1
+			var nd = it.get("node")
+			if nd == null or not is_instance_valid(nd) or (nd as Node).find_children("*", "MeshInstance3D", true, false).is_empty():
+				errs.append("контейнер без модели: " + String(it["name"]))
+				break
+	_log("контейнеры в монументах: %s" % str(kinds))
+	for k in Items.CONTAINER_TIERS:
+		if int(kinds.get(String(k), 0)) == 0:
+			errs.append("в монументах нет контейнера " + String(k))
+	# 4. колючки на стене
+	var spot := _flat_spot(Vector3(150, 0, -150), 320.0)
+	if spot == Vector3.INF:
+		errs.append("нет места для колючек")
+	else:
+		var p := Vector3(spot.x, 0, spot.z)
+		p.y = Building._ground_top(self, p, 0.0)
+		player.give("wood", 2000, true)
+		_bcheck(errs, "foundation", p, 0.0)
+		await get_tree().physics_frame
+		var wp := p + Vector3(0, 0, -1.5)
+		_bcheck(errs, "wall", wp, 0.0)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var wall := _build_at(wp, "wall")
+		# изнутри: призрак ставит колья на сторону игрока
+		player.velocity = Vector3.ZERO
+		player.position = p + Vector3(0.3, 0.1, 0.6)
+		_look_at(wp + Vector3(0.3, 1.0, 0))
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var res := Building.find_placement(self, "spikes", player.eye_pos(), player.forward(), player.yaw, 0.0)
+		if not bool(res["ok"]) or (res["pos"] as Vector3).distance_to(wp) > 0.1 or absf(wrapf(float(res["rot"]), -PI, PI)) > 0.1:
+			errs.append("колючки изнутри не ставятся как надо: %s" % str(res))
+		else:
+			place_build("spikes", res["pos"], float(res["rot"]))
+		# снаружи — через проверку
+		_bcheck(errs, "spikes", wp, PI)
+		await get_tree().physics_frame
+		if Building.check(self, "spikes", wp, PI, false) == "":
+			errs.append("вторые колючки на ту же сторону ставятся")
+		var inner: Dictionary = {}
+		var outer: Dictionary = {}
+		for b in builds:
+			if String(b["piece"]) == "spikes":
+				if absf(wrapf(float(b["rot"]), -PI, PI)) < 0.1:
+					inner = b
+				else:
+					outer = b
+		if inner.is_empty() or outer.is_empty():
+			errs.append("колючек не две: внутри %s, снаружи %s" % [not inner.is_empty(), not outer.is_empty()])
+		else:
+			if Building.apply_op(self, inner, "rotate", "", net.my_name) == "":
+				errs.append("колючки перевернулись на занятую сторону")
+			if Building.has_tier("spikes") or Building.apply_op(self, outer, "upgrade", "stone", net.my_name) == "":
+				errs.append("колючки улучшаются")
+			# мертвец в колючках снаружи и мертвец в стороне
+			var zin := Zombie.new()
+			var zp := wp + Vector3(0.4, 0, -1.0)
+			zin.setup_zombie(self, Vector3(zp.x, world.h(zp.x, zp.z), zp.z), day)
+			var zout := Zombie.new()
+			var zq := wp + Vector3(0.4, 0, -3.5)
+			zout.setup_zombie(self, Vector3(zq.x, world.h(zq.x, zq.z), zq.z), day)
+			for zz in [zin, zout]:
+				zz.y_offset = 0.0
+				zz.collision_layer = 2
+				actors.append(zz)
+			player.position = wp + Vector3(0, 0.1, 1.0)
+			var hp_in := zin.hp
+			var hp_out := zout.hp
+			var php := player.hp
+			var ohp := float(outer["hp"])
+			Building.tick_spikes(self, Building.SPIKE_TICK)
+			_log("колючки: зомби %.1f → %.1f, в стороне %.1f → %.1f, игрок %.1f → %.1f, прочность %.1f → %.1f" % [hp_in, zin.hp, hp_out, zout.hp, php, player.hp, ohp, float(outer["hp"])])
+			if zin.hp >= hp_in or zin.slow_t <= 0.0:
+				errs.append("колючки не ранят/не замедляют зомби")
+			if zout.hp < hp_out or zout.slow_t > 0.0:
+				errs.append("колючки достают зомби в стороне")
+			if player.hp >= php or player.slow_t <= 0.0:
+				errs.append("колючки не ранят/не замедляют игрока")
+			if float(outer["hp"]) >= ohp:
+				errs.append("колючки не изнашиваются")
+			# замедление: скорость в колючках падает
+			zin.mv = Vector3(2.0, 0, 0)
+			zin.slow_t = 0.5
+			zin.physics_step(0.02, 1.0)
+			var v_slow := Vector2(zin.velocity.x, zin.velocity.z).length()
+			if v_slow > 2.0 * Building.SPIKE_SLOW + 0.15:
+				errs.append("зомби в колючках не замедлен: %.2f м/с" % v_slow)
+			# ремонт киянкой
+			var rc := Building.repair_cost(outer, 50.0)
+			if not rc.has("wood"):
+				errs.append("ремонт колючек: %s" % str(rc))
+			Building.apply_op(self, outer, "repair", 1000.0, net.my_name)
+			if absf(float(outer["hp"]) - Building.SPIKES_HP) > 0.1:
+				errs.append("колючки не чинятся до %d" % int(Building.SPIKES_HP))
+			# кадр: колючки снаружи и мертвец в них
+			zout.position = wp + Vector3(-0.8, 0, -1.2)
+			zout.position.y = world.h(zout.position.x, zout.position.z)
+			var keep_h := hour
+			hour = 11.0
+			player.slow_t = 0.0
+			player.position = wp + Vector3(3.2, 0.0, -4.6)
+			player.position.y = world.h(player.position.x, player.position.z) + 0.1
+			player.vm.visible = false
+			_look_at(wp + Vector3(0, 0.6, -0.9))
+			await _frames(12)
+			await _shot("45_spikes")
+			player.vm.visible = true
+			hour = keep_h
+			for zz in [zin, zout]:
+				if is_instance_valid(zz):
+					zz.remove()
+			actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
+			# стену снесли — колючки рухнули вместе с ней
+			if not wall.is_empty():
+				build_op(wall, "demolish", "")
+			await get_tree().physics_frame
+			if not _build_at(wp, "spikes").is_empty():
+				errs.append("колючки висят без стены")
+		var f := _build_at(p, "foundation")
+		if not f.is_empty():
+			build_op(f, "demolish", "")
+		# 5. кадр: все контейнеры в ряд
+		var row: Array = []
+		var specs := [["barrel", 0], ["barrel", 1], ["wood", 0], ["chest", 0], ["military", 0]]
+		for i in specs.size():
+			var nd := Models.crate(String(specs[i][0]), int(specs[i][1]))
+			var x := p.x - 3.0 + i * 1.5
+			nd.position = Vector3(x, world.h(x, p.z), p.z)
+			nd.rotation.y = 0.25
+			game3d.add_child(nd)
+			row.append(nd)
+		hour = 12.0
+		player.position = Vector3(p.x, 0, p.z + 4.2)
+		player.position.y = world.h(player.position.x, player.position.z) + 0.1
+		player.vm.visible = false
+		_look_at(Vector3(p.x, world.h(p.x, p.z) + 0.4, p.z))
+		await _frames(12)
+		await _shot("46_containers")
+		player.vm.visible = true
+		for nd in row:
+			(nd as Node).queue_free()
+	player.hp = 100.0
+	player.slow_t = 0.0
+	if errs.is_empty():
+		_log("v0.10 (колючки, контейнеры): OK")
+		return true
+	_log("V10 ошибки: " + "; ".join(errs))
 	return false
 
 ## Скриншоты добычи: падающее дерево и мелочь на земле
@@ -4150,6 +4343,12 @@ func _run_autotest() -> void:
 		_log("V9 FAIL")
 		await _frames(2)
 		get_tree().quit(10)
+		return
+	var v10_ok: bool = await _test_v10()
+	if not v10_ok:
+		_log("V10 FAIL")
+		await _frames(2)
+		get_tree().quit(11)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

@@ -163,22 +163,36 @@ func wall_z(L: float, hh: float, t: float, lx: float, ly: float, lz: float, m: M
 	if hh > gap_h:
 		box(t, hh - gap_h, gap, lx, ly + gap_h, lz, m)
 
-const CRATE_NAMES := {"wood": "Деревянный ящик", "military": "Военный ящик", "barrel": "Ржавая бочка", "wreck": "Ящик с корабля"}
+## Контейнеры по ценности: бочка < ящик < сундук < военный ящик (Items.roll_loot)
+const CRATE_NAMES := {"barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля"}
+const CRATE_RESPAWN := {"barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0}
+## Размер коллизии контейнера
+static func crate_size(kind: String) -> Vector3:
+	match kind:
+		"barrel":
+			return Vector3(0.72, 0.95, 0.72)
+		"military":
+			return Vector3(1.2, 0.62, 0.62)
+		"chest":
+			return Vector3(1.0, 0.8, 0.64)
+	return Vector3(1.0, 0.72, 0.72)
 
 ## Ящик с лутом (интерактивный объект)
 func crate(kind: String, lx: float, lz: float, ly: float = 0.0, ry: float = 0.0, opts: Dictionary = {}) -> Dictionary:
-	var node := Models.crate(kind)
 	var t := xf * Transform3D(Basis.from_euler(Vector3(0, ry, 0)), Vector3(lx, ly, lz))
+	# вариант модели (деревянная бочка или ржавая железная) — от места, чтобы у всех игроков совпадал
+	var wp: Vector3 = root.transform * t.origin
+	var node := Models.crate(kind, absi(int(wp.x * 7.0) + int(wp.z * 13.0)) % 2)
 	node.transform = t
 	root.add_child(node)
-	var hh := 0.95 if kind == "barrel" else (0.6 if kind == "military" else 0.7)
-	var size := Vector3(0.75, hh, 0.75) if kind == "barrel" else (Vector3(1.2, hh, 0.6) if kind == "military" else Vector3(1.0, hh, 0.7))
+	var size := crate_size(kind)
+	var hh := size.y
 	_box_shape(size, t * Transform3D(Basis.IDENTITY, Vector3(0, hh / 2.0, 0)))
 	var loot_kind: String = opts.get("loot", kind)
 	var gpos: Vector3 = root.transform * (t * Vector3(0, hh * 0.6, 0))
 	var cont := {
 		"type": "container", "kind": loot_kind, "name": CRATE_NAMES.get(loot_kind, "Ящик"), "node": node,
-		"pos": gpos, "items": Inv.from_dict(Items.roll_loot(loot_kind), 12), "respawn": 0.0 if opts.get("no_respawn", false) else (600.0 if kind == "military" else 420.0),
+		"pos": gpos, "items": Inv.from_dict(Items.roll_loot(loot_kind), 12), "respawn": 0.0 if opts.get("no_respawn", false) else float(CRATE_RESPAWN.get(loot_kind, 420.0)),
 		"timer": 0.0, "empty": false,
 	}
 	world.interactables.append(cont)
@@ -777,7 +791,7 @@ func _lighthouse() -> void:
 	rock_deco(-8, -3, 0.8)
 	rock_deco(4, -8, 1.5)
 	crate("wood", hx - 2.5, -1.8, 0.12, 0.1)
-	crate("wood", hx + 2.5, -1.8, 0.12, -0.2)
+	crate("chest", hx + 2.5, -1.8, 0.12, -0.2)
 	crate("barrel", hx + 5, 3)
 	crate("barrel", -4, -4)
 
@@ -869,7 +883,7 @@ func _radio() -> void:
 	crate("wood", bx + 3, 1.5, 0.08, -0.3)
 	crate("barrel", -5, 6)
 	crate("barrel", -4.2, 6.6)
-	crate("wood", 4, -7, 0, 0.6)
+	crate("chest", 4, -7, 0, 0.6)
 
 func _ruins() -> void:
 	label("Заброшенная деревня")
@@ -900,7 +914,7 @@ func _ruins() -> void:
 		rubble(hx, hz + 3.0, 2.5, 8, br)
 		bush_deco(hx + 3.8, hz - 2.8, 0.9)
 		bush_deco(hx - 3.9, hz + 2.2, 0.7)
-		crate("military" if idx == 3 else "wood", hx - 1.5, hz - 1, 0, 0.3 * idx)
+		crate(["wood", "chest", "barrel", "military"][idx % 4], hx - 1.5, hz - 1, 0, 0.3 * idx)
 	# часовня с колокольней
 	push(Vector3(0, 0, -17), 0.0)
 	wall_open(8, 4.0, 0.4, 0, 0, 3.0, br, [[0.0, 1.6, 0.0, 2.8]], fr)
@@ -1041,7 +1055,7 @@ func _military() -> void:
 	lamp_post(-S + 1.2, 1.0, 4.5)
 	crate("military", -10.5, -9, 0.1, 0)
 	crate("military", 10.5, -10, 0.1, 0)
-	crate("wood", -10, 7, 0.1, 0.4)
+	crate("chest", -10, 7, 0.1, 0.4)
 	crate("wood", 4, 3, 0, 0.8)
 	crate("barrel", -3, 6)
 	crate("barrel", -2.3, 6.5)
@@ -1103,7 +1117,7 @@ func _plane() -> void:
 		var c: Color = bag_c[i % 4]
 		box(0.7, 0.25, 0.5, world.rng.randf_range(-6, 10), 0, world.rng.randf_range(-7, 7), Tex.mat("canvas", c, true, 0.6), {"ry": world.rng.randf() * 3.0, "collide": false})
 	crate("military", 1, -3.3, 0, 0.5)
-	crate("wood", -1, 4, 0, 0.2)
+	crate("chest", -1, 4, 0, 0.2)
 	crate("wood", 3, 5, 0, 1.0)
 	crate("barrel", -14, 4)
 	crate("wood", 13, -3, 0, -0.3)
@@ -1237,7 +1251,7 @@ func _bandit_base() -> void:
 	crate("military", -16, -16, 0, 0.3)
 	crate("military", 16, 16, 0, 0)
 	crate("wood", 5, -16, 0.12, 0.1)
-	crate("wood", -6, 12, 0, 0.6)
+	crate("chest", -6, 12, 0, 0.6)
 	crate("barrel", 17, -2)
 	crate("barrel", 17, -1.2)
 	mon["guards"] = [wpos(-3, 0, 17), wpos(3, 0, 17), wpos(-8, 0, -8), wpos(8, 0, 0), wpos(0, 0, -10), wpos(-14, 0, 2)]
@@ -1487,6 +1501,6 @@ func _fishing_village() -> void:
 	rock_deco(20, 24, 1.0)
 	crate("barrel", 9, -3)
 	crate("wood", -9, 0, 0, 0.5)
-	crate("wood", px + 2.5, 58.0, deck_y, 0.4)
+	crate("chest", px + 2.5, 58.0, deck_y, 0.4)
 	mon["guardPosts"] = [wpos(-21, 0, 1.2), wpos(21, 0, 1.2), wpos(17, 0, -14)]
 	mon["homePoints"] = [wpos(-4, 0, 1), wpos(4, 0, -1), wpos(-8, 0, -9), wpos(8, 0, -8), wpos(0, 0, -13), wpos(-8, 0, 15), wpos(3, 0, 16), wpos(10, 0, 4)]
