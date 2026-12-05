@@ -228,6 +228,27 @@ func plan_monuments() -> void:
 		if m["type"] == "radio":
 			m["target"] = h(m["x"], m["z"])
 
+## Быстрая проверка при расстановке растительности: насколько точка дальше границы ближайшего монумента (м).
+## Массивы собираются один раз после планирования монументов
+var _mx := PackedFloat32Array()
+var _mz := PackedFloat32Array()
+var _mr := PackedFloat32Array()
+func _mon_gap(x: float, z: float) -> float:
+	if _mx.size() != monuments.size():
+		_mx.clear()
+		_mz.clear()
+		_mr.clear()
+		for m in monuments:
+			_mx.append(float(m["x"]))
+			_mz.append(float(m["z"]))
+			_mr.append(float(m.get("clear", m["r"])))
+	var g := INF
+	for i in _mx.size():
+		var dx := _mx[i] - x
+		var dz := _mz[i] - z
+		g = minf(g, sqrt(dx * dx + dz * dz) - _mr[i])
+	return g
+
 func near_monument(x: float, z: float, pad: float = 0.0) -> Dictionary:
 	for m in monuments:
 		if _dist_to(m, x, z) < float(m.get("clear", m["r"])) + pad:
@@ -442,7 +463,8 @@ func scatter_vegetation() -> void:
 		var sl := T.slope(x, z)
 		var b := T.biome(x, z)
 		var r := rng.randf()
-		var free5 := near_monument(x, z, 5).is_empty()
+		var gap := _mon_gap(x, z)
+		var free5 := gap >= 5.0
 		var grass_kind := "grass"
 		var grass_n := 3
 		if b == Terrain.B_BEACH:
@@ -479,7 +501,7 @@ func scatter_vegetation() -> void:
 				continue
 		elif b == Terrain.B_MOUNT:
 			grass_n = 2 if hh < 22.0 else 0
-			if hh < 48.0 and sl < 0.45 and r < 0.07 and counts["pine"] < limits["pine"] and near_monument(x, z, 4).is_empty():
+			if hh < 48.0 and sl < 0.45 and r < 0.07 and counts["pine"] < limits["pine"] and gap >= 4.0:
 				plant_tree.call("pine" if hh < 40.0 else "spine", x, z, hh, rng.randf_range(0.7, 1.3), 1.0)
 				continue
 		elif b == Terrain.B_DESERT:
@@ -488,7 +510,7 @@ func scatter_vegetation() -> void:
 			if sl < 0.3 and free5 and r < 0.035 and counts["cactus"] < limits["cactus"]:
 				plant_tree.call("cactus", x, z, hh, rng.randf_range(0.7, 1.3), rng.randf_range(0.8, 1.25))
 				continue
-			if r < 0.06 and counts["dbush"] < limits["dbush"] and near_monument(x, z, 2).is_empty():
+			if r < 0.06 and counts["dbush"] < limits["dbush"] and gap >= 2.0:
 				var s := rng.randf_range(0.5, 1.1)
 				add.call("dbush", Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh + 0.2 * s, z)), 275.0)
 				counts["dbush"] += 1
@@ -500,7 +522,7 @@ func scatter_vegetation() -> void:
 				continue
 		# камни — везде, больше на склонах и в горах
 		var rock_p := 0.02 + sl * 0.1 + (0.04 if b == Terrain.B_MOUNT or b == Terrain.B_SNOW else 0.0)
-		if counts["rock"] < limits["rock"] and rng.randf() < rock_p and near_monument(x, z, 3).is_empty():
+		if counts["rock"] < limits["rock"] and rng.randf() < rock_p and gap >= 3.0:
 			var s := rng.randf_range(0.4, 2.2)
 			var bb := Basis.from_euler(Vector3(rng.randf() * 0.4, rng.randf() * TAU, rng.randf() * 0.4)).scaled(Vector3(s * rng.randf_range(0.8, 1.4), s, s * rng.randf_range(0.8, 1.4)))
 			add.call("rock", Transform3D(bb, Vector3(x, hh - s * 0.2, z)), 275.0)
@@ -509,7 +531,7 @@ func scatter_vegetation() -> void:
 				_add_collider(x, z, s * 0.8, hh - 1.0, hh + s * 0.5)
 		# кусты (часть с ягодами) — в зелёных биомах
 		elif hh > 2.5 and (b == Terrain.B_JUNGLE or b == Terrain.B_FOREST or b == Terrain.B_PLAINS) and counts["bush"] < limits["bush"] \
-				and rng.randf() < (0.12 if b == Terrain.B_JUNGLE else 0.06) and near_monument(x, z, 2).is_empty():
+				and rng.randf() < (0.12 if b == Terrain.B_JUNGLE else 0.06) and gap >= 2.0:
 			var s := rng.randf_range(0.6, 1.3)
 			var tf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, hh + 0.35 * s, z))
 			add.call("bush", tf, 275.0)
@@ -519,7 +541,7 @@ func scatter_vegetation() -> void:
 				interactables.append({"type": "bush", "index": berry_xf.size(), "xf": bt, "pos": Vector3(x, hh + 0.5, z), "has": true, "timer": 0.0, "name": "Ягодный куст"})
 				berry_xf.append(bt)
 				counts["berry"] += 1
-		if grass_n > 0 and hh > 2.6 and sl < 0.3 and counts["grass"] < limits["grass"] and near_monument(x, z, 0).is_empty():
+		if grass_n > 0 and hh > 2.6 and sl < 0.3 and counts["grass"] < limits["grass"] and gap >= 0.0:
 			for k in grass_n:
 				var gx := x + rng.randf_range(-3, 3)
 				var gz := z + rng.randf_range(-3, 3)
@@ -872,7 +894,7 @@ func scatter_resources() -> void:
 		var x := cos(a) * d
 		var z := sin(a) * d
 		var hh := h(x, z)
-		if hh < 1.2 or not near_monument(x, z, 6).is_empty():
+		if hh < 1.2 or _mon_gap(x, z) < 6.0:
 			continue
 		var sl := terrain.slope(x, z)
 		var b := terrain.biome(x, z)
@@ -1013,7 +1035,7 @@ func scatter_collectibles() -> void:
 		var x := cos(a) * d
 		var z := sin(a) * d
 		var hh := h(x, z)
-		if hh < 1.0 or terrain.slope(x, z) > 0.45 or not near_monument(x, z, 5).is_empty():
+		if hh < 1.0 or terrain.slope(x, z) > 0.45 or _mon_gap(x, z) < 5.0:
 			continue
 		var fo := terrain.forest(x, z)
 		var b := terrain.biome(x, z)

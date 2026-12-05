@@ -4645,7 +4645,9 @@ func _test_v17() -> bool:
 		return Vector3.INF
 	hour = 12.0
 	sky.update(hour)
-	player.weapon = ""
+	var keep_w := player.weapon
+	if player.weapon == "torch":
+		player.weapon = "fists"
 	var ds: Vector3 = spot.call(Terrain.B_DESERT)
 	var ss: Vector3 = spot.call(Terrain.B_SNOW)
 	var fs: Vector3 = spot.call(Terrain.B_FOREST)
@@ -4726,6 +4728,7 @@ func _test_v17() -> bool:
 	hud.close_panel(true)
 	hour = keep_hour
 	sky.update(hour)
+	player.weapon = keep_w
 	player.hp = 100000.0
 	player.food = 100.0
 	player.water = 100.0
