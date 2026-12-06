@@ -4,12 +4,12 @@ extends Actor
 ##  олень — пугливый, убегает от игрока (присядьте, чтобы подойти ближе);
 ##  кабан — мирный, пока не подойдёшь вплотную или не ранишь: тогда бросается в атаку;
 ##  волк — ходит стаями по 2–3, охотится на игроков (ночью злее и видит дальше).
-## С убитого животного падает туша: сырое мясо и шкура.
+## Убитое животное остаётся тушей: её разделывают [E] режущим инструментом — мясо, шкура, жир (0.18).
 
 const SPECIES := {
-	"deer": {"name": "Олень", "hp": 70.0, "walk": 1.5, "run": 7.4, "meat": [4, 6], "hide": [3, 5], "r": 0.3, "len": 1.05, "h": 1.0},
-	"boar": {"name": "Кабан", "hp": 110.0, "walk": 1.3, "run": 6.4, "meat": [5, 8], "hide": [2, 4], "dmg": 15.0, "reach": 1.7, "r": 0.33, "len": 0.95, "h": 0.72},
-	"wolf": {"name": "Волк", "hp": 75.0, "walk": 2.1, "run": 7.1, "meat": [2, 3], "hide": [3, 4], "dmg": 11.0, "reach": 1.6, "r": 0.28, "len": 0.92, "h": 0.74},
+	"deer": {"name": "Олень", "hp": 70.0, "walk": 1.5, "run": 7.4, "meat": [4, 6], "hide": [3, 5], "fat": [1, 3], "r": 0.3, "len": 1.05, "h": 1.0},
+	"boar": {"name": "Кабан", "hp": 110.0, "walk": 1.3, "run": 6.4, "meat": [5, 8], "hide": [2, 4], "fat": [3, 5], "dmg": 15.0, "reach": 1.7, "r": 0.33, "len": 0.95, "h": 0.72},
+	"wolf": {"name": "Волк", "hp": 75.0, "walk": 2.1, "run": 7.1, "meat": [2, 3], "hide": [3, 4], "fat": [1, 2], "dmg": 11.0, "reach": 1.6, "r": 0.28, "len": 0.92, "h": 0.74},
 }
 
 var species := "deer"
@@ -100,11 +100,19 @@ func die(src: Object) -> void:
 	pack.erase(self)
 	game.on_kill(self, src)
 
-## Добыча с туши
+## Добыча с туши (лучшим инструментом)
 func carcass() -> Dictionary:
-	var m: Array = spec["meat"]
-	var h: Array = spec["hide"]
-	return {"raw_meat": randi_range(int(m[0]), int(m[1])), "hide": randi_range(int(h[0]), int(h[1]))}
+	return butcher_yield(species, 1.0)
+
+## Разделка туши вида sp инструментом с множителем k (булыжник 0.6 … мачете/меч 1.0): мясо, шкура, жир
+static func butcher_yield(sp: String, k: float) -> Dictionary:
+	var spec_: Dictionary = SPECIES.get(sp, SPECIES["deer"])
+	var out := {}
+	for pair in [["raw_meat", "meat"], ["hide", "hide"], ["fat", "fat"]]:
+		var r: Array = spec_[pair[1]]
+		var n := maxi(1, roundi(randi_range(int(r[0]), int(r[1])) * k))
+		out[pair[0]] = n
+	return out
 
 ## Кого животное замечает: игроков с учётом приседа и ночи
 func _see_player(rng: float):

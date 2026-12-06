@@ -23,6 +23,7 @@ var berry_mm: MultiMesh
 var veg_counts := {}
 var n_uid := 0
 var uid_sig := 0       # отпечаток набора объектов мира: сохранение применяет их состояние, только если он совпал
+var uid_sig_legacy := 0   # тот же отпечаток без находок 0.18 — совпадает с сохранениями 0.17
 var harvest_sig := 0
 # ресурсы для добычи: деревья (из MultiMesh) и рудные глыбы
 const HCELL := 8.0
@@ -53,7 +54,16 @@ const COLLECT := {
 	"sulfur_ore": {"name": "Серная руда", "item": "sulfur_ore", "amount": [18, 30], "respawn": 450.0},
 	"mushroom": {"name": "Грибы", "item": "mushroom", "amount": [1, 3], "respawn": 360.0},
 	"coconut": {"name": "Кокос", "item": "coconut", "amount": [1, 2], "respawn": 480.0},
+	# наполнение биомов (0.18): у каждого биома своя еда и находки
+	"banana": {"name": "Гроздь бананов", "item": "banana", "amount": [2, 4], "respawn": 480.0},
+	"cactus_fruit": {"name": "Плоды кактуса", "item": "cactus_fruit", "amount": [1, 3], "respawn": 480.0},
+	"pine_nuts": {"name": "Кедровые шишки", "item": "pine_nuts", "amount": [2, 4], "respawn": 480.0},
+	"herbs": {"name": "Целебные травы", "item": "herbs", "amount": [1, 2], "respawn": 420.0},
+	"resin": {"name": "Потёки смолы", "item": "resin", "amount": [2, 4], "respawn": 420.0},
+	"driftwood": {"name": "Плавник", "item": "wood", "amount": [30, 50], "respawn": 360.0},
 }
+## Находки, появившиеся в 0.18: в отпечатке мира старых сохранений их не было (uid_sig_legacy)
+const COLLECT_018 := ["banana", "cactus_fruit", "pine_nuts", "herbs", "resin", "driftwood"]
 
 func _init(parent: Node3D, s: int) -> void:
 	seed_v = s
@@ -87,6 +97,7 @@ func _init(parent: Node3D, s: int) -> void:
 	scatter_loose()
 	scatter_resources()
 	scatter_collectibles()
+	scatter_biome_finds()
 	map_image = terrain.build_map_image(512)
 	print("  карта: %d мс" % (Time.get_ticks_msec() - t0))
 	# стабильные номера объектов мира — по ним сохранение находит сундуки, кусты и подбираемое
@@ -94,6 +105,7 @@ func _init(parent: Node3D, s: int) -> void:
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()
 	uid_sig = _sig(interactables, "type")
+	uid_sig_legacy = _sig(interactables.filter(func(e): return not COLLECT_018.has(String(e.get("kind", "")))), "type")
 	harvest_sig = _sig(harvest_all, "kind")
 	randomize()
 
@@ -636,6 +648,12 @@ func hit_harvest(e: Dictionary, gather: Dictionary, from: Vector3 = Vector3.INF)
 		a += maxi(1, int(e["max"]) / 8)
 	if is_tree:
 		out["wood"] = a
+		# хвойные иногда «плачут» смолой, с кактуса падает плод (0.18)
+		var tt := String(e.get("type", ""))
+		if (tt == "pine" or tt == "spine") and randf() < 0.15:
+			out["resin"] = 1
+		elif tt == "cactus" and randf() < 0.2:
+			out["cactus_fruit"] = 1
 	else:
 		match String(e["ore"]):
 			"stone":
@@ -1006,6 +1024,46 @@ func _collect_mesh(kind: String) -> Mesh:
 				var pos := Vector3(cos(a) * 0.12 * (i % 3), 0, sin(a) * 0.12 * (i % 3))
 				parts.append([Models.cyl(0.025 * k, 0.03 * k, 0.16 * k, 7), Transform3D(Basis.IDENTITY, pos + Vector3(0, 0.08 * k, 0)), stem])
 				parts.append([Models.sphere(0.08 * k, 10, 6), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 0.5, 1)), pos + Vector3(0, 0.16 * k, 0)), cap])
+		"banana":
+			# гроздь бананов на срезанном стебле
+			var peel := Tex.color_mat(Color(0.95, 0.82, 0.25), {"roughness": 0.6})
+			parts.append([Models.cyl(0.025, 0.03, 0.3, 6), Transform3D(Basis(Vector3.FORWARD, PI / 2.0), Vector3(0, 0.05, 0)), Tex.color_mat(Color(0.35, 0.45, 0.2))])
+			for i in 6:
+				var a := i * TAU / 6.0
+				var b := Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, 0.9)
+				parts.append([Models.cyl(0.018, 0.025, 0.2, 6), Transform3D(b, Vector3(cos(a) * 0.05 + (i % 2) * 0.08 - 0.04, 0.09, sin(a) * 0.05)), peel])
+		"cactus_fruit":
+			var fruit := Tex.color_mat(Color(0.78, 0.18, 0.35), {"roughness": 0.5})
+			var pad := Tex.color_mat(Color(0.3, 0.5, 0.25), {"roughness": 0.7})
+			parts.append([Models.sphere(0.18, 8, 5), Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 0.35, 0.7)), Vector3(0, 0.06, 0)), pad])
+			for i in 4:
+				var a := i * 1.6 + 0.3
+				parts.append([Models.sphere(0.045, 8, 5), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.3, 1)), Vector3(cos(a) * 0.1, 0.1, sin(a) * 0.07)), fruit])
+		"pine_nuts":
+			var cone := Tex.mat("bark", Color(0.5, 0.33, 0.18), false, 1.0)
+			for i in 4:
+				var a := i * 1.7
+				parts.append([Models.cyl(0.0, 0.04, 0.11, 7), Transform3D(Basis(Vector3.UP, a) * Basis(Vector3.FORWARD, PI / 2.0 + 0.2), Vector3(cos(a) * 0.1, 0.04, sin(a) * 0.1)), cone])
+		"herbs":
+			var leaf := Tex.color_mat(Color(0.35, 0.62, 0.3), {"roughness": 0.8})
+			var bloom := Tex.color_mat(Color(0.75, 0.6, 0.95), {"roughness": 0.6})
+			for i in 7:
+				var a := i * TAU / 7.0
+				parts.append([Models.box(Vector3(0.03, 0.26, 0.008)), Transform3D(Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, 0.35), Vector3(cos(a) * 0.04, 0.12, sin(a) * 0.04)), leaf])
+				if i % 2 == 0:
+					parts.append([Models.sphere(0.022, 6, 4), Transform3D(Basis.IDENTITY, Vector3(cos(a) * 0.09, 0.25, sin(a) * 0.09)), bloom])
+		"resin":
+			# пень с янтарными потёками живицы
+			var bark2 := Tex.mat("bark", Color(0.5, 0.38, 0.26), false, 1.0)
+			var amber := Tex.color_mat(Color(0.95, 0.6, 0.12), {"roughness": 0.15, "metallic": 0.1})
+			parts.append([Models.cyl(0.2, 0.24, 0.4, 9), Transform3D(Basis.IDENTITY, Vector3(0, 0.2, 0)), bark2])
+			for i in 4:
+				var a := i * 1.55 + 0.4
+				parts.append([Models.sphere(0.045, 7, 5), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.8, 1)), Vector3(cos(a) * 0.215, 0.24 - i * 0.03, sin(a) * 0.215)), amber])
+		"driftwood":
+			var drift := Tex.mat("bark", Color(0.78, 0.74, 0.66), false, 1.0)
+			parts.append([Models.cyl(0.07, 0.1, 1.5, 7), Transform3D(Basis(Vector3.UP, 0.4) * Basis(Vector3.FORWARD, PI / 2.0), Vector3(0, 0.08, 0)), drift])
+			parts.append([Models.cyl(0.03, 0.05, 0.6, 6), Transform3D(Basis(Vector3.UP, 1.4) * Basis(Vector3.FORWARD, PI / 2.0 - 0.3), Vector3(0.2, 0.12, 0.15)), drift])
 		_:
 			parts.append([Models.sphere(0.16, 10, 7), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.1, 1)), Vector3(0, 0.15, 0)), Tex.mat("bark", Color(0.45, 0.3, 0.15), false, 1.0)])
 	var m := Models.merge(parts)
@@ -1059,6 +1117,46 @@ func scatter_collectibles() -> void:
 		add_collect(kind, x, z)
 		counts[kind] += 1
 	veg_counts["collect"] = counts
+
+## Находки биомов (0.18) — отдельным проходом после остальной генерации, чтобы прежние объекты острова
+## остались на своих местах и с теми же номерами (сохранения 0.17 подходят):
+##  джунгли — бананы, пустыня — плоды кактусов, снега — кедровые шишки, горы и равнины — целебные травы,
+##  хвойные леса, горы и снега — потёки смолы (сырьё для лампового масла), пляж — плавник
+func scatter_biome_finds() -> void:
+	var counts := {}
+	var limits := {"banana": 110, "cactus_fruit": 90, "pine_nuts": 90, "herbs": 120, "resin": 120, "driftwood": 80}
+	for k in limits:
+		counts[k] = 0
+	for t in 60000:
+		var a := rng.randf() * TAU
+		var d := sqrt(rng.randf()) * Terrain.ISLAND_RADIUS * 1.08
+		var x := cos(a) * d
+		var z := sin(a) * d
+		var hh := h(x, z)
+		if hh < 0.6 or terrain.slope(x, z) > 0.45 or _mon_gap(x, z) < 6.0:
+			continue
+		var b := terrain.biome(x, z)
+		var r := rng.randf()
+		var kind := ""
+		if b == Terrain.B_BEACH:
+			kind = "driftwood" if r < 0.5 and hh < 2.5 else ""
+		elif b == Terrain.B_JUNGLE:
+			kind = "banana" if r < 0.6 else "herbs"
+		elif b == Terrain.B_DESERT:
+			kind = "cactus_fruit" if r < 0.7 else ""
+		elif b == Terrain.B_SNOW:
+			kind = "pine_nuts" if r < 0.55 else "resin"
+		elif b == Terrain.B_MOUNT:
+			kind = "herbs" if r < 0.45 else ("resin" if r < 0.8 else "")
+		elif b == Terrain.B_PLAINS:
+			kind = "herbs" if r < 0.35 else ""
+		elif b == Terrain.B_FOREST:
+			kind = "resin" if r < 0.4 and (hh > 12.0 or terrain.forest(x, z) > 0.3) else ""
+		if kind == "" or int(counts[kind]) >= int(limits[kind]):
+			continue
+		add_collect(kind, x, z)
+		counts[kind] = int(counts[kind]) + 1
+	veg_counts["finds"] = counts
 
 ## Одиночные контейнеры в глуши: в основном бочки и ящики, изредка сундук
 static func _loose_kind(r: float) -> String:

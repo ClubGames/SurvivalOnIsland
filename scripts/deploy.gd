@@ -3,16 +3,16 @@ extends RefCounted
 ## Размещаемые постройки: ящик, печь, верстаки, спальник, кровать и шкаф строителя. Модели, коллизия, работа печи и шкафа.
 
 const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
-	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя"}
+	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник"}
 const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
 	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1),
-	"cupboard": Vector3(0.95, 1.8, 0.55)}
+	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4)}
 ## Спальные места: на них можно возродиться после смерти; число — перезарядка в секундах после возрождения
 const SPAWN_COOL := {"sleeping_bag": 120.0, "bed": 60.0}
 
 static func is_spawn(kind: String) -> bool:
 	return SPAWN_COOL.has(kind)
-const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12}
+const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12, "wall_lamp": 1}
 
 ## Шкаф строителя (0.15.2): пока в нём есть дерево, камень или металл, все детали дома в радиусе
 ## CUP_R понемногу чинятся сами — за счёт ресурса своего материала (как ремонт киянкой).
@@ -85,6 +85,33 @@ static func tick_cupboard(game, d: Dictionary, dt: float) -> int:
 ## Печь и костёр: горят на дровах (слот 0), печь плавит руду и жарит еду, костёр только жарит
 static func is_fire(kind: String) -> bool:
 	return kind == "furnace" or kind == "campfire"
+
+## Настенный светильник (0.18): висит на стене, горит на ламповом масле (один слот), светит, но не греет и не жарит
+static func is_lamp(kind: String) -> bool:
+	return kind == "wall_lamp"
+
+## Всё, что зажигают: печь, костёр, светильник
+static func burns(kind: String) -> bool:
+	return is_fire(kind) or is_lamp(kind)
+
+## Чем топится: светильник — ламповым маслом, остальное — дровами
+static func fuel_of(kind: String) -> String:
+	return "lamp_oil" if is_lamp(kind) else "wood"
+
+const LAMP_BURN := 180.0       # секунд горения светильника на одну порцию масла
+
+## Светильник: пока горит, раз в LAMP_BURN секунд берёт порцию масла; кончилось — гаснет. true — содержимое изменилось
+static func tick_lamp(game, d: Dictionary, dt: float) -> bool:
+	if not d.get("lit", false):
+		return false
+	d["t"] = float(d.get("t", 0.0)) - dt
+	if float(d["t"]) > 0.0:
+		return false
+	if Inv.remove(d["items"], "lamp_oil", 1) < 1:
+		set_lit(game, d, false)
+		return true
+	d["t"] = float(d["t"]) + LAMP_BURN
+	return true
 const FURNACE_TICK := 1.2      # секунд на одну порцию
 const WOOD_PER_CHARCOAL := 1   # каждое сгоревшее полено даёт уголь
 
@@ -116,6 +143,37 @@ static func model(kind: String) -> Node3D:
 	var metal := Tex.mat("metal", Color(0.62, 0.64, 0.66), false, 1.5, {"metallic": 0.6, "roughness": 0.45})
 	var rust := Tex.mat("rust", Color.WHITE, false, 1.5, {"metallic": 0.3, "roughness": 0.7})
 	match kind:
+		"wall_lamp":
+			# кронштейн на стене (начало координат — точка на стене, +Z — от стены), на нём фонарь
+			var iron := Tex.color_mat(Color(0.18, 0.18, 0.19), {"roughness": 0.55, "metallic": 0.5})
+			var glass := StandardMaterial3D.new()
+			glass.albedo_color = Color(1.0, 0.93, 0.78, 0.3)
+			glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			glass.roughness = 0.1
+			_mi(Models.box(Vector3(0.12, 0.2, 0.025)), dark_wood, Vector3(0, 0.0, 0.012), g)
+			_mi(Models.box(Vector3(0.025, 0.025, 0.3)), iron, Vector3(0, 0.05, 0.15), g)
+			_mi(Models.box(Vector3(0.02, 0.02, 0.2)), iron, Vector3(0, -0.03, 0.08), g, Vector3(-0.7, 0, 0))
+			_mi(Models.cyl(0.004, 0.004, 0.06, 4), iron, Vector3(0, 0.02, 0.29), g)
+			_mi(Models.cyl(0.02, 0.07, 0.05, 8), iron, Vector3(0, -0.03, 0.29), g)
+			_mi(Models.cyl(0.055, 0.055, 0.14, 10), glass, Vector3(0, -0.125, 0.29), g)
+			for k in 4:
+				var ang := float(k) * TAU / 4.0 + PI / 4.0
+				_mi(Models.box(Vector3(0.008, 0.14, 0.008)), iron, Vector3(cos(ang) * 0.055, -0.125, 0.29 + sin(ang) * 0.055), g)
+			_mi(Models.cyl(0.065, 0.06, 0.04, 10), iron, Vector3(0, -0.215, 0.29), g)
+			var gl := Node3D.new()
+			gl.name = "Glow"
+			gl.visible = false
+			g.add_child(gl)
+			_mi(Models.cyl(0.0, 0.014, 0.05, 6), Tex.color_mat(Color(1.0, 0.8, 0.35), {"emission": Color(1.0, 0.7, 0.25), "emission_energy": 4.0}), Vector3(0, -0.13, 0.29), gl)
+			var lt := OmniLight3D.new()
+			lt.name = "Light"
+			lt.position = Vector3(0, -0.12, 0.34)
+			lt.light_color = Color(1.0, 0.8, 0.5)
+			lt.light_energy = 1.5
+			lt.omni_range = 13.0
+			lt.omni_attenuation = 1.1
+			lt.shadow_enabled = false
+			gl.add_child(lt)
 		"box":
 			_mi(Models.box(Vector3(1.0, 0.62, 0.62)), planks, Vector3(0, 0.31, 0), g)
 			_mi(Models.box(Vector3(1.04, 0.08, 0.66)), dark_wood, Vector3(0, 0.64, 0), g)
@@ -242,6 +300,8 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 	sh.size = sz
 	cs.shape = sh
 	cs.position.y = sz.y / 2.0
+	if is_lamp(kind):
+		cs.position = Vector3(0, -0.1, 0.22)
 	body.add_child(cs)
 	var m := model(kind)
 	body.add_child(m)
@@ -253,9 +313,11 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 		"type": "deploy", "kind": kind, "name": NAMES[kind], "node": body, "model": m,
 		"pos": pos + Vector3(0, minf(sz.y * 0.7, 1.0), 0), "base": pos, "rot": rot,
 	}
+	if is_lamp(kind):
+		d["pos"] = pos + Basis(Vector3.UP, rot) * Vector3(0, -0.12, 0.3)
 	if SLOTS.has(kind):
 		d["items"] = Inv.make(SLOTS[kind])
-	if is_fire(kind):
+	if burns(kind):
 		d["lit"] = false
 		d["t"] = 0.0
 		d["burn"] = 0
@@ -299,13 +361,19 @@ static func wb_level(kind: String) -> int:
 ## Печь и костёр: слот 0 — топливо (дерево), остальные — руда/еда и результат
 ## quiet — состояние пришло по сети: без проверки дров, сообщений и звука
 static func set_lit(game, d: Dictionary, on: bool, quiet: bool = false) -> void:
-	if on and not quiet and Inv.count(d["items"], "wood") <= 0:
-		game.hud.message("Нет дров в слоте топлива" if d.get("kind", "") == "campfire" else "В печи нет дров", "warn")
+	var lamp := is_lamp(String(d.get("kind", "")))
+	if on and not quiet and Inv.count(d["items"], fuel_of(String(d.get("kind", "")))) <= 0:
+		game.hud.message("Заправьте светильник ламповым маслом" if lamp else ("Нет дров в слоте топлива" if d.get("kind", "") == "campfire" else "В печи нет дров"), "warn")
 		on = false
 	d["lit"] = on
 	var glow: Node3D = (d["model"] as Node3D).get_node_or_null("Glow")
 	if glow != null:
 		glow.visible = on
+	if lamp:
+		# светильник светит, но не греет: в список костров (тепло, жарка, страх волков) не попадает
+		if on and not quiet:
+			game.sfx.play("click", 0.6)
+		return
 	var fp: Vector3 = (d["base"] as Vector3) + Vector3(0, 0.15 if d.get("kind", "") == "campfire" else 0.6, 0)
 	while game.world.fires.has(fp):
 		game.world.fires.erase(fp)     # повторное «зажечь» не должно оставлять второй огонь

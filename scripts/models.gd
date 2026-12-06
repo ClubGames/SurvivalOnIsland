@@ -236,6 +236,36 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 			_marker("Sight", Vector3(0, 0.135, 0.09), g)
 			_marker("Under", Vector3(0, 0.017, -0.43), g)
 			_marker("MagBase", Vector3(0, 0.02, -0.07), g)
+		"oil_lamp":
+			# масляная лампа «летучая мышь»: дужка-ручка в хвате (0,0,0), под ней стеклянный колпак с фитилём, бачок с маслом
+			var tin := Tex.color_mat(Color(0.32, 0.36, 0.3), {"roughness": 0.5, "metallic": 0.45})
+			var glass := StandardMaterial3D.new()
+			glass.albedo_color = Color(1.0, 0.92, 0.75, 0.35)
+			glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			glass.roughness = 0.1
+			_mi(box(Vector3(0.012, 0.012, 0.11)), tin, Vector3(0, 0.0, 0), Vector3.ZERO, g)
+			for sz in [-0.055, 0.055]:
+				_mi(box(Vector3(0.008, 0.09, 0.008)), tin, Vector3(0, -0.045, sz), Vector3.ZERO, g)
+			_mi(cyl(0.03, 0.05, 0.035, 10), tin, Vector3(0, -0.1, 0), Vector3.ZERO, g)
+			_mi(cyl(0.045, 0.045, 0.1, 12), glass, Vector3(0, -0.165, 0), Vector3.ZERO, g)
+			for k in 3:
+				var ang := float(k) * TAU / 3.0
+				_mi(box(Vector3(0.006, 0.1, 0.006)), tin, Vector3(cos(ang) * 0.047, -0.165, sin(ang) * 0.047), Vector3.ZERO, g)
+			_mi(cyl(0.06, 0.06, 0.05, 12), tin, Vector3(0, -0.24, 0), Vector3.ZERO, g)
+			var lflame := Node3D.new()
+			lflame.name = "Flame"
+			lflame.position = Vector3(0, -0.18, 0)
+			g.add_child(lflame)
+			_mi(cyl(0.0, 0.012, 0.04, 6), _glow_mat(Color(1.0, 0.75, 0.3)), Vector3(0, 0.0, 0), Vector3.ZERO, lflame)
+			var ll := OmniLight3D.new()
+			ll.name = "Light"
+			ll.position = Vector3(0, -0.17, 0)
+			ll.light_color = Color(1.0, 0.78, 0.48)
+			ll.light_energy = 1.35
+			ll.omni_range = 14.0
+			ll.omni_attenuation = 1.1
+			ll.shadow_enabled = false
+			g.add_child(ll)
 		"flashlight":
 			# фонарик: корпус вдоль оси хвата (+Y), стекло сверху — в руке его поворачивают стеклом вперёд
 			var body := Tex.color_mat(Color(0.16, 0.17, 0.19), {"roughness": 0.45, "metallic": 0.4})

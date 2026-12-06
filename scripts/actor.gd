@@ -31,6 +31,10 @@ var aiming := false
 var pending_t := -1.0
 var pending: Callable
 var removed := false
+# тела (0.18): убитый остаётся лежать, у тела свой инвентарь (контейнер в world.interactables)
+var arrows_in := 0          # хозяин: сколько стрел игроков попало — после смерти они в инвентаре тела
+var body_it: Dictionary = {}   # контейнер тела; пусто — тела нет, убитый уходит под землю, как раньше
+var corpse := false         # тело: уже не NPC (убрано из Main.actors), но лежит на месте
 var vy := 0.0
 var mv := Vector3.ZERO      # желаемая горизонтальная скорость
 var sep := Vector3.ZERO     # расталкивание соседей (считает Main)
@@ -324,6 +328,33 @@ func remove() -> void:
 	removed = true
 	queue_free()
 
+## Убитый становится телом: остаётся в сцене (стрелы в нём, инвентарь — в body_it), но выходит из списка NPC.
+## Тело лежит на земле: если умер в прыжке или на склоне — опускаем до поверхности
+func to_corpse() -> void:
+	if corpse:
+		return
+	corpse = true
+	removed = true
+	alive = false
+	collision_layer = 0
+	collision_mask = 0
+	velocity = Vector3.ZERO
+	if game != null and game.game3d != null:
+		var q := PhysicsRayQueryParameters3D.create(position + Vector3(0, 1.0, 0), position + Vector3(0, -6.0, 0), 1)
+		q.exclude = [get_rid()]
+		var r: Dictionary = game.game3d.get_world_3d().direct_space_state.intersect_ray(q)
+		if not r.is_empty():
+			position.y = (r["position"] as Vector3).y
+		else:
+			position.y = maxf(position.y - 6.0, game.world.h(position.x, position.z))
+	model.position.y = 0.0
+	y_offset = 0.0
+	model.animate(phase, 0.0, pose, 0.0, 2.0, false)
+	set_process(false)
+	set_physics_process(false)
+	if not body_it.is_empty() and game != null:
+		body_it["pos"] = game.body_pos(self)
+
 func set_pending(t: float, fn: Callable) -> void:
 	pending_t = t
 	pending = fn
@@ -338,6 +369,11 @@ func update_model(dt: float) -> void:
 func tick(dt: float, scale: float = 1.0) -> void:
 	if not alive:
 		dead_t += dt
+		if not body_it.is_empty():
+			update_model(dt)
+			if dead_t > 1.5:
+				to_corpse()
+			return
 		if dead_t > 1.5:
 			y_offset -= dt * 0.3
 		update_model(dt)
@@ -441,7 +477,7 @@ func on_burn_fx() -> void:
 func net_tick(dt: float) -> void:
 	if not alive:
 		dead_t += dt
-		if dead_t > 1.5:
+		if dead_t > 1.5 and body_it.is_empty():
 			y_offset -= dt * 0.3
 		update_model(dt)
 		return

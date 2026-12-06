@@ -235,6 +235,9 @@ func _rest() -> Array:
 			# Раньше крен был 0.35 рад и рукоять ложилась по диагонали через весь экран.
 			if weapon_id == "torch":
 				return [Vector3(0.23, -0.3, -0.5), Vector3(-0.22, -0.1, 0.02)]
+			if weapon_id == "oil_lamp":
+				# лампа висит на дужке под кулаком справа, чуть впереди — светит вокруг и не закрывает обзор
+				return [Vector3(0.24, -0.14, -0.5), Vector3(0.0, 0.0, 0.05)]
 			if weapon_id == "flashlight":
 				# фонарик лежит в кулаке стеклом вперёд и светит туда же, куда смотрит камера
 				return [Vector3(0.2, -0.25, -0.44), Vector3(-1.48, 0.06, 0.0)]
@@ -356,6 +359,14 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 		var li := item.get_node_or_null("Light") as OmniLight3D
 		if li != null:
 			li.light_energy = 1.5 + sin(time * 9.0) * 0.18 + sin(time * 23.0 + 0.7) * 0.12
+	# масляная лампа: огонёк под стеклом дрожит еле заметно
+	elif item != null and weapon_id == "oil_lamp":
+		var lf := item.get_node_or_null("Flame") as Node3D
+		if lf != null:
+			lf.scale = Vector3(1.0, 1.0 + sin(time * 13.0) * 0.07 + sin(time * 29.0) * 0.03, 1.0)
+		var ll := item.get_node_or_null("Light") as OmniLight3D
+		if ll != null:
+			ll.light_energy = 1.35 + sin(time * 7.0) * 0.05 + sin(time * 19.0 + 0.4) * 0.03
 	var grip_r := Transform3D(Basis.from_euler(rot), pos)
 	_solve(arm_r, SH_R, grip_r, 1.0)
 
@@ -390,6 +401,12 @@ func animate(dt: float, moving: bool, sprint: bool, crouch: bool, bob: float, re
 ## Поза кисти при прицеливании: [позиция, поворот]. Оружие ровно, точка Sight — на оси камеры (по центру экрана)
 ## на удобном для глаза расстоянии: целик пистолета ~32 см, приклад двустволки и винтовки — у плеча
 func ads_pose() -> Array:
+	if weapon_id == "bow" and sight != null and item != null:
+		# лук при прицеливании (0.18): рукоять внизу слева от прицела, лук завален верхом влево и отодвинут
+		# на полметра — плечи и кисть уходят к краю экрана, а стрела смотрит в прицел и центр остаётся открытым
+		var br := Vector3(0.0, 0.0, 0.45)
+		var bsp: Vector3 = Basis.from_euler(br) * (item.transform * sight.position)
+		return [Vector3(-0.075, -0.085, -0.5) - bsp, br]
 	var ar := Vector3(0.0, 0.0, -0.1) if weapon_id == "bow" else Vector3.ZERO
 	var eye_z := -0.32
 	match weapon_id:

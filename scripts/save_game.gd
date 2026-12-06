@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 9   # 9 — большой остров с биомами (старые сохранения переносят только прогресс игрока); 8 — задания жителей, репутация, стражник-компаньон; 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 10  # 10 — тела с инвентарём, температура, отравление, лампы и светильники (сохранения 9 загружаются целиком); 9 — большой остров с биомами (старые сохранения переносят только прогресс игрока); 8 — задания жителей, репутация, стражник-компаньон; 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -183,8 +183,16 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 				"bush", "plant", "collect":
 					objs[uid] = {"has": it["has"], "timer": it["timer"]}
 		elif String(it["type"]) == "container":
-			var node: Node3D = it["node"]
-			bags.append({"pos": node.position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0)), "nid": int(it.get("nid", -1)), "kind": String(it.get("kind", "bag"))})
+			var node = it["node"]
+			if node == null or not is_instance_valid(node):
+				continue
+			var bk := String(it.get("kind", "bag"))
+			if bk == "body":
+				# тело NPC сохраняется лежащим телом (зверь — сумкой с добычей); пустые тела не храним
+				if Inv.is_empty(it["items"]):
+					continue
+				bk = "bag" if bool(it.get("animal", false)) else "corpse"
+			bags.append({"pos": (node as Node3D).position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0)), "nid": int(it.get("nid", -1)), "kind": bk})
 	n_uid = int(g.world.n_uid)
 	d["n_uid"] = n_uid
 	d["uid_sig"] = int(g.world.uid_sig)
@@ -229,6 +237,7 @@ static func collect(g) -> Dictionary:
 		"player": {
 			"pos": p.position, "yaw": p.yaw, "pitch": p.pitch,
 			"hp": p.hp, "food": p.food, "water": p.water, "stamina": p.stamina,
+			"temp": p.temp, "poison": p.poison, "poison_t": p.poison_t, "nausea_t": p.nausea_t, "lamp_fuel": p.lamp_fuel,
 			"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
 			"known": p.known.duplicate(), "queue": p.queue.duplicate(true), "flash": p.flash_on,
 			"markers": (g.markers as Array).duplicate(true),
@@ -307,7 +316,8 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 		for u in present:
 			old_n = maxi(old_n, int(u) + 1)
 	if d.has("uid_sig"):
-		compatible = compatible and int(d["uid_sig"]) == int(g.world.uid_sig)
+		# сохранение 0.17: тот же остров, только без находок биомов 0.18 (они идут после старых номеров)
+		compatible = compatible and (int(d["uid_sig"]) == int(g.world.uid_sig) or int(d["uid_sig"]) == int(g.world.uid_sig_legacy))
 	else:
 		# старое сохранение без отпечатка: номера совпадают, только если набор объектов не менялся
 		compatible = compatible and old_n == int(g.world.n_uid)
@@ -461,6 +471,12 @@ static func apply(g, d: Dictionary) -> void:
 	p.water = float(pd["water"])
 	p.stamina = float(pd["stamina"])
 	p.flash_on = bool(pd["flash"])
+	# 0.18: температура, отравление, масло в лампе (в старых сохранениях их нет)
+	p.temp = float(pd.get("temp", 22.0))
+	p.poison = int(pd.get("poison", 0))
+	p.poison_t = float(pd.get("poison_t", 0.0))
+	p.nausea_t = float(pd.get("nausea_t", 0.0))
+	p.lamp_fuel = float(pd.get("lamp_fuel", 0.0))
 	g.markers = (pd.get("markers", []) as Array).duplicate(true)
 	if g.quests != null:
 		g.quests.from_dict(pd.get("quests", {}))

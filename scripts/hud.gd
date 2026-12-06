@@ -58,6 +58,8 @@ var nearmiss_t := 0.0
 var pulse := 0.0
 var map_tex: Texture2D
 var _last_weapon := ""
+var effects_box: HBoxContainer   # плашки эффектов над полосками здоровья: температура, отравление, тошнота (0.18)
+var _eff_badges := {}            # id -> {panel, label}
 var _last_prompt := "-"
 
 # ---- меню
@@ -576,7 +578,7 @@ void fragment(){
 	# левый низ: сообщения над показателями
 	msg_box = VBoxContainer.new()
 	msg_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	msg_box.position = Vector2(20, -420)
+	msg_box.position = Vector2(20, -452)
 	msg_box.size = Vector2(560, 250)
 	msg_box.alignment = BoxContainer.ALIGNMENT_END
 	msg_box.add_theme_constant_override("separation", 4)
@@ -618,6 +620,28 @@ void fragment(){
 		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		row.add_child(val)
 		bars[def[0]] = {"row": row, "bar": pb, "val": val, "icon": ic, "color": def[2]}
+	# уголок эффектов: над полосками, слева
+	effects_box = HBoxContainer.new()
+	effects_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	effects_box.position = Vector2(20, -186)
+	effects_box.size = Vector2(420, 28)
+	effects_box.add_theme_constant_override("separation", 6)
+	effects_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(effects_box)
+	for e in [["temp", Color(0.55, 0.8, 1.0)], ["poison", Color(0.6, 0.85, 0.3)], ["nausea", Color(0.75, 0.9, 0.35)]]:
+		var pc := PanelContainer.new()
+		var sb := _sb(Color(0, 0, 0, 0.55), 6, (e[1] as Color) * Color(1, 1, 1, 0.7), 1, 0)
+		sb.content_margin_left = 8
+		sb.content_margin_right = 8
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 2
+		pc.add_theme_stylebox_override("panel", sb)
+		pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pc.visible = false
+		var lb := _label("", 14, e[1], f_bold, true)
+		pc.add_child(lb)
+		effects_box.add_child(pc)
+		_eff_badges[e[0]] = {"panel": pc, "label": lb, "sb": sb}
 
 	# низ по центру: хотбар
 	wname_lbl = _label("", 18, C_TEXT, f_title, true)
@@ -834,8 +858,8 @@ func _draw_minimap() -> void:
 	# биом под ногами (и холод в снегах)
 	var pb: int = game.player.biome
 	if pb >= 0:
-		var bt := Terrain.biome_name(pb) + (" · холодно" if game.player.cold else "")
-		var bc: Color = Color(0.6, 0.85, 1.0) if game.player.cold else Terrain.BIOME_COLORS[pb]
+		var bt := Terrain.biome_name(pb)
+		var bc: Color = Terrain.BIOME_COLORS[pb]
 		minimap.draw_string_outline(f_bold, Vector2(0, sz.y - 10), bt, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 13, 4, Color(0, 0, 0, 0.8))
 		minimap.draw_string(f_bold, Vector2(0, sz.y - 10), bt, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 13, bc)
 	# рамка со скруглением поверх (углы закрываются цветом рамки)
@@ -1098,6 +1122,42 @@ static func clock_text(p, day: int, hr: float) -> String:
 		part = "вечер"
 	return "День %d · %s" % [day, part]
 
+## Плашки эффектов: температура (от 5 °C и ниже или от 30 °C и выше), отравление n/3, тошнота
+func _update_effects(p) -> void:
+	if effects_box == null:
+		return
+	var alive: bool = p.alive
+	var t: float = float(p.temp)
+	var tb: Dictionary = _eff_badges["temp"]
+	var hot := t >= Player.TEMP_HOT_BADGE
+	var cold := t <= Player.TEMP_COLD_BADGE
+	(tb["panel"] as Control).visible = alive and (hot or cold)
+	if hot or cold:
+		var danger := t < Player.TEMP_FREEZE or t > Player.TEMP_HEAT
+		var c := Color(1.0, 0.55, 0.25) if hot else Color(0.55, 0.8, 1.0)
+		var lb: Label = tb["label"]
+		lb.text = "%s %d °C" % ["Жара" if hot else ("Мороз" if t < Player.TEMP_FREEZE else "Холод"), roundi(t)]
+		lb.add_theme_color_override("font_color", c)
+		(tb["sb"] as StyleBoxFlat).border_color = c * Color(1, 1, 1, 0.7)
+		# опасная температура (идёт урон) — плашка мигает
+		(tb["panel"] as Control).modulate.a = (0.6 + 0.4 * absf(sin(pulse * 4.0))) if danger else 1.0
+	var pz: Dictionary = _eff_badges["poison"]
+	(pz["panel"] as Control).visible = alive and int(p.poison) > 0 and float(p.nausea_t) <= 0.0
+	if (pz["panel"] as Control).visible:
+		(pz["label"] as Label).text = "Отравление %d/%d · %d с" % [int(p.poison), Player.POISON_MAX, ceili(float(p.poison_t))]
+	var nz: Dictionary = _eff_badges["nausea"]
+	(nz["panel"] as Control).visible = alive and float(p.nausea_t) > 0.0
+	if (nz["panel"] as Control).visible:
+		(nz["label"] as Label).text = "Тошнота · %d с" % ceili(float(p.nausea_t))
+		(nz["panel"] as Control).modulate.a = 0.7 + 0.3 * absf(sin(pulse * 2.0))
+
+## Текст плашки эффекта (для тестов): "" — не показана
+func effect_text(id: String) -> String:
+	var b: Dictionary = _eff_badges.get(id, {})
+	if b.is_empty() or not (b["panel"] as Control).visible:
+		return ""
+	return (b["label"] as Label).text
+
 func update_hud(dt: float) -> void:
 	var p = game.player
 	pulse += dt
@@ -1120,6 +1180,7 @@ func update_hud(dt: float) -> void:
 			row.modulate = Color(1, 1, 1, 0.55 + 0.45 * absf(sin(pulse * 5.0)))
 		else:
 			row.modulate = Color.WHITE
+	_update_effects(p)
 	var hr: float = game.hour
 	clock_lbl.text = clock_text(p, game.day, hr)
 	_net_lbl_t -= dt

@@ -86,19 +86,19 @@ func combat(dt: float) -> void:
 				if t.crouching:
 					acc *= 0.8
 			var hit := randf() < acc
-			var miss := Vector3(randf_range(-1, 1), randf_range(-0.6, 0.5), randf_range(-1, 1))
-			var end := t_eye + Vector3(0, -0.3, 0) if hit else t_eye + miss
+			var miss := Vector3(randf_range(-1, 1), randf_range(-0.6, 0.5), randf_range(-1, 1)) * (0.9 + d * 0.03)
+			var aim_at := t_eye + Vector3(0, -0.3, 0)
 			if not hit:
-				# промах: стрела летит дальше и втыкается в землю
-				end = muzzle + (end - muzzle) * 1.25
-				end.y = maxf(end.y, g.world.h(end.x, end.z) + 0.05)
-			g.fx_net("arrow", [muzzle, end, not hit])
-			if hit:
-				var dmg := float(w["damage"]) * dmg_k * randf_range(0.8, 1.2)
-				var fly := muzzle.distance_to(end) / Fx.ARROW_SPEED
-				g.after(fly, func():
-					if Actor.ok(t):
-						g.damage_actor(t, dmg, self, Vector3.ZERO)
-				)
-			elif t == g.player and d < 30.0:
+				aim_at += miss
+			elif t is CharacterBody3D:
+				# упреждение: стрела летит заметное время — целимся туда, где цель будет
+				var tv: Vector3 = (t as CharacterBody3D).velocity
+				aim_at += Vector3(tv.x, 0.0, tv.z) * (muzzle.distance_to(aim_at) / Arrows.NPC_SPEED)
+			# настоящая стрела (Arrows): летит по дуге, урон — при попадании. Клиентам — такая же стрела для вида
+			var vel := Arrows.aim_vel(muzzle, aim_at, Arrows.NPC_SPEED)
+			var dmg := float(w["damage"]) * dmg_k * randf_range(0.8, 1.2)
+			g.arrows.shoot(muzzle, vel, {"src": self, "dmg": dmg, "auth": true})
+			if g.net.mode == "host":
+				g.net.send_fx("arrow", [muzzle, vel, false])
+			if not hit and t == g.player and d < 30.0:
 				g.hud.flash_near_miss()

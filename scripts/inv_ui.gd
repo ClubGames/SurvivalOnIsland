@@ -352,8 +352,8 @@ func _build_cont_grid() -> void:
 	var items: Array = cont["items"]
 	for i in items.size():
 		var w := _make_slot("cont", i)
-		if Deploy.is_fire(String(cont.get("kind", ""))) and i == 0:
-			var l: Label = hud._label("ТОПЛИВО", 9, Hud.C_DIM, hud.f_bold)
+		if Deploy.burns(String(cont.get("kind", ""))) and i == 0:
+			var l: Label = hud._label("МАСЛО" if Deploy.is_lamp(String(cont.get("kind", ""))) else "ТОПЛИВО", 9, Hud.C_DIM, hud.f_bold)
 			l.position = Vector2(6, S - 15)
 			w.add_child(l)
 		cont_grid.add_child(w)
@@ -366,6 +366,9 @@ func _build_cont_grid() -> void:
 		icon_id = String(cont["kind"])
 	elif cont.get("kind", "") == "bag":
 		icon_id = "chest"
+	elif cont.get("kind", "") == "body" or cont.get("kind", "") == "corpse":
+		# тело: у туши — мясо, у человека — одежда
+		icon_id = "raw_meat" if bool(cont.get("animal", false)) else "burlap_shirt"
 	else:
 		# контейнеры монументов: своя картинка у каждого типа
 		var ck := str(cont.get("kind", ""))
@@ -415,7 +418,7 @@ func _refresh_cont() -> void:
 	cont_card.visible = true
 	cont_title.text = String(cont.get("name", "Ящик"))
 	var is_dep: bool = cont.get("type", "") == "deploy"
-	var furnace: bool = Deploy.is_fire(String(cont.get("kind", "")))
+	var furnace: bool = Deploy.burns(String(cont.get("kind", "")))
 	btn_fire.visible = furnace
 	btn_pick.visible = is_dep
 	btn_pick.disabled = not Inv.is_empty(cont["items"])
@@ -426,8 +429,8 @@ func _refresh_cont() -> void:
 		var lit: bool = cont.get("lit", false)
 		btn_fire.text = "Потушить" if lit else "Зажечь"
 		cont_status.text = "горит" if lit else ""
-		if not lit and Inv.count(cont["items"], "wood") <= 0:
-			cont_status.text = "положите дрова"
+		if not lit and Inv.count(cont["items"], Deploy.fuel_of(String(cont.get("kind", "")))) <= 0:
+			cont_status.text = "залейте ламповое масло" if Deploy.is_lamp(String(cont.get("kind", ""))) else "положите дрова"
 			cont_status.add_theme_color_override("font_color", Hud.C_DIM)
 		else:
 			cont_status.add_theme_color_override("font_color", Hud.C_ACC)
@@ -505,6 +508,8 @@ func _refresh_detail() -> void:
 	if it.has("wear"):
 		detail.add_child(hud._stat_row("Слот", String(Inv.WEAR_NAMES[it["wear"]])))
 		detail.add_child(hud._stat_row("Защита", "%d%%" % roundi(float(it["protect"]) * 100.0)))
+		if float(it.get("warm", 0.0)) > 0.0:
+			detail.add_child(hud._stat_row("Тепло", "+%d °C в холоде" % roundi(float(it["warm"]))))
 	if it.has("use"):
 		var u: Dictionary = it["use"]
 		var parts: Array = []
@@ -514,7 +519,12 @@ func _refresh_detail() -> void:
 			parts.append("+%d сытости" % u["food"])
 		if u.has("water"):
 			parts.append("+%d воды" % u["water"])
+		if bool(u.get("cure", false)):
+			parts.append("снимает отравление и тошноту")
 		detail.add_child(hud._stat_row("Эффект", ", ".join(parts)))
+		if float(it.get("raw", 0.0)) > 0.0:
+			var rl: Control = hud._stat_row("Сырое", "отравление с шансом %d%%" % roundi(float(it["raw"]) * 100.0))
+			detail.add_child(rl)
 	if Items.is_att(id):
 		var guns: Array = []
 		for g in Items.ATTACH[id]["guns"]:
@@ -543,14 +553,18 @@ func _refresh_detail() -> void:
 				htxt = "Возьмите в руки и наведите на землю. R — повернуть, ЛКМ — поставить. Сквозь колья можно пройти, но медленно и с ранами. Киянка — ремонт и «Повернуть»."
 			"lock":
 				htxt = "Возьмите в руки и нажмите ЛКМ по своей двери — открывать её сможете только вы."
+			"wall_lamp":
+				htxt = "Возьмите в руки и наведите на стену дома или отвесную скалу — светильник вешается только на стену. ЛКМ — повесить, E — заправить маслом и зажечь."
 		var hint: Label = hud._label(htxt, 14, Hud.C_GOOD)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_child(hint)
 	var bh := HBoxContainer.new()
 	bh.add_theme_constant_override("separation", 8)
 	detail.add_child(bh)
+	if id == "raw_fish" and sel_key != "cont":
+		bh.add_child(hud._button("Разделать", _butcher_sel, 15, "Primary"))
 	if it.has("use"):
-		bh.add_child(hud._button("Использовать", _use_sel, 15, "Primary"))
+		bh.add_child(hud._button("Съесть" if float(it.get("raw", 0.0)) > 0.0 else "Использовать", _use_sel, 15, "" if id == "raw_fish" else "Primary"))
 	if it.has("wear"):
 		bh.add_child(hud._button("Снять" if sel_key == "wear" else "Надеть", quick_move.bind(sel_key, sel_i), 15, "Primary"))
 	if not Player.repair_cost(s).is_empty():
@@ -806,6 +820,17 @@ func _drop_items(key: String, i: int, n: int) -> void:
 func _use_sel() -> void:
 	game.player.use_slot(arr(sel_key), sel_i)
 
+## Разделать рыбу из выбранной ячейки (филе и жир — в инвентарь)
+func _butcher_sel() -> void:
+	var a: Array = arr(sel_key)
+	if sel_i < 0 or sel_i >= a.size():
+		return
+	game.player.butcher_fish(a, sel_i)
+	if sel_i < a.size() and a[sel_i] == null:
+		sel_key = ""
+		sel_i = -1
+	refresh()
+
 func _repair_sel() -> void:
 	var a: Array = arr(sel_key)
 	if sel_i < 0 or sel_i >= a.size():
@@ -836,7 +861,7 @@ func _sort() -> void:
 	_after_change(false)
 
 func _toggle_fire() -> void:
-	if Deploy.is_fire(String(cont.get("kind", ""))):
+	if Deploy.burns(String(cont.get("kind", ""))):
 		game.set_furnace_lit(cont, not cont.get("lit", false))
 		refresh()
 

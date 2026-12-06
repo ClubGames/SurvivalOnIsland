@@ -8,6 +8,7 @@ var game3d: Node3D
 var world: World
 var sky: DayNight
 var fx: Fx
+var arrows: Arrows      # летящие и воткнувшиеся стрелы (0.18)
 var player: Player
 var actors_root: Node3D
 var actors: Array = []
@@ -273,7 +274,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			player.reload()
 	elif event.is_action("flashlight"):
-		if not player.can_flash():
+		if player.weapon == "oil_lamp":
+			player.flash_on = not player.flash_on
+			sfx.play("click")
+			if player.flash_on and player.lamp_fuel <= 0.0 and player.count("lamp_oil") <= 0:
+				hud.message("В лампе нет масла: сделайте ламповое масло (жир + скипидар)", "warn")
+		elif not player.can_flash():
 			hud.message("Нечем светить: возьмите в руки фонарик или поставьте фонарь на оружие", "info")
 		else:
 			player.flash_on = not player.flash_on
@@ -537,7 +543,12 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	print("Мир: %d мс" % (Time.get_ticks_msec() - t0))
 	hud.map_tex = ImageTexture.create_from_image(world.map_image)
 	fx = Fx.new()
+	fx.game = self
 	game3d.add_child(fx)
+	arrows = Arrows.new()
+	arrows.name = "Arrows"
+	arrows.setup(self)
+	game3d.add_child(arrows)
 	actors_root = Node3D.new()
 	actors_root.name = "Actors"
 	game3d.add_child(actors_root)
@@ -811,6 +822,9 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	elif Items.has_att(held, "att_laser"):
 		spread *= 0.6
 	var pb := point_blank_target(fwd)
+	if silent:
+		_shoot_arrow(def, id, o, fwd, muzzle, spread, pb)
+		return
 	var any_hit := false
 	var head := false
 	var warned := false
@@ -825,10 +839,7 @@ func player_shoot(def: Dictionary, id: String) -> void:
 			r = {"collider": pb, "position": hp_, "normal": -fwd}
 		var point: Vector3 = r["position"] if not r.is_empty() else o + d * float(def["range"])
 		if i < 3:
-			if silent:
-				fx.arrow(muzzle, point, r.is_empty() or not (r["collider"] is Actor))
-			else:
-				fx.tracer(muzzle, point)
+			fx.tracer(muzzle, point)
 			ends.append(point)
 		if r.is_empty():
 			continue
@@ -858,6 +869,38 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	net.send_shot(muzzle, ends, id + ("|s" if suppressed else ""))
 	if net.mode != "client" and not silent and not suppressed:
 		noise_alert(player, player.position)
+
+## Лук (0.18): настоящая стрела. Летит от видимого лука в точку прицела и падает по дуге; урон — при попадании (Arrows)
+func _shoot_arrow(def: Dictionary, id: String, o: Vector3, fwd: Vector3, muzzle: Vector3, spread: float, pb: Actor) -> void:
+	var d := (fwd + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
+	var r := _ray(o, o + d * float(def["range"]), 1 | 2)
+	var aim: Vector3 = r["position"] if not r.is_empty() else o + d * float(def["range"])
+	var from := muzzle
+	# лук упёрся в стену или цель вплотную — стрела летит прямо из глаза
+	if not _ray(o, muzzle, 1).is_empty() or o.distance_to(aim) < 3.0:
+		from = o + d * 0.3
+	var dir := (aim - from).normalized()
+	if dir.dot(d) < 0.8:
+		dir = d
+	var vel := dir * Arrows.SPEED
+	if pb != null:
+		# в упор: попадание сразу, стрела остаётся в цели
+		if pb.faction == "villager" or pb.faction == "trader" or pb.faction == "guard":
+			hud.message("Житель: «Эй! Не стреляй в своих!»", "warn")
+		else:
+			var e := arrows.shoot(o, vel, {"src": player, "dmg": float(def["damage"]), "player": true, "auth": true, "wid": id})
+			arrows.flying.erase(e)
+			arrows._hit(e, {"collider": pb, "position": pb.chest_pos() - d * 0.3}, d)
+	else:
+		arrows.shoot(from, vel, {"src": player, "dmg": float(def["damage"]), "player": true, "auth": true, "wid": id})
+	net.send_shot(from, PackedVector3Array([vel]), id)
+
+## Стрела игрока попала в NPC: у хозяина счётчик растёт — после смерти стрелы лежат в инвентаре тела
+func on_player_arrow_in(a: Actor) -> void:
+	if net.mode == "client":
+		net.send_arrow_in(a)
+		return
+	a.arrows_in += 1
 
 ## Выстрел слышат банды и охрана базы поблизости
 func noise_alert(src: Object, p: Vector3) -> void:
@@ -1066,9 +1109,9 @@ func on_kill(actor, src: Object) -> void:
 	if actor.faction == "zombie":
 		if by_player:
 			stats["zombies"] += 1
-		var loot := Items.roll_loot("zombie")
-		if not loot.is_empty() and not actor.burning:
-			drop_bag(actor.position, loot, "Останки зомби")
+		# сгоревший на солнце зомби рассыпается (если в нём нет стрел игроков); убитый — остаётся лежать с лутом
+		if not (actor.burning and src == null and actor.arrows_in == 0):
+			make_body(actor, {} if actor.burning else Items.roll_loot("zombie"), "Тело зомби")
 	elif actor.faction == "bandit":
 		if by_player:
 			stats["bandits"] += 1
@@ -1079,10 +1122,10 @@ func on_kill(actor, src: Object) -> void:
 			loot[k] = int(loot.get(k, 0)) + int(actor.carry[k])
 		var stolen: Array = actor.stolen
 		if stolen.is_empty():
-			drop_bag(actor.position, loot, "Сумка главаря" if actor.boss else "Сумка бандита")
+			make_body(actor, loot, "Тело главаря банды" if actor.boss else "Тело бандита")
 		else:
-			# налётчик, обчистивший ваш ящик, роняет украденное вместе со своей добычей
-			var arr := Inv.from_dict(loot, 6)
+			# налётчик, обчистивший ваш ящик, несёт украденное вместе со своей добычей
+			var arr := Inv.from_dict(loot, BODY_SLOTS)
 			for st in stolen:
 				var fi := arr.find(null)
 				if fi >= 0:
@@ -1090,15 +1133,16 @@ func on_kill(actor, src: Object) -> void:
 				else:
 					arr.append(st)
 			actor.stolen = []
-			drop_bag(actor.position, arr, "Сумка бандита (с вашими вещами)")
+			make_body(actor, arr, "Тело бандита (с вашими вещами)")
 	elif actor.faction == "animal":
 		if by_player:
 			stats["animals"] = int(stats.get("animals", 0)) + 1
-			hud.message("%s убит — заберите тушу" % String(NPC_NAMES.get(actor.kind, "Зверь")), "good")
+			hud.message("%s убит — разделайте тушу [E]" % String(NPC_NAMES.get(actor.kind, "Зверь")), "good")
 		elif src is NetPlayer:
-			net.msg_to(src.peer_id, "%s убит — заберите тушу" % String(NPC_NAMES.get(actor.kind, "Зверь")), "good")
-		drop_bag(actor.position, actor.carcass(), "Туша: %s" % String(NPC_NAMES.get(actor.kind, "зверь")).to_lower())
+			net.msg_to(src.peer_id, "%s убит — разделайте тушу [E]" % String(NPC_NAMES.get(actor.kind, "Зверь")), "good")
+		make_body(actor, {}, "Туша: %s" % String(NPC_NAMES.get(actor.kind, "зверь")).to_lower(), String(actor.kind))
 	elif actor is Companion:
+		make_body(actor, {}, "Тело: %s" % String(actor.title))
 		var L = actor.leader()
 		var txt := "%s погиб. Нового стражника можно нанять в деревне" % actor.title
 		if L == player:
@@ -1106,9 +1150,11 @@ func on_kill(actor, src: Object) -> void:
 		elif L is NetPlayer:
 			net.msg_to(L.peer_id, txt, "warn")
 	elif actor.faction == "guard":
+		make_body(actor, {}, "Тело стражника")
 		if player != null and player.position.distance_to(actor.position) < 80.0:
 			hud.message("Погиб деревенский стражник", "warn")
 	elif actor.faction == "villager":
+		make_body(actor, {}, "Тело: %s" % actor.display_name)
 		hud.message("Житель %s погиб" % actor.display_name, "warn")
 		if actor.cage_slot >= 0:
 			cage_used[actor.cage_slot] = false
@@ -1121,8 +1167,8 @@ func new_nid() -> int:
 func drop_bag(pos: Vector3, items_in: Variant, nm: String, kind: String = "bag") -> Dictionary:
 	if net.mode == "client":
 		var items: Array = Inv.from_dict(items_in, 6) if items_in is Dictionary else items_in
-		if not Inv.is_empty(items):
-			net.send_drop_bag(pos, items, nm)
+		if not Inv.is_empty(items) or kind == "corpse":
+			net.send_drop_bag(pos, items, nm, kind)
 		return {}
 	var it := drop_bag_local(pos, items_in, nm, -1, kind)
 	if not it.is_empty():
@@ -1131,9 +1177,11 @@ func drop_bag(pos: Vector3, items_in: Variant, nm: String, kind: String = "bag")
 
 func drop_bag_local(pos: Vector3, items_in: Variant, nm: String, nid: int = -1, kind: String = "bag") -> Dictionary:
 	var items: Array = Inv.from_dict(items_in, 6) if items_in is Dictionary else items_in
-	if Inv.is_empty(items):
+	if Inv.is_empty(items) and kind != "corpse":
 		return {}
-	var node := Models.crate(kind)
+	if kind == "body":
+		kind = "corpse"     # тело без NPC (из сохранения или у опоздавшего клиента)
+	var node := corpse_model() if kind == "corpse" else Models.crate(kind)
 	var y := world.h(pos.x, pos.z)
 	var hit := _ray(pos + Vector3(0, 1.5, 0), pos + Vector3(0, -3, 0), 1)
 	if not hit.is_empty():
@@ -1142,13 +1190,119 @@ func drop_bag_local(pos: Vector3, items_in: Variant, nm: String, nid: int = -1, 
 	game3d.add_child(node)
 	if kind != "bag":
 		node.rotation.y = randf() * TAU
-	var it := {"type": "container", "kind": kind, "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3 if kind == "bag" else 0.6, 0), "items": items, "respawn": 0.0, "remove_on_empty": true,
-		"life": WorldEvents.DROP_LIFE if kind == "airdrop" else 300.0, "empty": false, "timer": 0.0,
+	var it := {"type": "container", "kind": kind, "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3 if kind == "bag" else 0.6, 0), "items": items, "respawn": 0.0, "remove_on_empty": kind != "corpse",
+		"life": WorldEvents.DROP_LIFE if kind == "airdrop" else (BODY_LIFE if kind == "corpse" else 300.0), "empty": false, "timer": 0.0,
 		"nid": nid if nid >= 0 else new_nid()}
+	if kind == "corpse":
+		it["pos"] = node.global_transform * Vector3(0, 0.35, -0.75)
+		it["t0"] = elapsed
 	if nid >= next_nid:
 		next_nid = nid
 	world.interactables.append(it)
 	return it
+
+# ---------------- тела (0.18) ----------------
+const BODY_LIFE := 1500.0     # тело лежит 25 минут
+const BODY_CAP := 40          # больше тел — самые старые исчезают
+const BODY_SLOTS := 12
+
+## Модель тела игрока (или NPC без своей модели): человек лежит на спине
+func corpse_model() -> Node3D:
+	var root := Node3D.new()
+	var h := Humanoid.new()
+	h.build("player")
+	root.add_child(h)
+	h.animate(0.0, 0.0, "normal", 0.0, 2.0, false)
+	return root
+
+## Где у тела «середина» для [E]: человек падает на спину (голова — в −Z модели), зверь — на бок
+func body_pos(a: Node3D) -> Vector3:
+	if a is Animal:
+		return a.position + Vector3(0, 0.45, 0)
+	return a.global_transform * Vector3(0, 0.35, -0.75)
+
+## Тело убитого NPC: остаётся лежать, лут — в его инвентаре. butcher — тушу надо разделать (вид зверя)
+func make_body(a: Actor, items_in: Variant, nm: String, butcher: String = "") -> Dictionary:
+	if net.mode == "client" or not is_instance_valid(a):
+		return {}
+	var items: Array = Inv.from_dict(items_in, BODY_SLOTS) if items_in is Dictionary else items_in
+	while items.size() < BODY_SLOTS:
+		items.append(null)
+	if a.arrows_in > 0:
+		Inv.add(items, "arrow", a.arrows_in)
+	var it := body_local(a, items, nm, -1, butcher)
+	net.on_new_bag(it)
+	_cap_bodies()
+	return it
+
+func body_local(a: Actor, items: Array, nm: String, nid: int, butcher: String) -> Dictionary:
+	var it := {"type": "container", "kind": "body", "name": nm, "node": a, "pos": body_pos(a), "items": items, "respawn": 0.0,
+		"remove_on_empty": false, "life": BODY_LIFE, "empty": false, "timer": 0.0, "nid": nid if nid >= 0 else new_nid(), "anid": int(a.id), "t0": elapsed}
+	if nid >= next_nid:
+		next_nid = nid
+	if butcher != "":
+		it["butcher"] = butcher
+	if a is Animal:
+		it["animal"] = true
+	a.body_it = it
+	world.interactables.append(it)
+	sync_body_arrows(it)
+	return it
+
+## Тел слишком много — убираем самые старые (кроме открытого сейчас)
+func _cap_bodies() -> void:
+	var list: Array = world.interactables.filter(func(x): return String(x.get("kind", "")) == "body" or String(x.get("kind", "")) == "corpse")
+	if list.size() <= BODY_CAP:
+		return
+	list.sort_custom(func(x, y): return float(x.get("t0", 0.0)) < float(y.get("t0", 0.0)))
+	for k in list.size() - BODY_CAP:
+		var it: Dictionary = list[k]
+		if hud.inv_ui.cont == it:
+			continue
+		remove_interactable(it)
+
+## Стрел в инвентаре тела стало меньше — убираем столько же торчащих
+func sync_body_arrows(it: Dictionary) -> void:
+	if String(it.get("kind", "")) != "body" or arrows == null:
+		return
+	var a = it.get("node")
+	if a == null or not is_instance_valid(a):
+		return
+	arrows.sync_body(a, Inv.count(it["items"], "arrow"))
+
+## Чем разделать тушу или рыбу: множитель добычи (0 — нечем). Лучший режущий инструмент из инвентаря
+func cut_tool_k() -> float:
+	var best := 0.0
+	for id in CUT_TOOLS:
+		if player.count(String(id)) > 0:
+			best = maxf(best, float(CUT_TOOLS[id]))
+	return best
+
+const CUT_TOOLS := {"rock": 0.6, "stone_hatchet": 0.75, "stone_pickaxe": 0.6, "hatchet": 0.9, "pickaxe": 0.7, "machete": 1.0, "sword": 1.0}
+
+## Разделать тушу: мясо, шкура, жир — в инвентарь туши (её можно потом обыскать)
+func butcher_body(it: Dictionary) -> bool:
+	var sp := String(it.get("butcher", ""))
+	if sp == "":
+		return false
+	var k := cut_tool_k()
+	if k <= 0.0:
+		hud.message("Нечем разделать тушу — нужен булыжник, топор, мачете или меч", "warn")
+		return false
+	var got: Dictionary = Animal.butcher_yield(sp, k)
+	var items: Array = it["items"]
+	for id in got:
+		Inv.add(items, String(id), int(got[id]))
+	it["butcher"] = ""
+	it["empty"] = false
+	sfx.play("hit", 0.6)
+	fx_net("blood", [it["pos"], Vector3.UP, 10, false])
+	hud.message("Туша разделана: %s" % ", ".join(got.keys().map(func(x): return "%s ×%d" % [Items.item_name(String(x)), int(got[x])])), "good")
+	if net.mode == "client":
+		net.send_cont(it)
+	else:
+		world.mark(it)
+	return true
 
 ## Игрок переложил вещи в ящике/печи: хозяин рассылает новое содержимое, клиент отправляет его хозяину
 func net_container_edit(cont: Dictionary) -> void:
@@ -1160,6 +1314,7 @@ func net_container_edit(cont: Dictionary) -> void:
 func on_container_changed(cont: Dictionary) -> void:
 	if cont.get("type", "") != "container":
 		return
+	sync_body_arrows(cont)
 	if not Inv.is_empty(cont["items"]):
 		# сундук начали обыскивать — запускаем таймер обновления лута
 		if float(cont.get("respawn", 0.0)) > 0.0 and not cont["empty"] and not cont.get("looted", false):
@@ -1313,13 +1468,15 @@ func on_player_death() -> void:
 	if player == null or player != me or player.alive:
 		return
 	hud.death_stats.text = "Вы продержались %d дн. и %d ч.\nЗомби убито: %d · Бандитов: %d · Спасено жителей: %d · Зверей: %d · Рыбы: %d" % [day - 1, int(hour), stats["zombies"], stats["bandits"], stats["rescued"], int(stats.get("animals", 0)), int(stats.get("fish", 0))]
-	if player.death_cause != "":
-		hud.death_stats.text = player.death_cause + ". Вещи выбросило на берег.\n" + hud.death_stats.text
+	if player.sea_death:
+		hud.death_stats.text = player.death_cause + ". Тело с вещами выбросило на берег.\n" + hud.death_stats.text
+	elif player.death_cause != "":
+		hud.death_stats.text = player.death_cause + ". Тело с вещами осталось на месте гибели.\n" + hud.death_stats.text
 	hud.open_panel("death")
 
 ## Гибель в сетевой игре: все вещи остаются в рюкзаке на месте смерти (их может забрать кто угодно)
 func _net_death() -> void:
-	_drop_all_to_bag("Рюкзак: %s" % net.my_name)
+	_drop_all_to_bag("Тело: %s" % net.my_name)
 	var who := player.last_attacker
 	if who != "":
 		net.announce("%s погиб (%s)" % [net.my_name, who], "warn")
@@ -1330,9 +1487,11 @@ func _net_death() -> void:
 	await get_tree().create_timer(1.2).timeout
 	if player == null or player != me or player.alive:
 		return
-	hud.death_stats.text = "Ваши вещи остались в рюкзаке на месте гибели — успейте забрать их, пока это не сделал кто-то другой."
-	if player.death_cause != "":
-		hud.death_stats.text = player.death_cause + ". Рюкзак с вещами выбросило на берег — успейте забрать его."
+	hud.death_stats.text = "Ваши вещи остались на теле на месте гибели — успейте забрать их, пока это не сделал кто-то другой."
+	if player.sea_death:
+		hud.death_stats.text = player.death_cause + ". Тело с вещами выбросило на берег — успейте забрать их."
+	elif player.death_cause != "":
+		hud.death_stats.text = player.death_cause + ". " + hud.death_stats.text
 	hud.open_panel("death")
 
 ## Все вещи игрока — в рюкзак на месте гибели
@@ -1350,9 +1509,8 @@ func _drop_all_to_bag(nm: String) -> Dictionary:
 	player.wear = Inv.make(3)
 	player.queue.clear()
 	player.changed()
-	if all.is_empty():
-		return {}
-	return drop_bag(player.drop_pos(), bag_items, nm)
+	# тело игрока остаётся лежать (0.18) — вещи в его инвентаре, даже если их не было
+	return drop_bag(player.drop_pos(), bag_items, nm, "corpse")
 
 ## Спальное место принадлежит этому игроку (в одиночной игре — все)
 func owns_spawn(d: Dictionary) -> bool:
@@ -1392,9 +1550,7 @@ func respawn_at(nid: int) -> void:
 		return
 	var kind := String(d["kind"])
 	if net.mode == "":
-		var bag := _drop_all_to_bag("Рюкзак")
-		if not bag.is_empty():
-			bag["life"] = 900.0
+		_drop_all_to_bag("Ваше тело")
 	var base: Vector3 = d["base"]
 	var rot := float(d["rot"])
 	# встаём рядом со спальным местом (сбоку), а не внутри него
@@ -1420,6 +1576,9 @@ func _revive(pos: Vector3) -> void:
 	player.stamina = 100.0
 	player.last_attacker = ""
 	player.death_cause = ""
+	player.sea_death = false
+	player.cure_poison()
+	player.temp = 22.0
 	player.shore_d = 0.0
 	player.give("rock", 1, true)
 	player.give("torch", 1, true)
@@ -1527,6 +1686,10 @@ func prompt_for(it) -> String:
 		return "[E] %s: %s" % [it.title, "за мной" if it.mode == "stay" else "стой здесь"]
 	match String(it["type"]):
 		"container":
+			if String(it.get("butcher", "")) != "":
+				if cut_tool_k() <= 0.0:
+					return "%s — нечем разделать (нужен булыжник, топор, мачете или меч)" % it["name"]
+				return "[E] Разделать: %s" % String(it["name"]).to_lower()
 			if it.has("hack") and int(it["hack_state"]) < 2 and not it["empty"]:
 				if int(it["hack_state"]) == 1:
 					return "%s — идёт взлом, ещё %d с" % [it["name"], ceili(float(it["hack_t"]))]
@@ -1548,6 +1711,8 @@ func prompt_for(it) -> String:
 					return "[E] Печь%s" % (" — горит" if it.get("lit", false) else "")
 				"campfire":
 					return "[E] Костёр%s" % (" — горит" if it.get("lit", false) else "")
+				"wall_lamp":
+					return "[E] Светильник — %s" % ("горит" if it.get("lit", false) else ("погашен" if Inv.count(it["items"], "lamp_oil") > 0 else "заправьте ламповым маслом"))
 				"cupboard":
 					if Deploy.cup_has_res(it):
 						return "[E] Шкаф строителя — чинит дом в радиусе %d м" % int(Deploy.CUP_R)
@@ -1605,6 +1770,14 @@ func interact() -> void:
 		"mondoor", "switch":
 			_mon_use(it)
 		"container":
+			if String(it.get("butcher", "")) != "":
+				if cut_tool_k() <= 0.0:
+					butcher_body(it)
+					return
+				if net.busy_by_other(it) != "":
+					_open_busy_check(it)
+					return
+				butcher_body(it)
 			if it.has("hack") and int(it["hack_state"]) < 2 and not it["empty"]:
 				_mon_use(it)
 				return
@@ -1962,6 +2135,12 @@ func deploy_space_free(pos: Vector3, kind: String, remote: bool = false, rot: fl
 	return deploy_block_reason(pos, kind, remote, rot) == ""
 
 func deploy_block_reason(pos: Vector3, kind: String, remote: bool = false, rot: float = 0.0) -> String:
+	if Deploy.is_lamp(kind):
+		# светильник висит на стене: мешают только другие светильники рядом
+		for d in deploys:
+			if Deploy.is_lamp(String(d["kind"])) and (d["base"] as Vector3).distance_to(pos) < 0.6:
+				return "Мешает: другой светильник"
+		return ""
 	var half := Deploy.half_size(kind)
 	var hgt: float = (Deploy.SIZES[kind] as Vector3).y
 	var c2 := Vector2(pos.x, pos.z)
@@ -2217,8 +2396,8 @@ func remove_deploy(d: Dictionary) -> void:
 ## Зажечь или потушить печь (в сетевой игре печь горит у хозяина)
 func set_furnace_lit(d: Dictionary, on: bool) -> void:
 	if net.mode == "client":
-		if on and Inv.count(d["items"], "wood") <= 0:
-			hud.message("В печи нет дров", "warn")
+		if on and Inv.count(d["items"], Deploy.fuel_of(String(d["kind"]))) <= 0:
+			hud.message("Заправьте светильник ламповым маслом" if Deploy.is_lamp(String(d["kind"])) else "В печи нет дров", "warn")
 			return
 		net.send_lit(d, on)
 		return
@@ -2247,6 +2426,9 @@ func _tick_crafting(dt: float) -> void:
 	if net.mode != "client":
 		for d in deploys:
 			if Deploy.is_fire(String(d["kind"])) and Deploy.tick_furnace(self, d, dt):
+				hud.container_changed(d)
+				world.mark(d)
+			elif Deploy.is_lamp(String(d["kind"])) and Deploy.tick_lamp(self, d, dt):
 				hud.container_changed(d)
 				world.mark(d)
 			elif Deploy.is_cupboard(String(d["kind"])) and Deploy.tick_cupboard(self, d, dt) > 0:
@@ -2611,7 +2793,7 @@ func director(dt: float) -> void:
 	for it in world.interactables.duplicate():
 		if it.has("life"):
 			it["life"] -= dt
-			if it["life"] <= 0.0:
+			if it["life"] <= 0.0 or (String(it.get("kind", "")) == "body" and not is_instance_valid(it.get("node"))):
 				remove_interactable(it)
 	actors = actors.filter(func(a): return is_instance_valid(a) and not a.removed)
 
@@ -2704,6 +2886,7 @@ func update(dt: float, input_active: bool) -> void:
 			_tick_npc_doors()
 	if not builds.is_empty():
 		Building.tick_spikes(self, dt)
+	arrows.tick(dt)
 	update_fires()
 	if hud.panel == "inventory" and not hud.inv_ui.cont.is_empty():
 		var cp: Vector3 = hud.inv_ui.cont["pos"]
@@ -4654,30 +4837,55 @@ func _test_v17() -> bool:
 	if ds == Vector3.INF or ss == Vector3.INF or fs == Vector3.INF:
 		errs.append("не нашлось точек в пустыне/снегах/лесу")
 	else:
-		player.position = ds
-		var k1 := player._climate()
-		if absf(k1.y - Player.CLIMATE_DESERT_THIRST) > 0.01 or player.biome != Terrain.B_DESERT:
-			errs.append("в пустыне днём жажда не сильнее: %s, биом %d" % [str(k1), player.biome])
-		player.position = fs
-		if player._climate() != Vector2.ONE:
-			errs.append("в лесу климат не обычный")
-		player.position = ss
-		var k2 := player._climate()
-		if not player.cold or k2.x < 1.5:
-			errs.append("в снегах не холодно: %s" % str(k2))
+		# климат (0.18) считается по ощущаемой температуре: сразу выставляем её равной окружающей
+		var keep_wear: Array = player.wear.duplicate(true)
+		for wi in player.wear.size():
+			player.wear[wi] = null
+		var feel := func(p: Vector3) -> Vector2:
+			player.position = p
+			player.temp = player.env_temp()
+			return player._climate()
+		var k1: Vector2 = feel.call(ds)
+		if k1.y < Player.CLIMATE_DESERT_THIRST - 0.01 or player.biome != Terrain.B_DESERT:
+			errs.append("в пустыне днём жажда не сильнее: %s, биом %d, %.1f °C" % [str(k1), player.biome, player.temp])
+		if player.temp < Player.TEMP_HOT_BADGE:
+			errs.append("в пустыне днём не жарко: %.1f °C" % player.temp)
+		var kf: Vector2 = feel.call(fs)
+		if kf != Vector2.ONE:
+			errs.append("в лесу климат не обычный: %s, %.1f °C" % [str(kf), player.temp])
+		var k2: Vector2 = feel.call(ss)
+		if not player.cold or k2.x < 1.5 or player.temp >= Player.TEMP_FREEZE:
+			errs.append("в снегах не холодно: %s, %.1f °C" % [str(k2), player.temp])
+		var t_naked := player.temp
 		world.fires.append(ss + Vector3(2, 0, 0))
-		var k3 := player._climate()
+		var k3: Vector2 = feel.call(ss)
 		world.fires.pop_back()
 		if player.cold or k3 != Vector2.ONE:
-			errs.append("костёр не греет в снегах: %s" % str(k3))
+			errs.append("костёр не греет в снегах: %s, %.1f °C" % [str(k3), player.temp])
+		# одежда греет: куртка из шкур и шапка
+		player.wear[0] = Inv.new_stack("hide_hood", 1)
+		player.wear[1] = Inv.new_stack("hide_vest", 1)
+		player.wear[2] = Inv.new_stack("hide_pants", 1)
+		var t_dressed: float = player.env_temp()
+		_log("снега днём: без одежды %.1f °C, в шкурах %.1f °C, у костра %.1f °C" % [t_naked, t_dressed, player.temp])
+		if t_dressed < t_naked + 3.0:
+			errs.append("одежда не греет: %.1f → %.1f °C" % [t_naked, t_dressed])
+		for wi in player.wear.size():
+			player.wear[wi] = null
 		# голод в снегах за минуту растёт быстрее, чем в лесу
 		player.food = 100.0
+		player.temp = player.env_temp()
 		for i in 60:
 			player.position = ss
 			player.velocity = Vector3.ZERO
 			player.tick(1.0, false, false)
 		var lost_snow := 100.0 - player.food
+		if player.hp >= 99.0:
+			errs.append("мороз не ранит: здоровье %.1f" % player.hp)
+		player.hp = 100.0
 		player.food = 100.0
+		player.position = fs
+		player.temp = player.env_temp()
 		for i in 60:
 			player.position = fs
 			player.velocity = Vector3.ZERO
@@ -4686,6 +4894,10 @@ func _test_v17() -> bool:
 		_log("голод за минуту: в снегах %.2f, в лесу %.2f" % [lost_snow, lost_forest])
 		if lost_snow < lost_forest * 1.4:
 			errs.append("в снегах голод не сильнее")
+		for wi in player.wear.size():
+			player.wear[wi] = keep_wear[wi] if wi < keep_wear.size() else null
+		player.hp = 100.0
+		player.temp = 22.0
 		# сообщение о входе в биом
 		player.position = ds
 		player._climate()
@@ -4735,6 +4947,279 @@ func _test_v17() -> bool:
 	for e in errs:
 		_log("V17 ERR: " + str(e))
 	_log("v0.17: ошибок %d" % errs.size())
+	return errs.is_empty()
+
+## v0.18: стрелы-снаряды, тела с инвентарём, отравление и тошнота, температура, разделка, топливо и светильники, наполнение биомов
+func _test_v18() -> bool:
+	var errs: Array = []
+	if not player.alive:
+		player.alive = true
+	player.downed = false
+	player.hp = 100000.0
+	var keep_pos := player.position
+	var keep_hour := hour
+	hour = 23.0
+	sky.update(hour)
+	var T: Terrain = world.terrain
+	# ровное открытое место (без деревьев между игроком и целью)
+	var p0 := Vector3.INF
+	for t in 3000:
+		var a := randf() * TAU
+		var d := sqrt(randf()) * Terrain.ISLAND_RADIUS * 0.85
+		var x := cos(a) * d
+		var z := sin(a) * d
+		var hh := world.h(x, z)
+		if hh < 3.0 or T.slope(x, z) > 0.12 or T.slope(x + 12.0, z) > 0.15 or not world.near_monument(x, z, 25.0).is_empty():
+			continue
+		var e0 := Vector3(x, hh + 1.6, z)
+		var e1 := Vector3(x + 12.0, world.h(x + 12.0, z) + 1.2, z)
+		if absf(world.h(x + 12.0, z) - hh) > 1.0 or not line_of_sight(e0, e1) or not world.harvest_near(Vector3(x + 6.0, hh, z), 7.0).is_empty():
+			continue
+		p0 = Vector3(x, hh + 0.2, z)
+		break
+	if p0 == Vector3.INF:
+		errs.append("нет ровного места для проверки стрел")
+		p0 = keep_pos
+	player.position = p0
+	player.velocity = Vector3.ZERO
+	# 1. баллистика: стрела падает по дуге и смотрит по полёту
+	var from := p0 + Vector3(0, 45.0, 0)
+	var e: Dictionary = arrows.shoot(from, Vector3(0, 0, Arrows.SPEED), {"player": false, "auth": false})
+	await _sim(0.8)
+	var drop: float = from.y - (e["pos"] as Vector3).y
+	var nd: Node3D = e["node"]
+	var look: float = (-nd.basis.z).normalized().dot((e["vel"] as Vector3).normalized()) if is_instance_valid(nd) else 0.0
+	_log("стрела: за 0.8 с упала на %.2f м, пролетела %.1f м, направление %.3f" % [drop, (e["pos"] as Vector3).z - from.z, look])
+	if drop < 1.5 or drop > 3.2 or look < 0.97:
+		errs.append("стрела летит не по баллистике: падение %.2f м, направление %.3f" % [drop, look])
+	if arrows.flying.has(e):
+		arrows.flying.erase(e)
+		arrows._drop(e)
+	# 2. попадание в зомби: урон, стрела торчит в теле
+	var z := Zombie.new()
+	var zp := p0 + Vector3(12.0, 0, 0)
+	z.setup_zombie(self, Vector3(zp.x, world.h(zp.x, zp.z), zp.z), day)
+	z.y_offset = 0.0
+	z.collision_layer = 2
+	z.state = "hunt"
+	actors.append(z)
+	await get_tree().physics_frame
+	var zhp := z.hp
+	var eye := player.eye_pos()
+	var aim := z.chest_pos()
+	var st0 := arrows.stuck.size()
+	arrows.shoot(eye, Arrows.aim_vel(eye, aim, Arrows.SPEED), {"src": player, "dmg": 45.0, "player": true, "auth": true, "wid": "bow"})
+	arrows.shoot(z.chest_pos() + Vector3(0, 0, 4.0), Vector3(0, 0, -Arrows.NPC_SPEED), {"player": false, "auth": false})
+	await _sim(0.6)
+	var mine: Array = arrows.stuck.filter(func(x): return x["actor"] == z and bool(x["player"]))
+	var npcs: Array = arrows.stuck.filter(func(x): return x["actor"] == z and not bool(x["player"]))
+	_log("зомби: здоровье %.0f → %.0f, стрел в нём %d, торчит стрел игрока %d, NPC %d" % [zhp, z.hp, z.arrows_in, mine.size(), npcs.size()])
+	if z.hp >= zhp or z.arrows_in != 1 or mine.size() != 1:
+		errs.append("стрела игрока не попала или не осталась в зомби")
+	if npcs.size() != 1 or float(npcs[0]["t"]) <= 0.0 or float(npcs[0]["t"]) > Arrows.NPC_STUCK:
+		errs.append("стрела NPC в теле не исчезнет через 5 минут")
+	# 3. смерть: тело остаётся лежать, лут и стрела — в его инвентаре
+	damage_actor(z, 99999.0, player, Vector3.FORWARD)
+	var body: Dictionary = z.body_it
+	await _sim(3.0)
+	var gy := world.h(z.position.x, z.position.z)
+	if body.is_empty() or not world.interactables.has(body) or not z.corpse or not is_instance_valid(z):
+		errs.append("убитый зомби не оставил тело")
+	else:
+		var n_st: int = (body["items"] as Array).filter(func(x): return x != null).size()
+		_log("тело зомби: высота над землёй %.2f, стопок %d, стрел %d, «%s»" % [z.position.y - gy, n_st, Inv.count(body["items"], "arrow"), prompt_for(body)])
+		if z.position.y < gy - 0.5:
+			errs.append("тело проваливается под землю")
+		if Inv.count(body["items"], "arrow") != 1:
+			errs.append("стрелы игрока нет в инвентаре тела")
+		if actors.has(z):
+			errs.append("тело осталось в списке NPC")
+		# стрелы NPC пропадают через 5 минут, стрела игрока — нет
+		arrows.tick(Arrows.NPC_STUCK + 1.0)
+		var left_npc: int = arrows.stuck.filter(func(x): return x["actor"] == z and not bool(x["player"])).size()
+		if left_npc != 0 or Arrows.player_arrows_in(z).size() != 1:
+			errs.append("через 5 минут: стрел NPC %d (нужно 0), игрока %d (нужно 1)" % [left_npc, Arrows.player_arrows_in(z).size()])
+		# скриншот: тело со стрелой
+		player.position = z.position + Vector3(-2.2, 0.2, 0.6)
+		hour = 12.0
+		sky.update(hour)
+		_look_at(z.position + Vector3(0, 0.3, 0))
+		await _frames(10)
+		await _shot("18_body_arrow")
+		# забираем стрелу: торчащая исчезает
+		var ar0 := player.count("arrow")
+		Inv.remove(body["items"], "arrow", 1)
+		player.give("arrow", 1, true)
+		on_container_changed(body)
+		if Arrows.player_arrows_in(z).size() != 0 or player.count("arrow") != ar0 + 1:
+			errs.append("вынутая из тела стрела всё ещё торчит")
+		remove_interactable(body)
+		await _frames(2)
+		if is_instance_valid(z):
+			errs.append("убранное тело не удалено со сцены")
+	# 4. отравление и тошнота
+	player.hp = 100.0
+	player.food = 100.0
+	player.water = 100.0
+	player.cure_poison()
+	player.add_poison()
+	player.add_poison()
+	hud._update_effects(player)
+	var ptxt := hud.effect_text("poison")
+	if player.poison != 2 or not ptxt.begins_with("Отравление 2/3"):
+		errs.append("отравление не копится: стадия %d, плашка «%s»" % [player.poison, ptxt])
+	var f0 := player.food
+	player._tick_poison(10.0)
+	if player.food > f0 - 3.0 or player.hp >= 100.0:
+		errs.append("отравление не тратит сытость/здоровье: %.1f → %.1f, здоровье %.1f" % [f0, player.food, player.hp])
+	player.add_poison()
+	hud._update_effects(player)
+	if player.nausea_t <= 0.0 or player.poison != 0 or hud.effect_text("nausea") == "" or hud.effect_text("poison") != "":
+		errs.append("третья стадия не превратилась в тошноту")
+	var w0 := player.water
+	var fd0 := player.food
+	player.vomit_t = 0.0
+	player._tick_poison(0.1)
+	_log("тошнота: вода %.0f → %.0f, сытость %.0f → %.0f, приступ %.2f" % [w0, player.water, fd0, player.food, player.vomit_fx])
+	if player.water > w0 - 8.0 or player.food > fd0 - 6.0 or player.vomit_fx <= 0.0:
+		errs.append("рвота не отнимает воду и сытость")
+	player._apply_use(Items.ITEMS["herbs"])
+	if player.nausea_t > 0.0 or player.poison != 0:
+		errs.append("целебные травы не сняли тошноту")
+	# 5. температура: плашки и урон
+	var tcases := [[2.0, "Холод"], [-4.0, "Мороз"], [33.0, "Жара"], [20.0, ""]]
+	for c in tcases:
+		player.temp = float(c[0])
+		hud._update_effects(player)
+		var tt := hud.effect_text("temp")
+		if (c[1] == "" and tt != "") or (c[1] != "" and not tt.begins_with(String(c[1]))):
+			errs.append("плашка температуры при %.0f °C: «%s»" % [float(c[0]), tt])
+	player.hp = 100.0
+	player.temp = -8.0
+	player.temp_env = -8.0
+	player._tick_temp(5.0)
+	var hp_cold := player.hp
+	player.hp = 100.0
+	player.temp = 39.0
+	player.temp_env = 39.0
+	player._tick_temp(5.0)
+	var hp_hot := player.hp
+	player.hp = 100.0
+	player.temp = 20.0
+	player.temp_env = 20.0
+	player._tick_temp(5.0)
+	_log("температура: мороз −8 °C → здоровье %.1f, жара 39 °C → %.1f, 20 °C → %.1f" % [hp_cold, hp_hot, player.hp])
+	if hp_cold >= 99.0 or hp_hot >= 99.0 or player.hp < 100.0:
+		errs.append("холод/жара не ранят (или ранит нормальная температура)")
+	player.temp = 22.0
+	# 6. разделка рыбы: филе, целую рыбу пожарить нельзя
+	for i in player.main.size():
+		player.main[i] = null
+	var keep_belt: Array = player.belt.duplicate(true)
+	player.belt = Inv.make(keep_belt.size())
+	player.give("raw_fish", 2, true)
+	var fi := -1
+	for i in player.main.size():
+		if player.main[i] != null and String(player.main[i]["id"]) == "raw_fish":
+			fi = i
+	var no_cut := player.butcher_fish(player.main, fi)
+	player.give("rock", 1, true)
+	var cut := player.butcher_fish(player.main, fi)
+	_log("разделка рыбы: без ножа %s, булыжником %s; филе %d, рыбы осталось %d" % [str(no_cut), str(cut), player.count("fish_meat"), player.count("raw_fish")])
+	if no_cut or not cut or player.count("fish_meat") != 2 or player.count("raw_fish") != 1:
+		errs.append("разделка рыбы работает неверно")
+	if Crafting.COOK.has("raw_fish") or Crafting.SMELT.has("raw_fish") or not Crafting.COOK.has("fish_meat"):
+		errs.append("целую рыбу всё ещё можно пожарить")
+	# 7. топливо: смола → скипидар (печь), жир + скипидар → ламповое масло
+	if String(Crafting.SMELT.get("resin", "")) != "turpentine" or Crafting.COOK.has("resin"):
+		errs.append("смола не перегоняется в скипидар в печи")
+	var lo: Dictionary = Crafting.RECIPES.get("lamp_oil", {})
+	if lo.is_empty() or not (lo["cost"] as Dictionary).has("fat") or not (lo["cost"] as Dictionary).has("turpentine"):
+		errs.append("нет рецепта лампового масла из жира и скипидара")
+	if not Crafting.RECIPES.has("oil_lamp") or not Crafting.RECIPES.has("wall_lamp"):
+		errs.append("нет рецептов лампы и светильника")
+	# 8. лампа в руке: F, горит на масле, светит
+	player.give("oil_lamp", 1, true)
+	player.give("lamp_oil", 2, true)
+	player.set_weapon("oil_lamp")
+	player.flash_on = true
+	player.lamp_fuel = 0.0
+	player._tick_lamp(1.0)
+	var li: OmniLight3D = player.vm.item.get_node_or_null("Light") as OmniLight3D if player.vm.item != null else null
+	_log("лампа: в руках %s, горит %s, масла %d, запас %.0f с, свет %s" % [player.weapon, str(player.lamp_lit()), player.count("lamp_oil"), player.lamp_fuel, str(li != null and li.visible)])
+	if player.weapon != "oil_lamp" or not player.lamp_lit() or player.count("lamp_oil") != 1 or li == null or not li.visible:
+		errs.append("масляная лампа не горит в руках")
+	var warm_on := player.env_temp()
+	player.flash_on = false
+	player._tick_lamp(1.0)
+	var warm_off := player.env_temp()
+	if li != null and li.visible:
+		errs.append("погашенная лампа светит")
+	if warm_on <= warm_off and warm_off < 30.0:
+		errs.append("горящая лампа не греет: %.1f / %.1f °C" % [warm_on, warm_off])
+	player.flash_on = true
+	player.set_weapon("fists")
+	player.belt = keep_belt
+	player.changed()
+	# 9. настенный светильник: только на стену, горит на масле, гаснет без него, не греет
+	var ws: Dictionary = player._wall_spot("wall_lamp", {"position": p0 + Vector3(0, 1.8, 0), "normal": Vector3(1, 0, 0), "collider": null}, 0.0)
+	var fs: Dictionary = player._wall_spot("wall_lamp", {"position": p0, "normal": Vector3.UP, "collider": null}, 0.0)
+	if not bool(ws["ok"]) or absf(float(ws["rot"]) - PI / 2.0) > 0.01 or bool(fs["ok"]):
+		errs.append("светильник: на стену %s (поворот %.2f), на пол %s" % [str(ws["ok"]), float(ws["rot"]), str(fs["ok"])])
+	var wl := spawn_deploy_local("wall_lamp", p0 + Vector3(0, 1.8, 0), PI / 2.0)
+	var nf := world.fires.size()
+	set_furnace_lit(wl, true)
+	if wl["lit"]:
+		errs.append("светильник горит без масла")
+	Inv.add(wl["items"], "lamp_oil", 2)
+	set_furnace_lit(wl, true)
+	_tick_crafting(0.5)
+	var glow: Node3D = (wl["model"] as Node3D).get_node_or_null("Glow")
+	_log("светильник: горит %s, масла %d, огней-костров %d → %d, «%s»" % [str(wl["lit"]), Inv.count(wl["items"], "lamp_oil"), nf, world.fires.size(), prompt_for(wl)])
+	if not wl["lit"] or glow == null or not glow.visible or Inv.count(wl["items"], "lamp_oil") != 1 or world.fires.size() != nf:
+		errs.append("светильник не зажигается на масле (или считается костром)")
+	hour = 22.0
+	sky.update(hour)
+	player.position = p0 + Vector3(4.0, 0.2, 1.5)
+	_look_at(p0 + Vector3(0, 1.6, 0))
+	await _frames(10)
+	await _shot("18_wall_lamp")
+	_tick_crafting(Deploy.LAMP_BURN)
+	_tick_crafting(Deploy.LAMP_BURN)
+	if wl["lit"] or Inv.count(wl["items"], "lamp_oil") != 0:
+		errs.append("светильник не гаснет, когда кончилось масло")
+	remove_deploy(wl)
+	# 10. наполнение биомов: у каждого биома свои находки
+	var finds: Dictionary = world.veg_counts.get("finds", {})
+	var want := {"banana": [Terrain.B_JUNGLE], "cactus_fruit": [Terrain.B_DESERT], "pine_nuts": [Terrain.B_SNOW],
+		"herbs": [Terrain.B_JUNGLE, Terrain.B_MOUNT, Terrain.B_PLAINS], "resin": [Terrain.B_FOREST, Terrain.B_MOUNT, Terrain.B_SNOW], "driftwood": [Terrain.B_BEACH]}
+	var wrong := 0
+	for it in world.interactables:
+		var k := String(it.get("kind", ""))
+		if String(it.get("type", "")) == "collect" and want.has(k):
+			var pp: Vector3 = it["pos"]
+			if not (want[k] as Array).has(T.biome(pp.x, pp.z)):
+				wrong += 1
+	_log("находки биомов: %s, не на своём месте %d" % [str(finds), wrong])
+	for k in want:
+		if int(finds.get(k, 0)) < 15:
+			errs.append("мало находок «%s»: %d" % [k, int(finds.get(k, 0))])
+	if wrong > 0:
+		errs.append("находки не в своём биоме: %d" % wrong)
+	# уборка
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	hour = keep_hour
+	sky.update(hour)
+	player.hp = 100000.0
+	player.food = 100.0
+	player.water = 100.0
+	player.cure_poison()
+	player.temp = 22.0
+	hud._update_effects(player)
+	for er in errs:
+		_log("V18 ERR: " + str(er))
+	_log("v0.18: ошибок %d" % errs.size())
 	return errs.is_empty()
 
 ## v0.16: задания жителей, репутация, стражник-компаньон
@@ -5493,14 +5978,16 @@ func _net_test_client() -> void:
 	_nt_check(target != null, "есть NPC для проверки урона")
 	if target != null:
 		var tid := target.id
-		var bags0 := world.interactables.filter(func(it): return it.get("kind", "") == "bag").size()
+		var bags0 := world.interactables.filter(func(it): return it.get("kind", "") == "body").size()
 		damage_actor(target, 5000.0, player, Vector3.FORWARD)
 		await get_tree().create_timer(1.5).timeout
 		var alive_h: Variant = await _nt_ask("actor_alive", tid)
 		_nt_check(alive_h == false, "NPC %s убит у хозяина" % target.kind)
 		_nt_check(not target.alive, "и у клиента лежит мёртвым")
-		var bags1 := world.interactables.filter(func(it): return it.get("kind", "") == "bag").size()
-		_nt("сумок до/после: %d/%d" % [bags0, bags1])
+		var bags1 := world.interactables.filter(func(it): return it.get("kind", "") == "body").size()
+		_nt("тел до/после: %d/%d" % [bags0, bags1])
+		# 0.18: вместо сумки — тело с инвентарём, привязанное к нашей кукле этого NPC
+		_nt_check(bags1 > bags0 and is_instance_valid(target) and not target.body_it.is_empty(), "тело NPC с инвентарём пришло клиенту")
 	# ящик
 	var cont: Dictionary = {}
 	for it in world.interactables:
@@ -5614,9 +6101,9 @@ func _net_test_client() -> void:
 	await get_tree().create_timer(2.0).timeout
 	var bag: Dictionary = {}
 	for it in world.interactables:
-		if String(it.get("name", "")) == "Рюкзак: Гость":
+		if String(it.get("name", "")) == "Тело: Гость" and String(it.get("kind", "")) == "corpse":
 			bag = it
-	_nt_check(not bag.is_empty() and Inv.count(bag["items"], "pistol") == 1, "рюкзак с вещами на месте гибели")
+	_nt_check(not bag.is_empty() and Inv.count(bag["items"], "pistol") == 1, "тело с вещами на месте гибели")
 	_nt_check(player.count("pistol") == 0 and hud.panel == "death", "после гибели вещей нет, экран смерти")
 	respawn_net()
 	await get_tree().create_timer(0.5).timeout
@@ -5978,8 +6465,11 @@ func _test_npc_v7() -> bool:
 	await _sim(1.5)
 	if player.count("arrow") >= arrows0:
 		errs.append("лук не зарядился стрелой: %d -> %d" % [arrows0, player.count("arrow")])
+	var fl0 := arrows.flying.size()
+	var st0 := arrows.stuck.size()
 	player_shoot(Items.WEAPONS["bow"], "bow")
-	if fx.arrows.is_empty():
+	# 0.18: стрела — снаряд (летит или уже воткнулась, если цель вплотную)
+	if arrows.flying.size() <= fl0 and arrows.stuck.size() <= st0:
 		errs.append("выстрел из лука без стрелы в полёте")
 	var ok := errs.is_empty()
 	for e in errs:
@@ -6126,10 +6616,24 @@ func _test_animals() -> bool:
 		var it: Dictionary = world.interactables[i]
 		if String(it.get("name", "")).begins_with("Туша"):
 			carcass = it
-	if carcass.is_empty() or Inv.count(carcass["items"], "raw_meat") < 5 or Inv.count(carcass["items"], "hide") < 2:
-		errs.append("с кабана не выпала туша с мясом и шкурой")
+	# 0.18: туша остаётся лежать, её надо разделать режущим инструментом — тогда в ней мясо, шкура и жир
+	if carcass.is_empty() or String(carcass.get("butcher", "")) != "boar" or carcass.get("node") != boar:
+		errs.append("с кабана не осталась туша для разделки: %s" % str(carcass.get("name", "нет")))
 	else:
-		_log("туша кабана: мясо %d, шкуры %d" % [Inv.count(carcass["items"], "raw_meat"), Inv.count(carcass["items"], "hide")])
+		var keep_belt: Array = player.belt.duplicate(true)
+		player.main = Inv.make(24)
+		player.belt = Inv.make(keep_belt.size())
+		var no_tool := butcher_body(carcass)
+		player.give("machete", 1, true)
+		var ok_b := butcher_body(carcass)
+		_log("туша кабана: без ножа %s, мачете %s; мясо %d, шкуры %d, жир %d" % [str(no_tool), str(ok_b), Inv.count(carcass["items"], "raw_meat"), Inv.count(carcass["items"], "hide"), Inv.count(carcass["items"], "fat")])
+		if no_tool or not ok_b or Inv.count(carcass["items"], "raw_meat") < 5 or Inv.count(carcass["items"], "hide") < 2 or Inv.count(carcass["items"], "fat") < 3:
+			errs.append("разделка туши кабана не дала мясо, шкуру и жир")
+		player.belt = keep_belt
+		player.changed()
+		await _sim(2.5)
+		if not is_instance_valid(boar) or not boar.corpse or boar.position.y < world.h(boar.position.x, boar.position.z) - 0.6 or not world.interactables.has(carcass):
+			errs.append("туша кабана не лежит на земле (провалилась или исчезла)")
 	if int(stats.get("animals", 0)) != an0 + 1:
 		errs.append("убийство зверя не засчитано")
 	# крафт из шкур
@@ -6185,17 +6689,29 @@ func _test_animals() -> bool:
 		if Inv.count(fire["items"], "cooked_meat") != 2 or Inv.count(fire["items"], "metal_ore") != 2:
 			errs.append("костёр жарит неправильно")
 		Inv.remove(fire["items"], "metal_ore", 2)
+		# 0.18: целую рыбу на костре не пожарить — только филе после разделки
 		Inv.add(fire["items"], "raw_fish", 1)
+		Inv.add(fire["items"], "fish_meat", 1)
+		for i in 4:
+			_tick_crafting(0.5)
+		if Inv.count(fire["items"], "raw_fish") != 1 or Inv.count(fire["items"], "fish_meat") != 0 or Inv.count(fire["items"], "fish") != 1:
+			errs.append("костёр: целая рыба жарится или филе не жарится (рыба %d, филе %d, жареной %d)" % [Inv.count(fire["items"], "raw_fish"), Inv.count(fire["items"], "fish_meat"), Inv.count(fire["items"], "fish")])
 	# еда: сырое мясо вредит, жареное лечит
 	player.hp = 50.0
 	player.give("raw_meat", 1, true)
 	player.give("cooked_meat", 1, true)
 	var f0 := player.food
-	player._apply_use(Items.ITEMS["raw_meat"])
+	# 0.18: от сырого — отравление (с большой вероятностью), жареное просто лечит
+	player.cure_poison()
+	var tries := 0
+	while player.poison == 0 and tries < 8:
+		player._apply_use(Items.ITEMS["raw_meat"])
+		tries += 1
 	var hp_raw := player.hp
+	player.cure_poison()
 	player._apply_use(Items.ITEMS["cooked_meat"])
-	_log("еда: сырое мясо → здоровье %.0f, жареное → %.0f, сытость %.0f → %.0f" % [hp_raw, player.hp, f0, player.food])
-	if hp_raw >= 50.0 or player.hp <= hp_raw:
+	_log("еда: сырое мясо → отравление с %d-й попытки, жареное → здоровье %.0f → %.0f, сытость %.0f → %.0f" % [tries, hp_raw, player.hp, f0, player.food])
+	if tries >= 8 or player.hp <= hp_raw or player.poison != 0:
 		errs.append("сырое/жареное мясо действует неверно")
 	player.hp = 100.0
 	# волки: стая нападает, но боится горящего костра
@@ -6701,7 +7217,7 @@ func _test_beds(errs: Array, p0: Vector3) -> void:
 		errs.append("после возрождения: дерево %d, булыжник %d" % [player.count("wood"), player.count("rock")])
 	var dropped: Dictionary = {}
 	for it in world.interactables:
-		if String(it.get("kind", "")) == "bag" and (it["pos"] as Vector3).distance_to(death_pos) < 3.0:
+		if String(it.get("kind", "")) == "corpse" and (it["pos"] as Vector3).distance_to(death_pos) < 3.0:
 			dropped = it
 	if dropped.is_empty() or Inv.count(dropped["items"], "wood") < 77 or world.interactables.size() != n_int + 1:
 		errs.append("рюкзак с вещами на месте гибели не появился")
@@ -7113,6 +7629,12 @@ func _run_autotest() -> void:
 		_log("V17 FAIL")
 		await _frames(2)
 		get_tree().quit(19)
+		return
+	var v18_ok: bool = await _test_v18()
+	if not v18_ok:
+		_log("V18 FAIL")
+		await _frames(2)
+		get_tree().quit(20)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

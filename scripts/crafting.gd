@@ -38,6 +38,8 @@ const RECIPES := {
 	"fishing_rod": {"cat": "tools", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 60, "cloth": 15}},
 	"quiver": {"cat": "weapons", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"hide": 6, "rope": 1}},
 	"hide_vest": {"cat": "clothing", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"hide": 10, "cloth": 5}},
+	"hide_hood": {"cat": "clothing", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"hide": 5, "cloth": 3}},
+	"hide_pants": {"cat": "clothing", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"hide": 8, "cloth": 5}},
 	"campfire": {"cat": "deploy", "out": 1, "time": 4.0, "wb": 0, "bp": 0, "cost": {"wood": 80, "stones": 20}},
 	"bandage": {"cat": "medical", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"cloth": 4}},
 	"medkit": {"cat": "medical", "out": 1, "time": 10.0, "wb": 1, "bp": 40, "cost": {"bandage": 3, "cloth": 10}},
@@ -58,6 +60,10 @@ const RECIPES := {
 	"workbench1": {"cat": "deploy", "out": 1, "time": 15.0, "wb": 0, "bp": 0, "cost": {"wood": 200, "stones": 100, "scrap": 30}},
 	"workbench2": {"cat": "deploy", "out": 1, "time": 30.0, "wb": 1, "bp": 0, "cost": {"metal_frag": 250, "wood": 200, "scrap": 150}},
 	"rope": {"cat": "resources", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"cloth": 10}},
+	# ламповое масло (0.18): жир с разделки + скипидар, перегнанный в печи из смолы хвойных
+	"lamp_oil": {"cat": "resources", "out": 3, "time": 4.0, "wb": 0, "bp": 0, "cost": {"fat": 2, "turpentine": 1}},
+	"oil_lamp": {"cat": "tools", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"metal_frag": 30, "cloth": 4, "lamp_oil": 1}},
+	"wall_lamp": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"metal_frag": 25, "wood": 30, "cloth": 2}},
 	"gunpowder": {"cat": "resources", "out": 10, "time": 5.0, "wb": 1, "bp": 25, "cost": {"charcoal": 10, "sulfur": 10}},
 	"gears": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 40, "cost": {"metal_frag": 30, "scrap": 5}},
 	"spring": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 50, "cost": {"metal_frag": 45}},
@@ -127,9 +133,10 @@ static func tech_unlock(p, level: int, rid: String, wb: int) -> bool:
 	return true
 
 ## Что получается в печи из чего
-const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur", "raw_fish": "fish", "raw_meat": "cooked_meat"}
+## Целая рыба не жарится (0.18): её сначала разделывают на филе. Смола перегоняется в скипидар
+const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur", "fish_meat": "fish", "raw_meat": "cooked_meat", "resin": "turpentine"}
 ## Что можно жарить на костре (руду костёр не плавит)
-const COOK := {"raw_fish": "fish", "raw_meat": "cooked_meat"}
+const COOK := {"fish_meat": "fish", "raw_meat": "cooked_meat"}
 
 static func list(cat: String) -> Array:
 	var out: Array = []

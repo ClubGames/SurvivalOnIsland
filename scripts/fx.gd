@@ -66,11 +66,7 @@ var tracers: Array = []
 var tracer_mesh: ImmediateMesh
 var flash_light: OmniLight3D
 var flash_t := 0.0
-# стрелы: [узел, откуда, куда, время полёта, прошло, воткнуть в конце]
-const ARROW_SPEED := 55.0
-const ARROW_CAP := 40
-var arrows: Array = []
-var arrow_free: Array = []
+var game    # Main: стрелы летят в game.arrows
 
 func _ready() -> void:
 	lit = Pool.new(_make_mm(false))
@@ -161,87 +157,20 @@ func impact(p: Vector3, c: Color = Color(0.5, 0.45, 0.38), n: int = 6) -> void:
 func tracer(a: Vector3, b: Vector3) -> void:
 	tracers.append([a, b, 0.07])
 
-## Летящая стрела; stick — воткнуть в конце полёта (промах в землю/стену), иначе исчезает
-func arrow(a: Vector3, b: Vector3, stick: bool = false) -> void:
-	var n: Node3D
-	if not arrow_free.is_empty():
-		n = arrow_free.pop_back()
-	elif arrows.size() < ARROW_CAP:
-		n = _make_arrow()
-	else:
-		var old: Array = arrows.pop_front()
-		n = old[0]
-	n.visible = true
-	var dur := maxf(0.05, a.distance_to(b) / ARROW_SPEED)
-	arrows.append([n, a, b, dur, 0.0, stick])
-	_place_arrow(n, a, b, 0.0, dur)
+## Стрела для вида (у клиентов — от NPC и других игроков): летит по баллистике в Arrows, урон не считает
+func arrow(from: Vector3, vel: Vector3, by_player: bool = false, src: Object = null) -> void:
+	if game != null and game.arrows != null:
+		game.arrows.shoot(from, vel, {"player": by_player, "auth": false, "src": src})
 
-func _make_arrow() -> Node3D:
-	var n := Node3D.new()
-	var shaft := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.008
-	cm.bottom_radius = 0.008
-	cm.height = 0.72
-	cm.radial_segments = 5
-	cm.rings = 1
-	shaft.mesh = cm
-	shaft.rotation.x = PI / 2.0
-	shaft.material_override = Tex.color_mat(Color(0.55, 0.4, 0.25))
-	n.add_child(shaft)
-	var tip := MeshInstance3D.new()
-	var tm := CylinderMesh.new()
-	tm.top_radius = 0.0
-	tm.bottom_radius = 0.02
-	tm.height = 0.07
-	tm.radial_segments = 4
-	tm.rings = 1
-	tip.mesh = tm
-	tip.rotation.x = -PI / 2.0
-	tip.position.z = -0.39
-	tip.material_override = Tex.color_mat(Color(0.35, 0.35, 0.37))
-	n.add_child(tip)
-	for k in 2:
-		var f := MeshInstance3D.new()
-		var fb := BoxMesh.new()
-		fb.size = Vector3(0.05, 0.002, 0.11) if k == 0 else Vector3(0.002, 0.05, 0.11)
-		f.mesh = fb
-		f.position.z = 0.3
-		f.material_override = Tex.color_mat(Color(0.92, 0.9, 0.85))
-		n.add_child(f)
-	for c in n.get_children():
-		(c as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(n)
-	return n
-
-func _place_arrow(n: Node3D, a: Vector3, b: Vector3, t: float, dur: float) -> void:
-	var k := clampf(t / dur, 0.0, 1.0)
-	var d := a.distance_to(b)
-	# лёгкая дуга полёта
-	var arc := Vector3(0, sin(k * PI) * d * 0.03, 0)
-	var p := a.lerp(b, k) + arc
-	var dir := (b - a).normalized() + Vector3(0, cos(k * PI) * 0.06, 0)
-	n.position = p
-	if dir.length() > 0.001 and absf(dir.normalized().y) < 0.999:
-		n.basis = Basis.looking_at(dir.normalized(), Vector3.UP)
+## Рвота: брызги под ноги
+func vomit(p: Vector3, dir: Vector3) -> void:
+	for i in 14:
+		var v := dir * randf_range(1.2, 2.6) + rv(0.6) + Vector3(0, -0.4, 0)
+		lit.add(p + rv(0.05), v, randf_range(0.5, 0.9), randf_range(0.03, 0.07), 9.8, Color(0.55, 0.5, 0.2).darkened(randf() * 0.3))
 
 func _process(dt: float) -> void:
 	lit.update(dt)
 	glow.update(dt)
-	var ai := arrows.size() - 1
-	while ai >= 0:
-		var e: Array = arrows[ai]
-		e[4] = float(e[4]) + dt
-		var dur := float(e[3])
-		if float(e[4]) < dur:
-			_place_arrow(e[0], e[1], e[2], e[4], dur)
-		elif e[5] and float(e[4]) < dur + 6.0:
-			pass    # торчит из земли
-		else:
-			(e[0] as Node3D).visible = false
-			arrow_free.append(e[0])
-			arrows.remove_at(ai)
-		ai -= 1
 	if flash_t > 0.0:
 		flash_t -= dt
 		if flash_t <= 0.0:

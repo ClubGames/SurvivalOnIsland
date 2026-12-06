@@ -65,7 +65,17 @@ var melee_t := -1.0
 var auto_reload_t := -1.0
 var fire_latch := false
 var biome := -1        # биом под ногами (Terrain.B_*)
-var cold := false      # в снегах без огня рядом
+var cold := false      # холодно: ощущаемая температура не выше TEMP_COLD_BADGE
+# --- температура и состояния (0.18) ---
+var temp := 22.0               # ощущаемая температура, °C (тянется к окружающей)
+var temp_env := 22.0           # температура окружения с учётом одежды и огня
+var poison := 0                # стадии отравления (1–2); третья превращается в тошноту
+var poison_t := 0.0            # сколько ещё длится отравление
+var nausea_t := 0.0            # сколько ещё длится тошнота
+var vomit_t := 0.0             # до следующего приступа
+var vomit_fx := 0.0            # приступ: камера качается сильнее
+var lamp_fuel := 0.0           # секунд горения залитой в лампу порции масла
+var _lamp_warned := false
 var hurt_t := 0.0
 var eye_h := EYE
 var was_on_floor := true
@@ -80,11 +90,25 @@ const CLIMATE_DESERT_THIRST := 1.8
 const CLIMATE_COLD_DAY := 1.7
 const CLIMATE_COLD_NIGHT := 2.3
 const WARM_R := 9.0         # костёр греет в этом радиусе
+## Температура (0.18): урон ниже TEMP_FREEZE и выше TEMP_HEAT, плашка — от TEMP_COLD_BADGE и TEMP_HOT_BADGE
+const TEMP_FREEZE := 0.0
+const TEMP_HEAT := 35.0
+const TEMP_COLD_BADGE := 5.0
+const TEMP_HOT_BADGE := 30.0
+## Температура биомов, °C: [днём, ночью]
+const BIOME_TEMP := {Terrain.B_BEACH: [27.0, 19.0], Terrain.B_JUNGLE: [31.0, 23.0], Terrain.B_FOREST: [17.0, 8.0],
+	Terrain.B_PLAINS: [22.0, 11.0], Terrain.B_MOUNT: [9.0, 0.0], Terrain.B_DESERT: [40.0, 8.0], Terrain.B_SNOW: [-5.0, -15.0]}
+const FIRE_HEAT := 24.0       # вплотную к костру или печи — настолько теплее
+const POISON_TIME := 70.0     # отравление длится (новая порция сырого продлевает)
+const POISON_MAX := 3         # на третьей стадии отравление сменяется тошнотой
+const NAUSEA_TIME := 45.0
+const LAMP_BURN := 120.0      # секунд горения лампы на одну порцию масла
 var shore_d := 0.0           # примерное расстояние до суши
 var shore_t := 0.0
 var sea_warn_t := 0.0
 var last_shore := Vector3.ZERO   # последняя точка на суше — сюда выбросит вещи утонувшего
 var death_cause := ""
+var sea_death := false     # утащили акулы: тело и вещи выбросит на берег
 # ранение: вместо гибели игрок падает и истекает кровью — его может поднять товарищ,
 # он может подняться сам аптечкой или «вторым дыханием» (убить врага, лёжа на земле)
 const EYE_DOWN := 0.5
@@ -320,6 +344,136 @@ func _apply_use(it: Dictionary) -> void:
 		water = minf(100.0, water + u["water"])
 		game.sfx.play("eat")
 	game.hud.message("Использовано: %s" % it["name"], "info")
+	if bool(u.get("cure", false)) and (poison > 0 or nausea_t > 0.0):
+		cure_poison()
+		game.hud.message("Травы сняли отравление", "good")
+	elif randf() < float(it.get("raw", 0.0)):
+		add_poison()
+
+## Ещё одна порция сырого: отравление (не сильнее, но дольше), на третьей стадии — тошнота
+func add_poison() -> void:
+	if nausea_t > 0.0:
+		nausea_t = maxf(nausea_t, NAUSEA_TIME * 0.6)
+		game.hud.message("Вас снова мутит от сырого", "warn")
+		return
+	poison += 1
+	poison_t = POISON_TIME
+	if poison >= POISON_MAX:
+		poison = 0
+		poison_t = 0.0
+		nausea_t = NAUSEA_TIME
+		vomit_t = 2.5
+		game.hud.message("Отравление переросло в тошноту — вас выворачивает. Помогут целебные травы", "warn")
+	elif poison == 1:
+		game.hud.message("Вы отравились сырой едой: голод растёт быстрее. Пожарьте еду на костре", "warn")
+	else:
+		game.hud.message("Отравление не проходит (%d/%d) — ещё порция сырого, и начнётся тошнота" % [poison, POISON_MAX], "warn")
+
+func cure_poison() -> void:
+	poison = 0
+	poison_t = 0.0
+	nausea_t = 0.0
+	vomit_fx = 0.0
+
+## Отравление и тошнота: голод (и при рвоте — вода и здоровье). true — игрок погиб
+func _tick_poison(dt: float) -> bool:
+	if poison > 0:
+		poison_t -= dt
+		food = maxf(0.0, food - dt * 0.45)
+		hp -= dt * 0.06
+		if poison_t <= 0.0:
+			poison = 0
+			game.hud.message("Отравление прошло", "good")
+	if nausea_t > 0.0:
+		nausea_t -= dt
+		vomit_t -= dt
+		if vomit_t <= 0.0:
+			vomit_t = randf_range(7.0, 11.0)
+			vomit_fx = 1.0
+			food = maxf(0.0, food - 7.0)
+			water = maxf(0.0, water - 9.0)
+			hp -= 3.0
+			hurt_t = 0.4
+			game.sfx.play("hurt", 0.5)
+			game.fx.vomit(eye_pos() + forward() * 0.4 + Vector3(0, -0.25, 0), forward())
+		if nausea_t <= 0.0:
+			nausea_t = 0.0
+			game.hud.message("Тошнота прошла", "good")
+	vomit_fx = maxf(0.0, vomit_fx - dt * 0.7)
+	if hp <= 0.0:
+		death_cause = "Отравление"
+		_die()
+		return true
+	return false
+
+## Тепло одежды: сумма по надетому
+func clothing_warmth() -> float:
+	var w := 0.0
+	for s in wear:
+		if s != null:
+			w += float(Items.ITEMS.get(String(s["id"]), {}).get("warm", 0.0))
+	return w
+
+## Температура окружения у игрока, °C: биом, время суток, высота, вода, одежда, огонь рядом и в руках
+func env_temp() -> float:
+	var g = game
+	biome = g.world.terrain.biome(position.x, position.z)
+	var bt: Array = BIOME_TEMP.get(biome, [20.0, 12.0])
+	var dl: float = clampf(float(g.sky.daylight), 0.0, 1.0)
+	var t: float = lerpf(float(bt[1]), float(bt[0]), dl)
+	# высоко в горах холоднее: −0,15 °C на метр выше 25 м
+	t -= maxf(0.0, position.y - 25.0) * 0.15
+	if swimming:
+		t -= 6.0
+	# одежда греет в холоде и немного перегревает в жару
+	var w := clothing_warmth()
+	t += w if t < 22.0 else w * 0.3
+	# костёр и печь: чем ближе, тем теплее
+	var heat := 0.0
+	for f in g.world.fires:
+		var d := (f as Vector3).distance_to(position)
+		if d < WARM_R:
+			heat = maxf(heat, FIRE_HEAT * pow(1.0 - d / WARM_R, 0.6))
+	if weapon == "torch":
+		heat = maxf(heat, 6.0)
+	elif weapon == "oil_lamp" and lamp_lit():
+		heat = maxf(heat, 3.0)
+	# в жару огонь не спасает, но и не нужен: тепло от огня добавляется только до 30 °C
+	if heat > 0.0 and t < 30.0:
+		t = minf(30.0, t + heat)
+	return t
+
+## Климат: множители голода (x) и жажды (y) по ощущаемой температуре. Холод — голод, жара — жажда
+func _climate() -> Vector2:
+	temp_env = env_temp()
+	cold = temp <= TEMP_COLD_BADGE
+	var k := Vector2.ONE
+	if temp <= TEMP_FREEZE:
+		k.x = CLIMATE_COLD_NIGHT
+	elif temp <= TEMP_COLD_BADGE:
+		k.x = CLIMATE_COLD_DAY
+	if temp >= TEMP_HEAT:
+		k.y = CLIMATE_DESERT_THIRST * 1.25
+	elif temp >= TEMP_HOT_BADGE:
+		k.y = CLIMATE_DESERT_THIRST
+	return k
+
+## Урон от холода и жары. true — игрок погиб
+func _tick_temp(dt: float) -> bool:
+	temp = move_toward(temp, temp_env, dt * (0.9 if absf(temp - temp_env) > 12.0 else 0.5))
+	var dmg := 0.0
+	if temp < TEMP_FREEZE:
+		dmg = 0.3 + (TEMP_FREEZE - temp) * 0.04
+	elif temp > TEMP_HEAT:
+		dmg = 0.25 + (temp - TEMP_HEAT) * 0.05
+	if dmg <= 0.0:
+		return false
+	hp -= dt * dmg
+	if hp <= 0.0:
+		death_cause = "Замёрз насмерть" if temp < TEMP_FREEZE else "Тепловой удар"
+		_die()
+		return true
+	return false
 
 func use_item(id: String) -> bool:
 	if not Items.ITEMS.has(id):
@@ -353,14 +507,15 @@ func quick_heal() -> void:
 	game.hud.message("Нет бинтов и аптечек", "warn")
 
 func quick_eat() -> void:
-	for id in ["cooked_meat", "fish", "canned", "coconut", "mushroom", "berries"]:
+	# только безопасная еда: сырое быстрая еда не трогает (отравление)
+	for id in ["cooked_meat", "fish", "canned", "banana", "pine_nuts", "coconut", "cactus_fruit", "mushroom", "berries"]:
 		if count(id) > 0:
 			use_item(id)
 			return
 	game.hud.message("Нет еды", "warn")
 
 func quick_drink() -> void:
-	for id in ["water", "coconut", "berries"]:
+	for id in ["water", "coconut", "cactus_fruit", "berries"]:
 		if count(id) > 0:
 			use_item(id)
 			return
@@ -649,6 +804,7 @@ func _sea_check(dt: float, ground: float) -> bool:
 	sea_warn_t -= dt
 	if shore_d >= SEA_KILL:
 		death_cause = "Вас утащили акулы: нельзя заплывать далеко от острова"
+		sea_death = true
 		last_attacker = "акулы"
 		game.fx.blood(position + Vector3(0, 0.3, 0), Vector3.UP, 24)
 		game.hud.message(death_cause, "warn")
@@ -662,7 +818,7 @@ func _sea_check(dt: float, ground: float) -> bool:
 
 ## Где оставить вещи погибшего: утонувших выбрасывает на берег
 func drop_pos() -> Vector3:
-	if death_cause != "" and last_shore != Vector3.ZERO:
+	if sea_death and last_shore != Vector3.ZERO:
 		return last_shore
 	return position
 
@@ -681,19 +837,6 @@ func reload() -> void:
 		reloading *= 0.5      # колчан: стрела под рукой — накладываем вдвое быстрее
 	reload_total = reloading
 	game.sfx.reload_sound(weapon)
-
-## Климат биома: множители голода (x) и жажды (y).
-## Пустыня днём сушит, в снегах без огня рядом холодно — голод сильнее (ночью ещё сильнее)
-func _climate() -> Vector2:
-	var g = game
-	biome = g.world.terrain.biome(position.x, position.z)
-	cold = false
-	if biome == Terrain.B_DESERT and g.sky.daylight > 0.5:
-		return Vector2(1.0, CLIMATE_DESERT_THIRST)
-	if biome == Terrain.B_SNOW and not warm():
-		cold = true
-		return Vector2(CLIMATE_COLD_DAY if g.sky.daylight > 0.5 else CLIMATE_COLD_NIGHT, 1.0)
-	return Vector2.ONE
 
 ## Греет ли что-нибудь: факел в руке или костёр/печь рядом
 func warm() -> bool:
@@ -717,6 +860,10 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	var ck := _climate()
 	food = maxf(0.0, food - dt * 100.0 / 1300.0 * ck.x)
 	water = maxf(0.0, water - dt * 100.0 / 950.0 * ck.y)
+	if not downed:
+		if _tick_poison(dt) or _tick_temp(dt):
+			return
+	_tick_lamp(dt)
 	if downs_t > 0.0:
 		downs_t -= dt
 		if downs_t <= 0.0:
@@ -729,7 +876,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		if hp <= 0.0:
 			_die()
 			return
-	elif food > 50.0 and water > 50.0 and hp < 100.0:
+	elif food > 50.0 and water > 50.0 and hp < 100.0 and poison == 0 and nausea_t <= 0.0 and temp >= TEMP_FREEZE and temp <= TEMP_HEAT:
 		hp = minf(100.0, hp + dt * 0.35)
 	hurt_t = maxf(0.0, hurt_t - dt)
 
@@ -837,7 +984,12 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	# камера
 	eye_h = lerpf(eye_h, EYE_DOWN if downed else (EYE_CROUCH if crouching else EYE), minf(1.0, dt * (4.0 if downed else 10.0)))
 	camera.position.y = eye_h + (sin(bob * 2.0) * 0.04 if is_on_floor() and moving else 0.0)
-	camera.rotation = Vector3(pitch + recoil * 0.05, 0, (0.18 + sin(bob * 0.7) * 0.04) if downed else 0.0)
+	var roll := (0.18 + sin(bob * 0.7) * 0.04) if downed else 0.0
+	if nausea_t > 0.0 and not downed:
+		# тошнота: мир плывёт — камера медленно качается, при рвоте сильнее
+		var tm := Time.get_ticks_msec() / 1000.0
+		roll += sin(tm * 0.9) * 0.045 + sin(tm * 2.3) * 0.015 + sin(tm * 6.0) * 0.06 * vomit_fx
+	camera.rotation = Vector3(pitch + recoil * 0.05 + vomit_fx * 0.25, 0, roll)
 
 	# --- оружие ---
 	cool -= dt
@@ -951,6 +1103,60 @@ func can_flash() -> bool:
 
 func light_on() -> bool:
 	return flash_on and alive and can_flash()
+
+## Масляная лампа в руках горит (F), пока есть масло
+func lamp_lit() -> bool:
+	return weapon == "oil_lamp" and flash_on and alive and lamp_fuel > 0.0
+
+## Лампа: расходует масло, пока горит; свет — узел Light модели в руках
+func _tick_lamp(dt: float) -> void:
+	if weapon != "oil_lamp" or not flash_on:
+		_lamp_light(false)
+		return
+	if lamp_fuel <= 0.0:
+		if take("lamp_oil", 1):
+			lamp_fuel = LAMP_BURN
+			_lamp_warned = false
+		else:
+			if not _lamp_warned:
+				_lamp_warned = true
+				game.hud.message("В лампе кончилось масло — сделайте ламповое масло (жир + скипидар)", "warn")
+			_lamp_light(false)
+			return
+	lamp_fuel -= dt
+	_lamp_light(true)
+
+func _lamp_light(on: bool) -> void:
+	if vm == null or vm.item == null or not is_instance_valid(vm.item):
+		return
+	var li := vm.item.get_node_or_null("Light") as OmniLight3D
+	if li != null:
+		li.visible = on
+	var fl := vm.item.get_node_or_null("Flame") as Node3D
+	if fl != null:
+		fl.visible = on
+
+## Разделать целую рыбу из ячейки: филе (и иногда жир). Нужен режущий инструмент
+func butcher_fish(arr: Array, i: int) -> bool:
+	var s = arr[i]
+	if s == null or String(s["id"]) != "raw_fish":
+		return false
+	var k: float = game.cut_tool_k()
+	if k <= 0.0:
+		game.hud.message("Нечем разделать рыбу — нужен булыжник, топор, мачете или меч", "warn")
+		return false
+	s["n"] = int(s["n"]) - 1
+	if int(s["n"]) <= 0:
+		arr[i] = null
+	var got := {"fish_meat": 2 if k < 1.0 else 3}
+	if randf() < 0.4:
+		got["fat"] = 1
+	for id in got:
+		give(String(id), int(got[id]), true)
+	game.sfx.play("hit", 0.5)
+	game.hud.message("Рыба разделана: %s" % ", ".join(got.keys().map(func(x): return "%s ×%d" % [Items.item_name(String(x)), int(got[x])])), "good")
+	changed()
+	return true
 
 ## Поле зрения при прицеливании: пистолет и двустволка — чуть ближе, с коллиматором — ещё ближе, винтовка — оптика
 func ads_fov() -> float:
@@ -1103,6 +1309,8 @@ func deploy_spot(kind: String) -> Dictionary:
 	var r: Dictionary = game._ray(o, o + fwd * 5.0, 1)
 	if r.is_empty():
 		return {"pos": o + fwd * 3.0, "rot": rot, "ok": false, "why": "Слишком далеко"}
+	if Deploy.is_lamp(kind):
+		return _wall_spot(kind, r, rot)
 	var pos: Vector3 = r["position"]
 	var n: Vector3 = r["normal"]
 	var col = r["collider"]
@@ -1130,6 +1338,23 @@ func deploy_spot(kind: String) -> Dictionary:
 			var q := Vector3(c.x, pos.y, c.y)
 			if Building.cell_at(game, q, 0.12).is_empty() and float(game.world.h(c.x, c.y)) < pos.y - 0.3:
 				return {"pos": pos, "rot": rot, "ok": false, "why": "Край висит в воздухе"}
+	var why: String = game.deploy_block_reason(pos, kind, false, rot)
+	return {"pos": pos, "rot": rot, "ok": why == "", "why": why}
+
+## Светильник вешается на отвесную поверхность: стену дома, скалу, стену монумента. Лицом — от стены
+func _wall_spot(kind: String, r: Dictionary, rot: float) -> Dictionary:
+	var pos: Vector3 = r["position"]
+	var n: Vector3 = r["normal"]
+	var col = r["collider"]
+	if col is Node and (col as Node).has_meta("deploy"):
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Вешается на стену, а не на другую постройку"}
+	if col is Node and (col as Node).has_meta("build") and String(((col as Node).get_meta("build") as Dictionary)["piece"]).contains("door"):
+		return {"pos": pos, "rot": rot, "ok": false, "why": "На дверь вешать нельзя"}
+	if absf(n.y) > 0.35:
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Вешается только на стену или отвесную скалу"}
+	rot = atan2(n.x, n.z)
+	if pos.y <= -0.6:
+		return {"pos": pos, "rot": rot, "ok": false, "why": "В воде нельзя"}
 	var why: String = game.deploy_block_reason(pos, kind, false, rot)
 	return {"pos": pos, "rot": rot, "ok": why == "", "why": why}
 

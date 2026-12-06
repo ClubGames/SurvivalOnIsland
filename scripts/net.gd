@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 12   # 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 13   # 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -605,7 +605,11 @@ func h_despawn(ids: Array) -> void:
 	for id in ids:
 		var a = client_actors.get(int(id))
 		if a != null and is_instance_valid(a):
-			a.remove()
+			# убитый с телом остаётся лежать (его инвентарь — контейнер тела); остальных убираем
+			if not a.alive and not a.body_it.is_empty() and game.world.interactables.has(a.body_it):
+				a.to_corpse()
+			else:
+				a.remove()
 		client_actors.erase(int(id))
 
 @rpc("authority", "call_remote", "unreliable_ordered")
@@ -660,8 +664,10 @@ func p_shot(muzzle: Vector3, ends: PackedVector3Array, wid: String) -> void:
 	wid = wid.trim_suffix("|s")
 	var silent := bool(Items.WEAPONS.get(wid, {}).get("silent", false))
 	if silent:
+		# лук: в ends — скорость стрелы; у нас она летит для вида и втыкается туда же (мимо куклы стрелка)
+		var shooter = puppets.get(id)
 		for e in ends:
-			game.fx.arrow(muzzle, e, true)
+			game.fx.arrow(muzzle, e, true, shooter if shooter != null and is_instance_valid(shooter) else null)
 	else:
 		if not sup:
 			game.fx.flash(muzzle)
@@ -742,6 +748,19 @@ func c_hit_actor(id: int, amount: float, dir: Vector3) -> void:
 				game.damage_actor(a, amount, src, dir)
 			return
 
+## Стрела клиента попала в NPC: хозяин запоминает её — после смерти она будет в инвентаре тела
+func send_arrow_in(a: Actor) -> void:
+	rpc_id(1, "c_arrow_in", int(a.id))
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_arrow_in(id: int) -> void:
+	if mode != "host":
+		return
+	for a in game.actors:
+		if is_instance_valid(a) and int(a.id) == id:
+			a.arrows_in += 1
+			return
+
 ## Клиент поджёг зомби факелом — горит он у хозяина (а флаг «горит» приходит всем в снимках)
 func send_ignite(a: Actor, t: float) -> void:
 	rpc_id(1, "c_ignite", int(a.id), t)
@@ -762,6 +781,8 @@ static func obj_state(it: Dictionary) -> Dictionary:
 	match String(it["type"]):
 		"container":
 			st = {"items": Inv.copy(it["items"]), "empty": bool(it["empty"]), "looted": bool(it.get("looted", false))}
+			if it.has("butcher"):
+				st["bu"] = String(it["butcher"])
 			if it.has("at"):
 				st["at"] = (it["at"] as Array).duplicate()
 				st["model"] = String(it["model"])
@@ -820,13 +841,16 @@ func h_objs(states: Array) -> void:
 		var st: Dictionary = v[1]
 		var tp := String(it["type"])
 		# ящик, который мы сами сейчас перекладываем, не перезаписываем своим же эхом (печь — да: она горит у хозяина)
-		if int(busy.get(int(v[0]), 0)) == my_id() and not Deploy.is_fire(String(it.get("kind", ""))):
+		if int(busy.get(int(v[0]), 0)) == my_id() and not Deploy.burns(String(it.get("kind", ""))):
 			continue
 		match tp:
 			"container":
 				it["items"] = Inv.copy(st["items"])
 				it["empty"] = bool(st["empty"])
 				it["looted"] = bool(st["looted"])
+				if st.has("bu"):
+					it["butcher"] = String(st["bu"])
+				game.sync_body_arrows(it)
 				if it.has("hack") and st.has("hs"):
 					it["hack_state"] = int(st["hs"])
 					it["hack_t"] = float(st["ht"])
@@ -877,12 +901,26 @@ func on_new_bag(it: Dictionary) -> void:
 	if mode != "host":
 		return
 	var node: Node3D = it["node"]
-	_to_ready("h_bag", [{"nid": int(it["nid"]), "pos": node.position, "items": Inv.copy(it["items"]), "name": String(it["name"]), "life": float(it.get("life", 300.0)), "kind": String(it.get("kind", "bag"))}])
+	var d := {"nid": int(it["nid"]), "pos": node.position, "items": Inv.copy(it["items"]), "name": String(it["name"]), "life": float(it.get("life", 300.0)), "kind": String(it.get("kind", "bag"))}
+	if it.has("anid"):
+		d["anid"] = int(it["anid"])
+	if it.has("butcher"):
+		d["bu"] = String(it["butcher"])
+	_to_ready("h_bag", [d])
 
 @rpc("authority", "call_remote", "reliable")
 func h_bag(d: Dictionary) -> void:
 	if game.world == null or not find_it(int(d["nid"])).is_empty():
 		return
+	# тело NPC: инвентарь привязывается к нашей кукле этого NPC (она тоже остаётся лежать)
+	if String(d.get("kind", "")) == "body":
+		var a = client_actors.get(int(d.get("anid", -1)))
+		if a != null and is_instance_valid(a):
+			var bi: Dictionary = game.body_local(a, Inv.copy(d["items"]), String(d["name"]), int(d["nid"]), String(d.get("bu", "")))
+			bi["life"] = float(d["life"])
+			return
+		if String(d.get("bu", "")) != "" and Inv.is_empty(d["items"]):
+			return     # неразделанная туша, которой у нас нет
 	var it: Dictionary = game.drop_bag_local(d["pos"], Inv.copy(d["items"]), String(d["name"]), int(d["nid"]), String(d.get("kind", "bag")))
 	if not it.is_empty():
 		it["life"] = float(d["life"])
@@ -1039,19 +1077,21 @@ func c_cont(key: int, items: Array) -> void:
 	if it.is_empty() or not it.has("items"):
 		return
 	it["items"] = Inv.copy(items)
+	if String(it.get("butcher", "")) != "" and not Inv.is_empty(it["items"]):
+		it["butcher"] = ""     # клиент разделал тушу
 	if String(it["type"]) == "container":
 		it["empty"] = false
 		game.on_container_changed(it)
 	game.world.mark(it)
 	game.hud.container_changed(it)
 
-func send_drop_bag(pos: Vector3, items: Array, nm: String) -> void:
-	rpc_id(1, "c_drop_bag", pos, Inv.copy(items), nm)
+func send_drop_bag(pos: Vector3, items: Array, nm: String, kind: String = "bag") -> void:
+	rpc_id(1, "c_drop_bag", pos, Inv.copy(items), nm, kind)
 
 @rpc("any_peer", "call_remote", "reliable")
-func c_drop_bag(pos: Vector3, items: Array, nm: String) -> void:
+func c_drop_bag(pos: Vector3, items: Array, nm: String, kind: String) -> void:
 	if mode == "host":
-		game.drop_bag(pos, Inv.copy(items), nm)
+		game.drop_bag(pos, Inv.copy(items), nm, "corpse" if kind == "corpse" else "bag")
 
 func send_deploy(kind: String, pos: Vector3, rot: float) -> void:
 	rpc_id(1, "c_deploy", kind, pos, rot)
@@ -1093,7 +1133,7 @@ func c_lit(key: int, on: bool) -> void:
 	if mode != "host":
 		return
 	var d := find_it(key)
-	if not d.is_empty() and Deploy.is_fire(String(d.get("kind", ""))):
+	if not d.is_empty() and Deploy.burns(String(d.get("kind", ""))):
 		Deploy.set_lit(game, d, on, true)
 		game.world.mark(d)
 		game.hud.container_changed(d)
