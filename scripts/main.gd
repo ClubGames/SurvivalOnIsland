@@ -5553,8 +5553,11 @@ func _test_v16() -> bool:
 			player.main[i] = null
 	player.changed()
 	player.give(item, int(qd["need"]) - have0, true)
-	if quests.turn_in(quests.active.size() - 1, vn) != "" or player.count(item) != 0:
-		errs.append("доставка не сдана (осталось %s ×%d)" % [item, player.count(item)])
+	# сравниваем с тем, что было перед сдачей: лишняя вещь в рюкзаке (например, в слоте пояса) — не ошибка
+	var c_before := player.count(item)
+	var ti_err := quests.turn_in(quests.active.size() - 1, vn)
+	if ti_err != "" or c_before - player.count(item) != int(qd["need"]) or quests.active.has(qd):
+		errs.append("доставка не сдана: «%s», было %s ×%d, нужно %d, осталось %d" % [ti_err, item, c_before, int(qd["need"]), player.count(item)])
 	# 4. защита деревни, пленник, отказ
 	var r0 := quests.rep_of(vn)
 	quests.on_kill(["zombie"], vc + Vector3(5, 0, 5))
