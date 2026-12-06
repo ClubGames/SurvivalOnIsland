@@ -5649,17 +5649,24 @@ func _test_v16() -> bool:
 		zt.collision_layer = 2
 		actors.append(zt)
 		var zhp := zt.hp
+		var zhit := 0.0
+		# в режиме скриншотов днём мертвец может сгореть на солнце и исчезнуть — проверяем, что узел ещё жив
 		for i in 160:
-			if not zt.alive:
+			if not is_instance_valid(zt) or not zt.alive:
 				break
 			comp.tick(0.05)
 			zt.tick(0.05)
+			zhit = maxf(zhit, zhp - zt.hp)
 			await get_tree().physics_frame
-		_log("  бой стражника: зомби %s, здоровье %.0f/%.0f" % ["убит" if not zt.alive else "жив", maxf(0.0, zt.hp), zhp])
-		if zt.alive and zt.hp >= zhp:
+		var zok := is_instance_valid(zt)
+		var zalive := zok and zt.alive
+		_log("  бой стражника: зомби %s, урон %.0f/%.0f" % ["жив" if zalive else ("убит" if zok else "исчез"), zhit, zhp])
+		if zalive and zt.hp >= zhp:
 			errs.append("стражник не бьёт мертвеца")
-		if zt.alive:
+		if zalive:
 			damage_actor(zt, 99999.0, null, Vector3.ZERO)
+		if not zok:
+			actors = actors.filter(func(x): return is_instance_valid(x))
 		# раненый хозяин
 		player.hp = 100.0
 		player.go_down()
