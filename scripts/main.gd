@@ -1334,7 +1334,12 @@ func on_container_changed(cont: Dictionary) -> void:
 
 func remove_interactable(it: Dictionary) -> void:
 	if it.has("node") and is_instance_valid(it["node"]) and it["type"] != "bush":
-		it["node"].queue_free()
+		var nd = it["node"]
+		if nd is Actor:
+			# тело NPC убирают раньше, чем оно успело «лечь»: сначала выводим из списка NPC, потом удаляем
+			(nd as Actor).removed = true
+			actors.erase(nd)
+		nd.queue_free()
 	world.interactables.erase(it)
 	it["removed"] = true
 	world.mark(it)

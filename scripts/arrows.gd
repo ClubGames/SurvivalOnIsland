@@ -106,6 +106,8 @@ func _hit(e: Dictionary, r: Dictionary, dir: Vector3) -> void:
 	var point: Vector3 = r["position"]
 	var n: Node3D = e["node"]
 	var src = e["src"]
+	if not is_instance_valid(src):
+		src = null     # стрелок погиб или исчез, пока стрела летела
 	if col is Actor and not (col is NetPlayer):
 		var a: Actor = col
 		var dmg_ok := bool(e["auth"]) and a.alive and not a.removed
@@ -122,13 +124,13 @@ func _hit(e: Dictionary, r: Dictionary, dir: Vector3) -> void:
 				game.hud.hit_marker(head)
 				game.sfx.play("hit")
 				game.on_player_arrow_in(a)
-			game.damage_actor(a, dmg, src if (src == null or is_instance_valid(src)) else null, dir)
+			game.damage_actor(a, dmg, (src if is_instance_valid(src) else null), dir)
 		_stick_actor(n, a, point, dir, bool(e["player"]))
 		return
 	if col == game.player or col is NetPlayer:
 		# в игрока: урон, стрела ломается (в своём экране торчащих стрел не видно)
 		if bool(e["auth"]) and col.get("alive") == true:
-			game.damage_actor(col, float(e["dmg"]), src if (src == null or is_instance_valid(src)) else null, dir)
+			game.damage_actor(col, float(e["dmg"]), (src if is_instance_valid(src) else null), dir)
 		_drop(e)
 		return
 	# земля, дерево, постройка
