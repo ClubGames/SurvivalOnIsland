@@ -5125,13 +5125,17 @@ func _test_v18() -> bool:
 	var keep_belt: Array = player.belt.duplicate(true)
 	player.belt = Inv.make(keep_belt.size())
 	player.give("raw_fish", 2, true)
+	# рыба могла лечь и в пояс, и в рюкзак
+	var farr: Array = player.main
 	var fi := -1
-	for i in player.main.size():
-		if player.main[i] != null and String(player.main[i]["id"]) == "raw_fish":
-			fi = i
-	var no_cut := player.butcher_fish(player.main, fi)
+	for arr_ in [player.belt, player.main]:
+		for i in (arr_ as Array).size():
+			if arr_[i] != null and String(arr_[i]["id"]) == "raw_fish":
+				farr = arr_
+				fi = i
+	var no_cut := player.butcher_fish(farr, fi) if fi >= 0 else false
 	player.give("rock", 1, true)
-	var cut := player.butcher_fish(player.main, fi)
+	var cut := player.butcher_fish(farr, fi) if fi >= 0 else false
 	_log("разделка рыбы: без ножа %s, булыжником %s; филе %d, рыбы осталось %d" % [str(no_cut), str(cut), player.count("fish_meat"), player.count("raw_fish")])
 	if no_cut or not cut or player.count("fish_meat") != 2 or player.count("raw_fish") != 1:
 		errs.append("разделка рыбы работает неверно")
