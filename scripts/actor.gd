@@ -467,8 +467,13 @@ func physics_step(dt: float, scale: float) -> void:
 			hv = vh
 		if on_f and want.length() > 0.5:
 			_step_up(want)
+	# сошёл с края ступеньки — сразу на следующую (не летит)
+	if on_f and not is_on_floor() and vy <= 0.0:
+		var cd := KinematicCollision3D.new()
+		if test_move(global_transform, Vector3(0, -NPC_STEP - 0.05, 0), cd) and cd.get_normal().y > 0.5:
+			global_position += cd.get_travel()
 	var dy := position.y - y0
-	if on_f and is_on_floor() and dy < -0.12 * maxf(scale, 1.0):
+	if on_f and dy < -0.12 * maxf(scale, 1.0):
 		step_off -= dy          # сошёл со ступеньки — модель опускается плавно
 	step_off = clampf(step_off, -0.5, 0.5)
 	speed_now = Vector2(hv.x, hv.z).length() if mv.length() > 0.05 or hv.length() > 0.3 else 0.0
@@ -506,16 +511,16 @@ func _step_up(want: Vector3) -> bool:
 	xf.origin += up
 	if test_move(xf, dir * 0.4):
 		return false
-	xf.origin += dir * 0.4
-	var col := KinematicCollision3D.new()
-	if not test_move(xf, Vector3(0, -NPC_STEP - 0.05, 0), col):
+	var colf := KinematicCollision3D.new()
+	if not test_move(xf.translated(dir * 0.4), Vector3(0, -NPC_STEP - 0.05, 0), colf) or colf.get_normal().y < 0.6:
 		return false
-	if col.get_normal().y < cos(floor_max_angle):
+	var col := KinematicCollision3D.new()
+	if not test_move(xf.translated(dir * 0.15), Vector3(0, -NPC_STEP - 0.05, 0), col):
 		return false
 	var rise := NPC_STEP - col.get_travel().length()
 	if rise < 0.03:
 		return false
-	global_position += Vector3(0, rise + 0.01, 0) + dir * 0.06
+	global_position += Vector3(0, rise + 0.005, 0)
 	step_off -= rise
 	return true
 

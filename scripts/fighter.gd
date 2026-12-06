@@ -27,6 +27,7 @@ var dodge_cd := 0.0
 var crouch_shoot := false # лучник стреляет с колена (не бегает — но и попасть в него труднее)
 var cover_state := ""     # "" | "run" — бежит к укрытию | "hide" — сидит за укрытием
 var cover_pt := Vector3.ZERO
+var cover_via := Vector3.INF  # обход укрытия: сначала сюда, потом за него
 var cover_t := 0.0
 var cover_cd := 0.0
 var cover_chk := 0.0
@@ -189,6 +190,28 @@ func shot_near(from: Vector3) -> void:
 	if alive and randf() < 0.75 * dodge_skill:
 		start_dodge(from)
 
+## Путь к точке за укрытием: Vector3.INF — по прямой, точка — через неё в обход, (0, -1e9, 0) — не добраться
+func _cover_path(p: Vector3) -> Vector3:
+	var g = game
+	var up := Vector3(0, 0.9, 0)
+	var me := position + up
+	if g.line_of_sight(me, p + up):
+		return Vector3.INF
+	var to := p - position
+	to.y = 0.0
+	var side := Vector3(to.z, 0, -to.x).normalized()
+	for k in [2.5, -2.5, 4.5, -4.5, 6.5, -6.5]:
+		var v := position + to * 0.5 + side * float(k)
+		var dn: Dictionary = g._ray(v + Vector3(0, 2.6, 0), v - Vector3(0, 3.0, 0), 1)
+		if dn.is_empty():
+			continue
+		v.y = (dn["position"] as Vector3).y
+		if absf(v.y - position.y) > 1.2:
+			continue
+		if g.line_of_sight(me, v + up) and g.line_of_sight(v + up, p + up):
+			return v
+	return Vector3(0, -1e9, 0)
+
 ## Точка за укрытием от глаз противника: дерево, камень, стена, бугор — недалеко и не навстречу ему
 func find_cover(threat_eye: Vector3) -> Vector3:
 	var g = game
@@ -211,16 +234,19 @@ func find_cover(threat_eye: Vector3) -> Vector3:
 			p.y = (down["position"] as Vector3).y
 			if p.y > position.y + 1.2 or p.y < 0.0:
 				continue
-			# место свободно (не внутри камня или постройки) и добежать можно по прямой
-			if not g.line_of_sight(chest_pos(), p + Vector3(0, 0.9, 0)):
-				continue
 			# укрыт: присевшего не видно ни по груди, ни по голове
 			if g.line_of_sight(threat_eye, p + Vector3(0, 0.85, 0)) or g.line_of_sight(threat_eye, p + Vector3(0, 1.2, 0)):
 				continue
 			var score: float = float(r) - (pd - my_d) * 0.15
-			if score < bd:
-				bd = score
-				best = p
+			if score >= bd:
+				continue
+			# добежать: по прямой или в обход (укрытие обычно как раз между нами и точкой за ним)
+			var via := _cover_path(p)
+			if via == Vector3(0, -1e9, 0):
+				continue
+			bd = score
+			best = p
+			cover_via = via
 		if best != Vector3.INF:
 			break
 	return best
@@ -266,6 +292,10 @@ func _tactics(dt: float, t, tp: Vector3, d: float) -> bool:
 		if d < 4.0 or cover_t <= 0.0:
 			cover_state = ""
 			return false
+		if cover_via != Vector3.INF:
+			if move_to(cover_via, run_speed, dt, 1.0):
+				cover_via = Vector3.INF
+			return true
 		if move_to(cover_pt, run_speed, dt, 0.7):
 			cover_state = "hide"
 			cover_t = randf_range(2.5, 5.0)

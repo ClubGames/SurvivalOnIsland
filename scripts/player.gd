@@ -788,7 +788,7 @@ func _climb(dt: float, fz: float, wish: Vector3, walk: bool) -> bool:
 ## Ступенька (лестница, порог, камень): впереди отвесный край не выше STEP_H, наверху ровная площадка —
 ## поднимаемся ровно на её высоту, без подбрасывания и падения обратно. Крутой склон (не отвесный) ступенькой
 ## не считается: по нему не взбежать, только съехать
-func _try_step(wish: Vector3, dt: float) -> bool:
+func _try_step(wish: Vector3, _dt: float) -> bool:
 	var dir := Vector3(wish.x, 0, wish.z)
 	if dir.length() < 0.1:
 		return false
@@ -807,19 +807,24 @@ func _try_step(wish: Vector3, dt: float) -> bool:
 	if test_move(xf, up):
 		return false          # над головой низко
 	xf.origin += up
-	var fwd := dir * 0.4
-	if test_move(xf, fwd):
+	if test_move(xf, dir * 0.4):
 		return false          # и наверху стена — это не ступенька
-	xf.origin += fwd
-	var col := KinematicCollision3D.new()
-	if not test_move(xf, Vector3(0, -STEP_H - 0.05, 0), col):
+	# дальше за краем — опора, и не крутая (иначе это склон, а не ступенька)
+	var far := xf.translated(dir * 0.4)
+	var colf := KinematicCollision3D.new()
+	if not test_move(far, Vector3(0, -STEP_H - 0.05, 0), colf):
 		return false          # пустота: край обрыва
-	if col.get_normal().y < cos(floor_max_angle):
+	if colf.get_normal().y < 0.6:
 		return false          # наверху круто
+	# поднимаемся ровно настолько, чтобы скруглённый низ капсулы лёг на край, — дальше она сама перекатится на ступеньку
+	var near := xf.translated(dir * 0.15)
+	var col := KinematicCollision3D.new()
+	if not test_move(near, Vector3(0, -STEP_H - 0.05, 0), col):
+		return false
 	var rise := STEP_H - col.get_travel().length()
 	if rise < 0.03 or rise > STEP_H:
 		return false
-	global_position += Vector3(0, rise + 0.01, 0) + dir * minf(0.12, wish.length() * dt)
+	global_position += Vector3(0, rise + 0.005, 0)
 	velocity.y = 0.0
 	cam_off -= rise
 	air_t = 0.0
@@ -1057,10 +1062,18 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	# ступенька: отвесный край не выше STEP_H, наверху ровно — встаём точно на неё
 	if moving and grounded and not swimming and not on_ladder and not downed and is_on_wall():
 		_try_step(wish, dt)
+	# вниз по ступенькам: сошли с края — сразу встаём на следующую ступеньку (не летим), камера опускается плавно
+	var snapped := false
+	if floor_now and not is_on_floor() and not on_ladder and not swimming and not sliding and pre_vy <= 0.0:
+		var cd := KinematicCollision3D.new()
+		if test_move(global_transform, Vector3(0, -STEP_H - 0.05, 0), cd) and cd.get_normal().y > 0.5:
+			global_position += cd.get_travel()
+			velocity.y = minf(velocity.y, 0.0)
+			snapped = true
 	var dy := position.y - y0
-	if not on_ladder and not swimming:
-		if floor_now and is_on_floor() and dy < -(0.08 + speed * dt * 1.1):
-			# шагнули вниз со ступеньки (физика прижала к полу) — камера опускается плавно
+	if not on_ladder and not swimming and floor_now and (snapped or is_on_floor()):
+		var hmove := Vector2(velocity.x, velocity.z).length() * dt
+		if dy < -(0.04 + hmove * 1.1):
 			cam_off -= dy
 	# приземление: качнуть руки и камеру — только после настоящего полёта, а не на каждой кочке или ступеньке
 	if is_on_floor() and air_t > COYOTE and fall_vy < -4.0:
