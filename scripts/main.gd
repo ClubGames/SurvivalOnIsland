@@ -6689,8 +6689,9 @@ func _test_animals() -> bool:
 		if Inv.count(fire["items"], "cooked_meat") != 2 or Inv.count(fire["items"], "metal_ore") != 2:
 			errs.append("костёр жарит неправильно")
 		Inv.remove(fire["items"], "metal_ore", 2)
-		# 0.18: целую рыбу на костре не пожарить — только филе после разделки (жареное мясо вынимаем: в костре 4 ячейки)
+		# 0.18: целую рыбу на костре не пожарить — только филе после разделки (жареное мясо и уголь вынимаем: в костре 4 ячейки)
 		Inv.remove(fire["items"], "cooked_meat", 2)
+		Inv.remove(fire["items"], "charcoal", 99)
 		Inv.add(fire["items"], "raw_fish", 1)
 		Inv.add(fire["items"], "fish_meat", 1)
 		for i in 4:
