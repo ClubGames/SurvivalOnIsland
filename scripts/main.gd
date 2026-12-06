@@ -6984,9 +6984,12 @@ func _test_resources() -> bool:
 ## Проверка добычи, крафта, построек и печи
 ## Ровное место без деревьев и монументов: w — длина площадки по X
 func _flat_spot(c: Vector3, rad: float, w: float = 6.0) -> Vector3:
-	for t in 800:
-		var x := c.x + randf_range(-rad, rad)
-		var z := c.z + randf_range(-rad, rad)
+	for t in 3000:
+		# после 1500 неудачных попыток ищем по всему острову (на большом острове рядом бывает всё в лесу и холмах)
+		var cc := c if t < 1500 else Vector3.ZERO
+		var rr := rad if t < 1500 else Terrain.ISLAND_RADIUS * 0.9
+		var x := cc.x + randf_range(-rr, rr)
+		var z := cc.z + randf_range(-rr, rr)
 		var hh := world.h(x, z)
 		if hh < 2.0 or hh > 35.0 or not world.near_monument(x, z, 25.0).is_empty():
 			continue
