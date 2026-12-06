@@ -1250,6 +1250,8 @@ func add_resin_drip(e: Dictionary, a: float) -> void:
 	mi.mesh = _resin_drip_mesh()
 	mi.position = tf.origin + dir * r + Vector3(0, y * tf.basis.get_scale().y, 0)
 	mi.rotation.y = -a
+	# крупнее, чтобы янтарный потёк было видно на тёмной коре издалека
+	mi.scale = Vector3.ONE * 1.6
 	mi.visibility_range_end = 90.0
 	root.add_child(mi)
 	var it := _add_grown("resin_drip", mi, mi.position + dir * 0.05)
@@ -1359,7 +1361,7 @@ var _resin_drip_m: Mesh
 func _resin_drip_mesh() -> Mesh:
 	if _resin_drip_m != null:
 		return _resin_drip_m
-	var amber := Tex.color_mat(Color(0.96, 0.62, 0.12), {"roughness": 0.12, "metallic": 0.1, "emission": Color(0.45, 0.22, 0.02), "emission_energy": 0.35})
+	var amber := Tex.color_mat(Color(1.0, 0.66, 0.14), {"roughness": 0.12, "metallic": 0.1, "emission": Color(0.6, 0.3, 0.03), "emission_energy": 0.5})
 	var dark := Tex.color_mat(Color(0.7, 0.38, 0.08), {"roughness": 0.2})
 	var parts: Array = [[Models.box(Vector3(0.025, 0.42, 0.07)), Transform3D(Basis.IDENTITY, Vector3(0, 0.02, 0)), dark]]
 	for i in 4:

@@ -5379,7 +5379,7 @@ func _test_v181(errs: Array) -> void:
 		var tree: Dictionary = world.harvest_all[int(drip["tree_hi"])]
 		var tp0: Vector3 = tree["pos"]
 		var out := Vector3((drip["pos"] as Vector3).x - tp0.x, 0, (drip["pos"] as Vector3).z - tp0.z).normalized()
-		await _view_shot(drip["pos"], 1.8, "18_resin_drip", out)
+		await _view_shot(drip["pos"] + Vector3(0, 0.4, 0), 3.0, "18_resin_drip", out)
 		var hits := 0
 		while int(tree["left"]) > 0 and hits < 300:
 			world.hit_harvest(tree, {"wood": 1000}, player.position)
