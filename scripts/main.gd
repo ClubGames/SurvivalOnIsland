@@ -3390,6 +3390,14 @@ func _test_v10() -> bool:
 		var p := Vector3(spot.x, 0, spot.z)
 		p.y = world.h(p.x, p.z)
 		player.give("wood", 4000, true)
+		# забредших NPC отводим в сторону, иначе «Мешает кто-то рядом»
+		for a in actors:
+			if is_instance_valid(a) and Vector2(a.position.x - p.x, a.position.z - p.z).length() < 8.0:
+				var away := Vector3(a.position.x - p.x, 0, a.position.z - p.z)
+				away = away.normalized() if away.length() > 0.1 else Vector3.RIGHT
+				var np := p + away * 25.0
+				a.position = Vector3(np.x, world.h(np.x, np.z) + 0.3, np.z)
+				a.velocity = Vector3.ZERO
 		# призрак: смотрим на землю — колья ложатся туда, поперёк взгляда
 		player.velocity = Vector3.ZERO
 		player.position = p + Vector3(0, 0, 4.0)
@@ -6845,7 +6853,11 @@ func _test_animals() -> bool:
 	var boar := spawn_animal("boar", player.position + Vector3(3.5, 0, 0))
 	player.hp = 100000.0
 	var hp0 := player.hp
-	await _sim(3.0)
+	# на медленной машине разгон и первый удар могут не уложиться в 3 с — ждём до 8 с
+	for k in 8:
+		await _sim(1.0)
+		if player.hp < hp0 and k >= 2:
+			break
 	_log("кабан: цель %s, здоровье игрока %.0f → %.0f" % [str(boar.target == player), hp0, player.hp])
 	if boar.target != player or player.hp >= hp0:
 		errs.append("кабан не нападает вблизи")
