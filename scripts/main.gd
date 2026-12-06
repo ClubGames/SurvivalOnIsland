@@ -5373,7 +5373,9 @@ func _test_v190(errs: Array) -> void:
 		errs.append("инерция: старт %.2f, полный %.2f, торможение %.2f" % [v_start, v_full, v_stop])
 	# 2. лестница: ступеньки берутся, ни одного «приземления», камера не прыгает вверх-вниз
 	var r: Dictionary = await _v190_walk(B + Vector3(0, 0.05, 0), 0.0, 5.0, func() -> bool: return player.position.z < B.z - 6.5)
-	_log("v0.19 лестница: высота %.2f, ступенек %d, приземлений %d, камера: макс. шаг %.3f, откат %.3f, без опоры %.2f с" % [player.position.y - B.y, r["steps"], r["lands"], r["dmax"], r["back"], r["air"]])
+	_log("v0.19 лестница: высота %.2f за %.2f с, ступенек %d, приземлений %d, камера: макс. шаг %.3f, откат %.3f, без опоры %.2f с" % [player.position.y - B.y, r["t"], r["steps"], r["lands"], r["dmax"], r["back"], r["air"]])
+	if float(r["t"]) > 3.2:
+		errs.append("по ступенькам слишком медленно: %.2f с на 6.5 м" % float(r["t"]))
 	if player.position.y < B.y + 1.9:
 		errs.append("игрок не поднялся по ступенькам: %.2f м" % (player.position.y - B.y))
 	if int(r["lands"]) > 0 or float(r["back"]) > 0.06 or float(r["dmax"]) > 0.16 or int(r["steps"]) < 5:
@@ -5542,6 +5544,7 @@ func _v190_walk(p: Vector3, yw: float, limit: float, stop: Callable) -> Dictiona
 	res["lands"] = player.landings - lands0
 	res["steps"] = player.steps_up - steps0
 	res["vup"] = up_d / maxf(up_t, 0.001)
+	res["t"] = t
 	return res
 
 ## v0.18.1: бананы растут на растениях, кактус — не дерево (плоды на нём), смола на стволах, кокосы со срубленной пальмы

@@ -88,6 +88,7 @@ var bob_k := 0.0              # сила покачивания при ходь�
 var stumble_t := 0.0          # после жёсткого приземления — несколько мгновений еле идём
 var sliding := false          # съезжаем по слишком крутому склону
 var slide_vel := Vector3.ZERO
+var step_hold := 0.0          # только что шагнули на ступеньку: миг без тяги вниз, пока капсула заходит на край
 var landings := 0             # сколько раз «приземлялись» (для автотеста: подъём по лестнице — не прыжки)
 var steps_up := 0             # сколько ступенек взяли
 const COYOTE := 0.15          # столько можно провисеть без опоры, не считаясь в полёте
@@ -817,7 +818,7 @@ func _try_step(wish: Vector3, _dt: float) -> bool:
 	if colf.get_normal().y < 0.6:
 		return false          # наверху круто
 	# поднимаемся ровно настолько, чтобы скруглённый низ капсулы лёг на край, — дальше она сама перекатится на ступеньку
-	var near := xf.translated(dir * 0.15)
+	var near := xf.translated(dir * 0.1)
 	var col := KinematicCollision3D.new()
 	if not test_move(near, Vector3(0, -STEP_H - 0.05, 0), col):
 		return false
@@ -826,6 +827,7 @@ func _try_step(wish: Vector3, _dt: float) -> bool:
 		return false
 	global_position += Vector3(0, rise + 0.005, 0)
 	velocity.y = 0.0
+	step_hold = 0.12
 	cam_off -= rise
 	air_t = 0.0
 	steps_up += 1
@@ -1002,7 +1004,9 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	var on_ladder := not swimming and not downed and _climb(dt, fz, wish, walk)
 	# опора под ногами (по итогу прошлого шага физики)
 	var floor_now := is_on_floor()
-	if floor_now or swimming or on_ladder:
+	if step_hold > 0.0:
+		step_hold -= dt
+	if floor_now or swimming or on_ladder or step_hold > 0.0:
 		air_t = 0.0
 	else:
 		air_t += dt
@@ -1025,6 +1029,8 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	else:
 		if floor_now:
 			vy = minf(vy, 0.0)
+		elif step_hold > 0.0:
+			vy = 0.0
 		else:
 			vy -= GRAV * dt
 			# слишком крутой склон (для физики это «стена», но не отвесная): съезжаем вдоль него с трением, а не падаем камнем
@@ -1042,6 +1048,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 			air_t = COYOTE
 	var pre_vy := velocity.y
 	var y0 := position.y
+	var hv_pre := Vector2.ZERO
 	if on_ladder:
 		pre_vy = 0.0
 	else:
@@ -1059,13 +1066,16 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		if sliding:
 			velocity = slide_vel
 		pre_vy = velocity.y
+		hv_pre = Vector2(velocity.x, velocity.z)
 		move_and_slide()
-	# ступенька: отвесный край не выше STEP_H, наверху ровно — встаём точно на неё
+	# ступенька: отвесный край не выше STEP_H, наверху ровно — встаём точно на неё (и не теряем скорость об её край)
 	if moving and grounded and not swimming and not on_ladder and not downed and is_on_wall():
-		_try_step(wish, dt)
+		if _try_step(wish, dt):
+			velocity.x = hv_pre.x
+			velocity.z = hv_pre.y
 	# вниз по ступенькам: сошли с края — сразу встаём на следующую ступеньку (не летим), камера опускается плавно
 	# (каждый шаг, пока опора потеряна лишь на миг: капсула катится через край, а не перелетает ступеньки)
-	if grounded and not is_on_floor() and not on_ladder and not swimming and not sliding and not downed and pre_vy <= 0.0:
+	if grounded and step_hold <= 0.0 and not is_on_floor() and not on_ladder and not swimming and not sliding and not downed and pre_vy <= 0.0:
 		var cd := KinematicCollision3D.new()
 		if test_move(global_transform, Vector3(0, -STEP_H - 0.05, 0), cd) and cd.get_normal().y > 0.5:
 			var tr := cd.get_travel()

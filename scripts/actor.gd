@@ -55,6 +55,7 @@ var step_off := 0.0           # модель догоняет тело плав�
 var lean := 0.0               # наклон корпуса вбок (уворот), рад
 var lean_to := 0.0
 const NPC_STEP := 0.5
+var step_hold := 0.0
 var col_shape: CollisionShape3D   # присел — и попасть в него труднее (капсула ниже)
 const CROUCH_H := 1.25
 # лестницы и сходни (Main.climb_links): цель выше или ниже — идём к низу/верху и лезем
@@ -440,8 +441,12 @@ func physics_step(dt: float, scale: float) -> void:
 		sep = Vector3.ZERO
 		return
 	var on_f := is_on_floor()
+	if step_hold > 0.0:
+		step_hold -= dt
 	if on_f:
 		vy = -1.0
+	elif step_hold > 0.0:
+		vy = 0.0
 	else:
 		vy -= GRAV * dt
 	# в колючках (Building.tick_spikes) все еле продираются
@@ -461,14 +466,13 @@ func physics_step(dt: float, scale: float) -> void:
 	var y0 := position.y
 	move_and_slide()
 	if is_on_wall():
-		# упёрлись — скорость гасится (иначе после препятствия NPC «выстреливает» вперёд)
+		# ступенька — шагаем на неё; упёрлись в стену — скорость гасится (иначе после препятствия NPC «выстреливает» вперёд)
+		var stepped := on_f and want.length() > 0.5 and _step_up(want)
 		var vh := Vector3(velocity.x - sep.x, 0, velocity.z - sep.z) / maxf(scale, 0.001)
-		if vh.length() < hv.length():
+		if not stepped and vh.length() < hv.length():
 			hv = vh
-		if on_f and want.length() > 0.5:
-			_step_up(want)
 	# сошёл с края ступеньки — сразу на следующую (не летит)
-	if not is_on_floor() and vy <= 0.0 and vy > -3.5:
+	if step_hold <= 0.0 and not is_on_floor() and vy <= 0.0 and vy > -3.5:
 		var cd := KinematicCollision3D.new()
 		if test_move(global_transform, Vector3(0, -NPC_STEP - 0.05, 0), cd) and cd.get_normal().y > 0.5:
 			global_position += cd.get_travel()
@@ -515,12 +519,14 @@ func _step_up(want: Vector3) -> bool:
 	if not test_move(xf.translated(dir * 0.4), Vector3(0, -NPC_STEP - 0.05, 0), colf) or colf.get_normal().y < 0.6:
 		return false
 	var col := KinematicCollision3D.new()
-	if not test_move(xf.translated(dir * 0.15), Vector3(0, -NPC_STEP - 0.05, 0), col):
+	if not test_move(xf.translated(dir * 0.1), Vector3(0, -NPC_STEP - 0.05, 0), col):
 		return false
 	var rise := NPC_STEP - col.get_travel().length()
 	if rise < 0.03:
 		return false
 	global_position += Vector3(0, rise + 0.005, 0)
+	step_hold = 0.15
+	vy = 0.0
 	step_off -= rise
 	return true
 
