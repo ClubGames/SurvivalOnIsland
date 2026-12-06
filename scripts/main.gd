@@ -5632,6 +5632,11 @@ func _test_v16() -> bool:
 	await _shot("41_village", 960)
 	hud.close_panel(true)
 	# 8. стражник: идёт следом, догоняет, дерётся, поднимает раненого, стоит по приказу
+	# в живом мире (режим скриншотов) рядом бродят волки: стражник бросается в бой и не выполняет проверки — убираем зверей
+	for a in actors:
+		if is_instance_valid(a) and a is Animal and (a.dist_to(far) < 200.0 or a.dist_to(player.position) < 200.0):
+			a.remove()
+	actors = actors.filter(func(x): return is_instance_valid(x) and not x.removed)
 	if comp != null:
 		if comp.faction != "guard" or comp.max_hp != Companion.HP:
 			errs.append("стражник: фракция %s, здоровье %.0f" % [comp.faction, comp.max_hp])
