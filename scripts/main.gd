@@ -4876,6 +4876,8 @@ func _test_v17() -> bool:
 			player.wear[wi] = null
 		# голод в снегах за минуту растёт быстрее, чем в лесу
 		player.food = 100.0
+		player.hp = 100.0
+		player.position = ss
 		player.temp = player.env_temp()
 		for i in 60:
 			player.position = ss
@@ -5005,6 +5007,8 @@ func _test_v18() -> bool:
 	z.y_offset = 0.0
 	z.collision_layer = 2
 	z.state = "hunt"
+	z.max_hp = 600.0
+	z.hp = 600.0
 	actors.append(z)
 	await get_tree().physics_frame
 	var zhp := z.hp
@@ -5158,7 +5162,8 @@ func _test_v18() -> bool:
 	var warm_off := player.env_temp()
 	if li != null and li.visible:
 		errs.append("погашенная лампа светит")
-	if warm_on <= warm_off and warm_off < 30.0:
+	var fire_near: bool = world.fires.any(func(f): return (f as Vector3).distance_to(player.position) < Player.WARM_R)
+	if warm_on <= warm_off and warm_off < 30.0 and not fire_near:
 		errs.append("горящая лампа не греет: %.1f / %.1f °C" % [warm_on, warm_off])
 	player.flash_on = true
 	player.set_weapon("fists")
