@@ -51,6 +51,7 @@ var npc_doors: Array = []     # двери, открытые NPC: [запись,
 var next_nid := 1000000       # номера сумок и построек (совпадают у всех игроков сетевой игры)
 var client_world := false     # мир получен от хозяина (NPC — марионетки), даже если связь уже закрыта
 var net_test := ""            # автотест сети: "host" или "client"
+var climate_off := false      # автотест: старые сценарии идут при ровных 22 °C (холод и жара проверяются отдельно)
 var events: WorldEvents       # сброс груза, кровавая луна, налёт на базу
 var downed_ok := true         # можно упасть раненым вместо гибели (автотесты старых версий выключают)
 var revive_t := 0.0           # сколько уже держим E над раненым товарищем
@@ -4838,6 +4839,7 @@ func _test_v17() -> bool:
 		errs.append("не нашлось точек в пустыне/снегах/лесу")
 	else:
 		# климат (0.18) считается по ощущаемой температуре: сразу выставляем её равной окружающей
+		climate_off = false
 		var keep_wear: Array = player.wear.duplicate(true)
 		for wi in player.wear.size():
 			player.wear[wi] = null
@@ -4898,6 +4900,7 @@ func _test_v17() -> bool:
 			player.wear[wi] = keep_wear[wi] if wi < keep_wear.size() else null
 		player.hp = 100.0
 		player.temp = 22.0
+		climate_off = true
 		# сообщение о входе в биом
 		player.position = ds
 		player._climate()
@@ -5878,6 +5881,7 @@ func _nt_ask(what: String, arg: int = 0) -> Variant:
 	return net.test_replies.get(what) if ok else null
 
 func _net_test_begin() -> void:
+	climate_off = true
 	if net_test == "host":
 		net.my_name = "Хозяин"
 		hud.menu_seed.text = "777"
@@ -7461,6 +7465,7 @@ func _test_crafting() -> bool:
 
 func _run_autotest() -> void:
 	_log("старт, сид %d" % seed_v)
+	climate_off = true
 	# старые сценарии рассчитаны на гибель без ранения и на тихий остров без самолётов и налётов
 	downed_ok = false
 	events.enabled = false

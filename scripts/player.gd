@@ -446,6 +446,9 @@ func env_temp() -> float:
 ## Климат: множители голода (x) и жажды (y) по ощущаемой температуре. Холод — голод, жара — жажда
 func _climate() -> Vector2:
 	temp_env = env_temp()
+	if bool(game.get("climate_off")):
+		temp_env = 22.0
+		temp = 22.0
 	cold = temp <= TEMP_COLD_BADGE
 	var k := Vector2.ONE
 	if temp <= TEMP_FREEZE:
