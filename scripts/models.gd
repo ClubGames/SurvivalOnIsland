@@ -613,6 +613,99 @@ static func held_item(id: String) -> Node3D:
 				var oz := sin(a4) * 0.018
 				_mi(cyl(0.004, 0.004, 0.12, 4), sh, Vector3(ox, 0.31, oz), Vector3.ZERO, m)
 				_mi(box(Vector3(0.002, 0.05, 0.022)), fe, Vector3(ox, 0.35, oz), Vector3(0, a4, 0), m)
+		# --- 0.18: еда биомов, разделка, топливо, одежда из шкур ---
+		"banana":
+			# три банана на общем черешке, загнуты вверх
+			var peel := Tex.color_mat(Color(0.95, 0.82, 0.25), {"roughness": 0.55})
+			var tip := Tex.color_mat(Color(0.3, 0.22, 0.1))
+			for i in 3:
+				var o := float(i - 1)
+				var bn := Node3D.new()
+				bn.position = Vector3(o * 0.022, 0.0, 0.0)
+				bn.rotation = Vector3(0.0, o * 0.25, o * 0.12)
+				m.add_child(bn)
+				for k in 4:
+					var t := float(k) / 3.0
+					_mi(cyl(0.013, 0.015, 0.05, 7), peel, Vector3(0, 0.012 + t * t * 0.05, -0.03 + t * 0.075), Vector3(-1.2 + t * 0.9, 0, 0), bn)
+				_mi(sphere(0.007, 6, 4), tip, Vector3(0, 0.07, 0.07), Vector3.ZERO, bn)
+			_mi(cyl(0.008, 0.012, 0.04, 6), Tex.color_mat(Color(0.4, 0.45, 0.2)), Vector3(0, 0.0, -0.06), r90, m)
+		"cactus_fruit":
+			var fr := Tex.color_mat(Color(0.8, 0.16, 0.36), {"roughness": 0.5})
+			for fp in [Vector3(-0.022, 0, 0), Vector3(0.025, 0.002, 0.012)]:
+				var f := _mi(sphere(0.026, 10, 6), fr, fp, Vector3(0.3, 0, 0.2), m)
+				f.scale = Vector3(1.0, 1.0, 1.4)
+				for k in 5:
+					var a := k * 1.25
+					_mi(sphere(0.003, 4, 3), Tex.color_mat(Color(0.95, 0.85, 0.6)), fp + Vector3(cos(a) * 0.024, sin(a) * 0.024, 0.0), Vector3.ZERO, m)
+			_mi(cyl(0.012, 0.016, 0.01, 8), Tex.color_mat(Color(0.55, 0.12, 0.25)), Vector3(-0.022, 0, -0.037), r90, m)
+		"pine_nuts":
+			# кедровая шишка: чешуйки ярусами, рядом горсть орешков
+			var sc := Tex.mat("bark", Color(0.55, 0.36, 0.2), false, 4.0)
+			_mi(sphere(0.03, 10, 7), sc, Vector3(0, 0.01, 0), Vector3.ZERO, m).scale = Vector3(1, 1.4, 1)
+			for k in 12:
+				var a := k * 2.4
+				var y := -0.025 + (k / 12.0) * 0.07
+				_mi(box(Vector3(0.018, 0.006, 0.014)), sc, Vector3(cos(a) * 0.028, y, sin(a) * 0.028), Vector3(0.0, -a, 0.4), m)
+			for k in 4:
+				var a2 := k * 1.6
+				_mi(sphere(0.007, 6, 4), Tex.color_mat(Color(0.93, 0.85, 0.66)), Vector3(0.05 + cos(a2) * 0.01, -0.03, sin(a2) * 0.012), Vector3.ZERO, m).scale = Vector3(0.8, 0.6, 1.3)
+		"herbs":
+			var lf := Tex.color_mat(Color(0.33, 0.6, 0.26), {"roughness": 0.8, "double": true})
+			var fl := Tex.color_mat(Color(0.97, 0.96, 0.92))
+			for k in 6:
+				var a := k * TAU / 6.0
+				_mi(box(Vector3(0.016, 0.11, 0.002)), lf, Vector3(cos(a) * 0.012, 0.05, sin(a) * 0.012), Vector3(sin(a) * 0.3, -a, cos(a) * 0.3), m)
+				if k % 2 == 0:
+					_mi(sphere(0.009, 6, 4), fl, Vector3(cos(a) * 0.03, 0.11, sin(a) * 0.03), Vector3.ZERO, m)
+			_mi(cyl(0.008, 0.008, 0.012, 8), Tex.color_mat(Color(0.75, 0.62, 0.42)), Vector3(0, 0.0, 0), Vector3.ZERO, m)
+		"fish_meat":
+			# два куска филе: розовая мякоть с полосками, серебристая кожа снизу
+			var fl2 := Tex.color_mat(Color(0.95, 0.52, 0.42), {"roughness": 0.45})
+			var skin := Tex.color_mat(Color(0.7, 0.72, 0.75), {"roughness": 0.3, "metallic": 0.2})
+			for i in 2:
+				var o := Vector3(i * 0.02 - 0.01, i * 0.016, i * 0.012)
+				_mi(box(Vector3(0.07, 0.016, 0.11)), fl2, o, Vector3(0, i * 0.35, 0), m)
+				_mi(box(Vector3(0.07, 0.004, 0.11)), skin, o - Vector3(0, 0.009, 0), Vector3(0, i * 0.35, 0), m)
+				for k in 4:
+					_mi(box(Vector3(0.072, 0.0025, 0.004)), Tex.color_mat(Color(1.0, 0.82, 0.74)), o + Basis(Vector3.UP, i * 0.35) * Vector3(0, 0.009, -0.04 + k * 0.027), Vector3(0, i * 0.35, 0), m)
+		"fat":
+			# брусок жира, частично обёрнутый листом
+			_mi(box(Vector3(0.08, 0.04, 0.06)), Tex.color_mat(Color(0.96, 0.93, 0.85), {"roughness": 0.4}), Vector3(0, 0.01, 0), Vector3(0, 0.2, 0), m)
+			_mi(box(Vector3(0.082, 0.006, 0.062)), Tex.color_mat(Color(0.9, 0.62, 0.6)), Vector3(0, 0.017, 0), Vector3(0, 0.2, 0), m)
+			_mi(box(Vector3(0.11, 0.004, 0.09)), Tex.color_mat(Color(0.3, 0.55, 0.22), {"double": true}), Vector3(0, -0.012, 0), Vector3(0, 0.2, 0), m)
+		"resin":
+			# янтарные комочки живицы на кусочке коры
+			var am := Tex.color_mat(Color(0.97, 0.63, 0.12), {"roughness": 0.1, "metallic": 0.1, "emission": Color(0.4, 0.2, 0.02), "emission_energy": 0.25})
+			_mi(box(Vector3(0.09, 0.014, 0.06)), Tex.mat("bark", Color(0.5, 0.36, 0.24), false, 4.0), Vector3(0, -0.01, 0), Vector3(0, 0.3, 0), m)
+			for rp in [Vector3(0, 0.008, 0), Vector3(0.025, 0.006, 0.012), Vector3(-0.022, 0.005, -0.01), Vector3(0.006, 0.02, 0.004)]:
+				_mi(sphere(0.014, 8, 5), am, rp, Vector3.ZERO, m).scale = Vector3(1.2, 0.8, 1.0)
+		"turpentine", "lamp_oil":
+			# склянка со скипидаром (стекло, пробка, бирка) или глиняный кувшин с маслом
+			if id == "turpentine":
+				var gl := StandardMaterial3D.new()
+				gl.albedo_color = Color(0.92, 0.95, 0.75, 0.45)
+				gl.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				gl.roughness = 0.08
+				_mi(cyl(0.026, 0.028, 0.06, 12), Tex.color_mat(Color(0.95, 0.9, 0.55), {"roughness": 0.15}), Vector3(0, -0.005, 0), Vector3.ZERO, m)
+				_mi(cyl(0.03, 0.032, 0.085, 12), gl, Vector3(0, 0.005, 0), Vector3.ZERO, m)
+				_mi(cyl(0.011, 0.016, 0.03, 10), gl, Vector3(0, 0.06, 0), Vector3.ZERO, m)
+				_mi(cyl(0.01, 0.01, 0.022, 8), Tex.mat("planks", Color(0.75, 0.55, 0.35), false, 4.0), Vector3(0, 0.08, 0), Vector3.ZERO, m)
+				_mi(box(Vector3(0.025, 0.03, 0.002)), Tex.color_mat(Color(0.9, 0.85, 0.7)), Vector3(0.03, 0.02, 0.012), Vector3(0, 0.5, 0.2), m)
+			else:
+				var clay := Tex.color_mat(Color(0.62, 0.36, 0.22), {"roughness": 0.85})
+				_mi(sphere(0.042, 12, 8), clay, Vector3(0, 0.0, 0), Vector3.ZERO, m).scale = Vector3(1, 1.1, 1)
+				_mi(cyl(0.015, 0.022, 0.035, 10), clay, Vector3(0, 0.05, 0), Vector3.ZERO, m)
+				_mi(cyl(0.014, 0.014, 0.018, 8), Tex.mat("planks", Color(0.7, 0.5, 0.32), false, 4.0), Vector3(0, 0.074, 0), Vector3.ZERO, m)
+				_mi(cyl(0.005, 0.005, 0.05, 6), clay, Vector3(0.04, 0.02, 0), Vector3(0, 0, 0.5), m)
+				_mi(sphere(0.006, 6, 4), Tex.color_mat(Color(0.95, 0.72, 0.2), {"roughness": 0.1}), Vector3(-0.012, 0.04, 0.038), Vector3.ZERO, m).scale = Vector3(1, 2.2, 1)
+		"hide_hood", "hide_pants":
+			var hm2 := Tex.mat("cloth", Color(0.42, 0.28, 0.17), false, 4.0, {"roughness": 1.0})
+			var fur := Tex.color_mat(Color(0.62, 0.5, 0.36), {"roughness": 1.0})
+			for i in 2:
+				_mi(box(Vector3(0.12, 0.022, 0.09)), hm2, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
+			# меховая опушка
+			for k in 6:
+				_mi(sphere(0.014, 6, 4), fur, Vector3(-0.05 + k * 0.02, 0.046, -0.045), Vector3.ZERO, m)
 		"hide_vest":
 			for i in 2:
 				_mi(box(Vector3(0.12, 0.022, 0.09)), Tex.mat("cloth", Color(0.45, 0.31, 0.19), false, 4.0), Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
@@ -645,8 +738,9 @@ static func held_item(id: String) -> Node3D:
 		_:
 			if it.has("deploy"):
 				var dm := Deploy.model(String(it["deploy"]))
-				dm.scale = Vector3.ONE * 0.16
-				dm.position = Vector3(0, -0.03, 0)
+				# светильник — вещь небольшая, в руке почти в натуральную величину; печь и верстак — уменьшенные
+				dm.scale = Vector3.ONE * (0.6 if id == "wall_lamp" else 0.16)
+				dm.position = Vector3(0, 0.08, -0.06) if id == "wall_lamp" else Vector3(0, -0.03, 0)
 				m.add_child(dm)
 			else:
 				_mi(box(Vector3(0.08, 0.06, 0.08)), Tex.color_mat(Color(0.7, 0.62, 0.5)), Vector3.ZERO, Vector3(0.3, 0.4, 0), m)
@@ -789,6 +883,15 @@ static func crate(kind: String, variant: int = 0) -> Node3D:
 			cy.call(0.07, 0.07, 0.12, Vector3(0.45, 0.97, 0.25), rib, Vector3.ZERO, 8)
 			cy.call(0.05, 0.06, 0.1, Vector3(0.45, 1.08, 0.25), Tex.color_mat(Color(1.0, 0.45, 0.1), {"emission": Color(1.0, 0.4, 0.05), "emission_energy": 3.0}), Vector3.ZERO, 8)
 			cy.call(0.06, 0.06, 0.22, Vector3(-0.4, 1.02, -0.2), Tex.color_mat(Color(0.75, 0.15, 0.1)), Vector3.ZERO, 8)
+		"coconuts":
+			# кокосы, упавшие с пальмы: волокнистая скорлупа с тремя «глазками»
+			var husk := Tex.mat("bark", Color(0.52, 0.36, 0.2), false, 2.0)
+			var eye := Tex.color_mat(Color(0.15, 0.08, 0.04))
+			for cp in [Vector3(0, 0.13, 0), Vector3(0.26, 0.12, 0.08), Vector3(-0.12, 0.12, 0.24), Vector3(0.1, 0.33, 0.1)]:
+				parts.append([sphere(0.14, 10, 7), Transform3D(Basis.from_euler(Vector3(cp.x * 3.0, cp.z * 5.0, 0.3)).scaled(Vector3(1.0, 1.12, 1.0)), cp), husk])
+				for k in 3:
+					var a := k * TAU / 3.0
+					parts.append([sphere(0.02, 5, 3), Transform3D(Basis.IDENTITY, cp + Vector3(cos(a) * 0.035, 0.14, sin(a) * 0.035)), eye])
 		"bag":
 			var b := _mi(sphere(0.3, 8, 6), Tex.mat("canvas", Color(0.7, 0.6, 0.4), false, 1.0), Vector3(0, 0.2, 0), Vector3.ZERO, g)
 			b.scale = Vector3(1, 0.7, 1)

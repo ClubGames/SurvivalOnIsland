@@ -48,6 +48,9 @@ ORDER = [
     "flashlight", "att_silencer", "att_laser", "att_flashlight", "att_holo", "att_extmag", "cont_case", "cont_elite",
     # шкаф строителя
     "cupboard",
+    # 0.18: еда биомов, разделка, топливо, светильники, одежда из шкур
+    "banana", "cactus_fruit", "pine_nuts", "herbs", "fish_meat", "fat", "resin", "turpentine", "lamp_oil",
+    "oil_lamp", "wall_lamp", "hide_hood", "hide_pants",
 ]
 
 

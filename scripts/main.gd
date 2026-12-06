@@ -963,6 +963,8 @@ func _try_gather(def: Dictionary) -> void:
 	else:
 		e = world.harvest_near(point, 0.7)
 	var is_tree: bool = not e.is_empty() and e["kind"] == "tree"
+	if e.is_empty() and _hit_cactus(point):
+		return
 	if e.is_empty():
 		fx.impact(point)
 	elif is_tree:
@@ -989,6 +991,21 @@ func _try_gather(def: Dictionary) -> void:
 		if is_tree:
 			sfx.play("timber", 0.8)
 
+## Удар по кактусу (0.18.1): он не рубится. Голой рукой — уколоться; плоды собирают клавишей E
+func _hit_cactus(point: Vector3) -> bool:
+	var c := world.cactus_near(point, 0.35)
+	if c.is_empty():
+		return false
+	fx.impact(point, Color(0.35, 0.55, 0.28), 8)
+	player.vm.hit_kick(0.7)
+	sfx.play("hit", 0.4)
+	if player.weapon == "fists":
+		player.damage(3.0, (player.position - point).normalized())
+		hud.message("Колючки! Голой рукой кактус лучше не трогать", "warn")
+	else:
+		hud.message("Кактус не рубится. Спелые плоды собирают руками (E)", "info")
+	return true
+
 func harvest_msg(is_tree: bool) -> String:
 	return "Дерево срублено — вырастет снова минут через 10" if is_tree else "Глыба разбита — появится снова минут через 7"
 
@@ -1003,11 +1020,24 @@ func _world_events() -> void:
 				for k in 4:
 					fx.dirt(b.lerp(p, k / 3.0), 4)
 				sfx.at("thud", d, 0.05)
+				if String(ev.get("type", "")) == "palm" and net.mode != "client":
+					drop_palm_coconuts(b, ev.get("crown", p))
 			"rubble":
 				fx.impact(p + Vector3(0, 0.6, 0), Color(0.6, 0.58, 0.55), 24)
 				fx.dirt(p, 8)
 				sfx.at("thud", d, 0.05, 0.6)
 	world.events.clear()
+
+## Срубленная пальма роняет кокосы из кроны: они лежат кучкой там, куда упала верхушка (5–10 мин)
+func drop_palm_coconuts(base: Vector3, crown: Vector3) -> Dictionary:
+	var at := Vector3(crown.x, 0, crown.z)
+	# верхушка упала в море — кокосы выкатываются ближе к берегу
+	for k in 6:
+		if world.h(at.x, at.z) > 0.3:
+			break
+		at = at.lerp(Vector3(base.x, 0, base.z), 0.3)
+	at.y = world.h(at.x, at.z)
+	return drop_bag(at, {"coconut": randi_range(2, 4)}, "Кокосы", "coconuts")
 
 ## Забрать объект мира (растение, мелкий ресурс, ягоды, предмет на земле): меняет мир, возвращает {id: количество}.
 ## У хозяина сетевой игры вызывается и для запросов клиентов.
@@ -1191,8 +1221,9 @@ func drop_bag_local(pos: Vector3, items_in: Variant, nm: String, nid: int = -1, 
 	game3d.add_child(node)
 	if kind != "bag":
 		node.rotation.y = randf() * TAU
-	var it := {"type": "container", "kind": kind, "name": nm, "node": node, "pos": node.position + Vector3(0, 0.3 if kind == "bag" else 0.6, 0), "items": items, "respawn": 0.0, "remove_on_empty": kind != "corpse",
-		"life": WorldEvents.DROP_LIFE if kind == "airdrop" else (BODY_LIFE if kind == "corpse" else 300.0), "empty": false, "timer": 0.0,
+	var low := kind == "bag" or kind == "coconuts"
+	var it := {"type": "container", "kind": kind, "name": nm, "node": node, "pos": node.position + Vector3(0, 0.25 if low else 0.6, 0), "items": items, "respawn": 0.0, "remove_on_empty": kind != "corpse",
+		"life": WorldEvents.DROP_LIFE if kind == "airdrop" else (BODY_LIFE if kind == "corpse" else (600.0 if kind == "coconuts" else 300.0)), "empty": false, "timer": 0.0,
 		"nid": nid if nid >= 0 else new_nid()}
 	if kind == "corpse":
 		it["pos"] = node.global_transform * Vector3(0, 0.35, -0.75)
@@ -1702,12 +1733,16 @@ func prompt_for(it) -> String:
 				return "[E] Взломать замок: %s (%d с, на шум придут мародёры)" % [it["name"], int(it["hack"])]
 			if it["empty"] or Inv.is_empty(it["items"]):
 				return "%s — пусто" % it["name"]
+			if String(it.get("kind", "")) == "coconuts":
+				return "[E] Подобрать: кокосы ×%d" % Inv.count(it["items"], "coconut")
 			return "[E] Обыскать: %s" % it["name"]
 		"mondoor", "switch":
 			return mon_prompt(it)
 		"plant":
 			return "[E] Собрать: %s" % it["name"]
 		"collect":
+			if it.get("grown", false):
+				return "[E] Собрать: %s" % String(it["name"]).to_lower()
 			return "[E] Подобрать: %s" % it["name"]
 		"deploy":
 			match String(it["kind"]):
@@ -1741,7 +1776,10 @@ func prompt_for(it) -> String:
 	return ""
 
 func interact() -> void:
-	var it = find_interact()
+	interact_with(find_interact())
+
+## Действие с объектом (E): торговец, житель, ящик, растение, дверь…
+func interact_with(it) -> void:
 	if it == null:
 		return
 	if it is Trader:
@@ -1796,6 +1834,11 @@ func interact() -> void:
 			if not _open_busy_check(it):
 				return
 			hud.open_loot(it)
+			if String(it.get("kind", "")) == "coconuts":
+				# кокосы с земли подбираются сразу, без окна обыска
+				hud.loot_all()
+				if hud.panel != "":
+					hud.close_panel(true)
 		"plant", "collect", "bush", "pickup":
 			_take_or_request(it)
 		"door":
@@ -2632,7 +2675,7 @@ func pick_bandit_resource(base: Dictionary) -> Dictionary:
 	var c := Vector2(float(base["x"]), float(base["z"]))
 	var cand: Array = []
 	for e in world.harvest_all:
-		if int(e["left"]) < int(e["max"]) / 2:
+		if int(e["max"]) <= 0 or int(e["left"]) < int(e["max"]) / 2:
 			continue
 		var ep: Vector3 = e["pos"]
 		var d := Vector2(ep.x, ep.z).distance_to(c)
@@ -4773,7 +4816,7 @@ func _test_v17() -> bool:
 	var trees := {}
 	var wrong := {}
 	for e in world.harvest_all:
-		if e["kind"] != "tree":
+		if e["kind"] != "tree" and e["kind"] != "cactus":
 			continue
 		var tp := String(e["type"])
 		trees[tp] = int(trees.get(tp, 0)) + 1
@@ -5211,12 +5254,17 @@ func _test_v18() -> bool:
 	# 10. наполнение биомов: у каждого биома свои находки
 	var finds: Dictionary = world.veg_counts.get("finds", {})
 	var want := {"banana": [Terrain.B_JUNGLE], "cactus_fruit": [Terrain.B_DESERT], "pine_nuts": [Terrain.B_SNOW],
-		"herbs": [Terrain.B_JUNGLE, Terrain.B_MOUNT, Terrain.B_PLAINS], "resin": [Terrain.B_FOREST, Terrain.B_MOUNT, Terrain.B_SNOW], "driftwood": [Terrain.B_BEACH]}
+		"herbs": [Terrain.B_JUNGLE, Terrain.B_MOUNT, Terrain.B_PLAINS], "resin": [Terrain.B_FOREST, Terrain.B_MOUNT, Terrain.B_SNOW], "driftwood": [Terrain.B_BEACH],
+		"resin_drip": [Terrain.B_FOREST, Terrain.B_MOUNT, Terrain.B_SNOW]}
 	var wrong := 0
 	for it in world.interactables:
 		var k := String(it.get("kind", ""))
 		if String(it.get("type", "")) == "collect" and want.has(k):
 			var pp: Vector3 = it["pos"]
+			if it.has("tree_hi"):
+				pp = world.harvest_all[int(it["tree_hi"])]["pos"]
+			elif it.get("cactus", false):
+				pp = it["node"].position
 			if not (want[k] as Array).has(T.biome(pp.x, pp.z)):
 				wrong += 1
 	_log("находки биомов: %s, не на своём месте %d" % [str(finds), wrong])
@@ -5225,6 +5273,7 @@ func _test_v18() -> bool:
 			errs.append("мало находок «%s»: %d" % [k, int(finds.get(k, 0))])
 	if wrong > 0:
 		errs.append("находки не в своём биоме: %d" % wrong)
+	await _test_v181(errs)
 	# уборка
 	player.position = keep_pos
 	player.velocity = Vector3.ZERO
@@ -5240,6 +5289,162 @@ func _test_v18() -> bool:
 		_log("V18 ERR: " + str(er))
 	_log("v0.18: ошибок %d" % errs.size())
 	return errs.is_empty()
+
+## v0.18.1: бананы растут на растениях, кактус — не дерево (плоды на нём), смола на стволах, кокосы со срубленной пальмы
+func _test_v181(errs: Array) -> void:
+	var far := Vector3(1e6, 0, 1e6)
+	var keep_hour := hour
+	hour = 12.0
+	sky.update(hour)
+	# 1. кактус не рубится, голой рукой колется
+	# 0. у всех новых вещей есть картинка и модель в руке
+	for id in ["banana", "cactus_fruit", "pine_nuts", "herbs", "fish_meat", "fat", "resin", "turpentine", "lamp_oil", "oil_lamp", "wall_lamp", "hide_hood", "hide_pants"]:
+		var tx := Icons.tex(id)
+		if tx == null or tx.get_width() != tx.get_height():
+			errs.append("нет квадратной картинки у «%s»" % id)
+		if id == "oil_lamp":
+			continue
+		var hm := Models.held_item(id)
+		var n := hm.find_children("*", "MeshInstance3D", true, false).size()
+		if n < 3:
+			errs.append("у «%s» нет модели в руке (%d деталей)" % [id, n])
+		hm.free()
+	var cac: Dictionary = {}
+	for e in world.harvest_all:
+		if String(e["kind"]) == "cactus":
+			cac = e
+			break
+	if cac.is_empty():
+		errs.append("нет кактусов")
+	else:
+		var got := world.hit_harvest(cac, {"wood": 1000, "ore": 1000}, player.position)
+		var cp: Vector3 = cac["pos"]
+		var hn := world.harvest_near(cp + Vector3(0, 1.0, 0), 0.7)
+		if not got.is_empty() or (not hn.is_empty() and is_same(hn, cac)) or cac.get("gone", false):
+			errs.append("кактус рубится как дерево: %s" % str(got))
+		if world.cactus_near(cp + Vector3(0.4, 1.0, 0), 0.35).is_empty():
+			errs.append("кактус не находится рядом с собой")
+		player.set_weapon("fists")
+		player.hp = 100.0
+		var prick := _hit_cactus(cp + Vector3(0.3, 1.0, 0))
+		if not prick or player.hp >= 100.0:
+			errs.append("кактус не колется: %s, здоровье %.1f" % [str(prick), player.hp])
+		player.hp = 100000.0
+	# 2. плоды на кактусе собираются, а сам кактус остаётся
+	var fr: Dictionary = {}
+	var ban: Dictionary = {}
+	var drip: Dictionary = {}
+	var n_fr := 0
+	var n_ban := 0
+	var n_drip := 0
+	for it in world.interactables:
+		if String(it.get("type", "")) != "collect" or not it["has"]:
+			continue
+		if it.get("cactus", false):
+			n_fr += 1
+			if fr.is_empty():
+				fr = it
+		elif String(it["kind"]) == "banana":
+			n_ban += 1
+			if ban.is_empty() and it.get("grown", false):
+				ban = it
+		elif String(it["kind"]) == "resin_drip":
+			n_drip += 1
+			if drip.is_empty() and it.has("tree_hi"):
+				drip = it
+	_log("  плоды на кактусах %d, банановых растений %d, смолы на стволах %d" % [n_fr, n_ban, n_drip])
+	if n_fr < 30 or n_ban < 30 or n_drip < 30:
+		errs.append("мало растущих находок: кактусы %d, бананы %d, смола %d" % [n_fr, n_ban, n_drip])
+	if not fr.is_empty():
+		await _view_shot((fr["node"] as Node3D).position + Vector3(0, 1.6, 0), 4.2, "18_cactus_fruit")
+		var g1 := take_obj(fr)
+		if int(g1.get("cactus_fruit", 0)) < 2 or fr["has"] or (fr["node"] as Node3D).visible:
+			errs.append("плоды кактуса не собираются: %s" % str(g1))
+	# 3. банан: гроздь срывается, растение стоит
+	if ban.is_empty():
+		errs.append("нет банановых растений с гроздьями")
+	else:
+		var bunch: Node3D = ban["node"]
+		var plant := bunch.get_parent() as Node3D
+		await _view_shot(ban["pos"] + Vector3(0, 0.2, 0), 3.4, "18_banana")
+		if prompt_for(ban).find("Собрать") < 0:
+			errs.append("у банана нет подсказки «Собрать»: %s" % prompt_for(ban))
+		var g2 := take_obj(ban)
+		if int(g2.get("banana", 0)) < 3 or bunch.visible or plant == null or not plant.visible:
+			errs.append("банан: собрано %s, гроздь видна %s, растение видно %s" % [str(g2), str(bunch.visible), str(plant != null and plant.visible)])
+	# 4. смола на стволе: пропадает с деревом и возвращается, когда оно вырастет
+	if drip.is_empty():
+		errs.append("нет смолы на стволах")
+	else:
+		var tree: Dictionary = world.harvest_all[int(drip["tree_hi"])]
+		var tp0: Vector3 = tree["pos"]
+		var out := Vector3((drip["pos"] as Vector3).x - tp0.x, 0, (drip["pos"] as Vector3).z - tp0.z).normalized()
+		await _view_shot(drip["pos"], 1.8, "18_resin_drip", out)
+		var hits := 0
+		while int(tree["left"]) > 0 and hits < 300:
+			world.hit_harvest(tree, {"wood": 1000}, player.position)
+			hits += 1
+		if not tree.get("gone", false) or drip["has"]:
+			errs.append("смола осталась висеть на срубленном дереве")
+		world.player_pos = far
+		world.update(2000.0, elapsed, 1.0)
+		world.update(1.0, elapsed, 1.0)
+		if tree.get("gone", true) or not drip["has"]:
+			errs.append("смола не вернулась на выросшее дерево: дерево срублено %s, смола %s" % [str(tree.get("gone", true)), str(drip["has"])])
+		world.player_pos = player.position
+	# 5. срубленная пальма роняет кокосы, они подбираются по E без окна обыска
+	var palm: Dictionary = {}
+	for e in world.harvest_all:
+		var pp: Vector3 = e["pos"]
+		if String(e.get("type", "")) == "palm" and not e.get("gone", false) and int(e["left"]) > 0 and pp.y > 2.0 and world.h(pp.x + 6.0, pp.z) > 1.0:
+			palm = e
+			break
+	if palm.is_empty():
+		errs.append("нет пальмы для проверки кокосов")
+	else:
+		var pp: Vector3 = palm["pos"]
+		var before := world.interactables.filter(func(x): return String(x.get("kind", "")) == "coconuts").size()
+		world.events.clear()
+		var hits := 0
+		while int(palm["left"]) > 0 and hits < 300:
+			world.hit_harvest(palm, {"wood": 1000}, pp - Vector3(3, 0, 0))
+			hits += 1
+		for k in 80:
+			world._tick_anims(0.05)
+		_world_events()
+		var pile: Dictionary = {}
+		for x in world.interactables:
+			if String(x.get("kind", "")) == "coconuts" and Vector2((x["pos"] as Vector3).x - pp.x, (x["pos"] as Vector3).z - pp.z).length() < 14.0:
+				pile = x
+		var after := world.interactables.filter(func(x): return String(x.get("kind", "")) == "coconuts").size()
+		if pile.is_empty() or after <= before:
+			errs.append("со срубленной пальмы не упали кокосы")
+		else:
+			var n := Inv.count(pile["items"], "coconut")
+			var c0 := player.count("coconut")
+			if prompt_for(pile).find("кокосы") < 0:
+				errs.append("подсказка у кокосов: %s" % prompt_for(pile))
+			interact_with(pile)
+			await get_tree().process_frame
+			_log("  пальма: упало кокосов %d в %.1f м от ствола, подобрано %d" % [n, Vector2((pile["pos"] as Vector3).x - pp.x, (pile["pos"] as Vector3).z - pp.z).length(), player.count("coconut") - c0])
+			if n < 2 or player.count("coconut") - c0 != n or world.interactables.has(pile) or hud.panel != "":
+				errs.append("кокосы не подбираются: %d из %d, куча осталась %s, окно «%s»" % [player.count("coconut") - c0, n, str(world.interactables.has(pile)), hud.panel])
+			hud.close_panel(true)
+	hour = keep_hour
+	sky.update(hour)
+
+## Скриншот объекта: игрок в dist м от точки (со стороны side или наискосок) смотрит на неё; только в режиме скриншотов
+func _view_shot(p: Vector3, dist: float, nm: String, side: Vector3 = Vector3(0.8, 0, 0.6)) -> void:
+	if shots_dir == "":
+		return
+	var keep := player.position
+	var at := p + side.normalized() * dist
+	player.velocity = Vector3.ZERO
+	player.position = Vector3(at.x, world.h(at.x, at.z) + 0.05, at.z)
+	_look_at(p)
+	await _frames(20)
+	await _shot(nm)
+	player.position = keep
 
 ## v0.16: задания жителей, репутация, стражник-компаньон
 func _test_v16() -> bool:
@@ -6199,7 +6404,7 @@ func _test_save_load() -> bool:
 	for e in world.harvest_all:
 		if n_res >= 2:
 			break
-		if not e.get("gone", false) and int(e["left"]) == int(e["max"]):
+		if not e.get("gone", false) and int(e["max"]) > 0 and int(e["left"]) == int(e["max"]):
 			if n_res == 0:
 				while int(e["left"]) > 0:
 					world.hit_harvest(e, {"wood": 1000, "ore": 1000})

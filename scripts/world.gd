@@ -55,15 +55,17 @@ const COLLECT := {
 	"mushroom": {"name": "Грибы", "item": "mushroom", "amount": [1, 3], "respawn": 360.0},
 	"coconut": {"name": "Кокос", "item": "coconut", "amount": [1, 2], "respawn": 480.0},
 	# наполнение биомов (0.18): у каждого биома своя еда и находки
-	"banana": {"name": "Гроздь бананов", "item": "banana", "amount": [2, 4], "respawn": 480.0},
-	"cactus_fruit": {"name": "Плоды кактуса", "item": "cactus_fruit", "amount": [1, 3], "respawn": 480.0},
+	"banana": {"name": "Гроздь бананов", "item": "banana", "amount": [3, 5], "respawn": 600.0},
+	"cactus_fruit": {"name": "Плоды кактуса", "item": "cactus_fruit", "amount": [2, 3], "respawn": 540.0},
 	"pine_nuts": {"name": "Кедровые шишки", "item": "pine_nuts", "amount": [2, 4], "respawn": 480.0},
 	"herbs": {"name": "Целебные травы", "item": "herbs", "amount": [1, 2], "respawn": 420.0},
 	"resin": {"name": "Потёки смолы", "item": "resin", "amount": [2, 4], "respawn": 420.0},
+	"resin_drip": {"name": "Смола на стволе", "item": "resin", "amount": [1, 3], "respawn": 600.0},
 	"driftwood": {"name": "Плавник", "item": "wood", "amount": [30, 50], "respawn": 360.0},
 }
 ## Находки, появившиеся в 0.18: в отпечатке мира старых сохранений их не было (uid_sig_legacy)
-const COLLECT_018 := ["banana", "cactus_fruit", "pine_nuts", "herbs", "resin", "driftwood"]
+const COLLECT_018 := ["banana", "cactus_fruit", "pine_nuts", "herbs", "resin", "driftwood", "resin_drip"]
+var n_uid_legacy := 0     # сколько объектов мира было до находок 0.18 (у них те же номера, что в 0.17)
 
 func _init(parent: Node3D, s: int) -> void:
 	seed_v = s
@@ -105,7 +107,9 @@ func _init(parent: Node3D, s: int) -> void:
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()
 	uid_sig = _sig(interactables, "type")
-	uid_sig_legacy = _sig(interactables.filter(func(e): return not COLLECT_018.has(String(e.get("kind", "")))), "type")
+	var legacy: Array = interactables.filter(func(e): return not COLLECT_018.has(String(e.get("kind", ""))))
+	uid_sig_legacy = _sig(legacy, "type")
+	n_uid_legacy = legacy.size()
 	harvest_sig = _sig(harvest_all, "kind")
 	randomize()
 
@@ -113,7 +117,10 @@ static func _sig(arr: Array, key: String) -> int:
 	var parts := PackedStringArray()
 	for e in arr:
 		var p: Vector3 = e.get("pos", Vector3.ZERO)
-		parts.append("%s:%d:%d" % [String(e.get(key, "")), roundi(p.x), roundi(p.z)])
+		var k := String(e.get(key, ""))
+		if k == "cactus":
+			k = "tree"    # до 0.18.1 кактус считался деревом — отпечаток ресурсов прежний, срубленное в сохранениях на месте
+		parts.append("%s:%d:%d" % [k, roundi(p.x), roundi(p.z)])
 	return hash("|".join(parts))
 
 func h(x: float, z: float) -> float:
@@ -611,7 +618,11 @@ func _grid_add(e: Dictionary) -> void:
 func _add_tree(type: String, tf: Transform3D, idx: int, cs: CollisionShape3D, amount: int) -> void:
 	var s := tf.basis.get_scale().x
 	if type == "cactus":
-		s = minf(s, 1.0)
+		# кактус (0.18.1) — не дерево: не рубится и не падает, на нём растут плоды (см. scatter_biome_finds).
+		# Запись в списке ресурсов остаётся пустой (left = max = 0), чтобы номера остальных ресурсов не сдвинулись
+		_grid_add({"kind": "cactus", "type": type, "pos": tf.origin, "r": 0.32 * s + 0.1, "left": 0, "max": 0,
+			"key": _chunk_key(tf.origin.x, tf.origin.z, 275.0), "idx": idx, "xf": tf, "cs": cs, "timer": 0.0})
+		return
 	_grid_add({"kind": "tree", "type": type, "pos": tf.origin, "r": 0.45 * s + 0.2, "left": int(amount * s), "max": int(amount * s),
 		"key": _chunk_key(tf.origin.x, tf.origin.z, 275.0), "idx": idx, "xf": tf, "cs": cs, "timer": 0.0})
 
@@ -633,6 +644,20 @@ func harvest_near(p: Vector3, extra: float = 0.6) -> Dictionary:
 					best = e
 	return best
 
+## Кактус рядом с точкой (по горизонтали): {} — нет
+func cactus_near(p: Vector3, extra: float = 0.5) -> Dictionary:
+	var cx := floori(p.x / HCELL)
+	var cz := floori(p.z / HCELL)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			for e in harvest_grid.get(Vector2i(cx + dx, cz + dz), []):
+				if String(e["kind"]) != "cactus":
+					continue
+				var ep: Vector3 = e["pos"]
+				if Vector2(ep.x - p.x, ep.z - p.z).length() - float(e["r"]) < extra and p.y > ep.y - 1.0 and p.y < ep.y + 5.0:
+					return e
+	return {}
+
 ## Удар инструментом по ресурсу: возвращает {id: количество}.
 ## from — откуда бьют (дерево падает от игрока)
 func hit_harvest(e: Dictionary, gather: Dictionary, from: Vector3 = Vector3.INF) -> Dictionary:
@@ -648,12 +673,10 @@ func hit_harvest(e: Dictionary, gather: Dictionary, from: Vector3 = Vector3.INF)
 		a += maxi(1, int(e["max"]) / 8)
 	if is_tree:
 		out["wood"] = a
-		# хвойные иногда «плачут» смолой, с кактуса падает плод (0.18)
+		# хвойные иногда «плачут» смолой (0.18)
 		var tt := String(e.get("type", ""))
 		if (tt == "pine" or tt == "spine") and randf() < 0.15:
 			out["resin"] = 1
-		elif tt == "cactus" and randf() < 0.2:
-			out["cactus_fruit"] = 1
 	else:
 		match String(e["ore"]):
 			"stone":
@@ -733,6 +756,12 @@ func _deplete(e: Dictionary, gone: bool, from: Vector3 = Vector3.INF, instant: b
 	(e["cs"] as CollisionShape3D).set_deferred("disabled", gone)
 	if e["kind"] == "tree":
 		_stump(e, gone)
+		# потёки смолы на стволе пропадают вместе с деревом и снова появляются, когда оно вырастет
+		var drip = e.get("drip")
+		if gone and drip is Dictionary and bool(drip["has"]):
+			set_plant(drip, false)
+			drip["timer"] = float(drip["respawn"]) * randf_range(0.8, 1.2)
+			mark(drip)
 		if gone:
 			if instant:
 				_tree_set(e, _tree_hidden(e))
@@ -825,7 +854,8 @@ func _tick_anims(dt: float) -> void:
 				if ang >= 1.42 and not a["thud"]:
 					a["thud"] = true
 					var top := tf.origin + Basis(axis, ang) * Vector3(0, 5.0 * tf.basis.get_scale().y, 0)
-					events.append({"t": "thud", "pos": top, "base": tf.origin})
+					events.append({"t": "thud", "pos": top, "base": tf.origin, "type": String(e.get("type", "")),
+						"crown": tf.origin + Basis(axis, ang) * Vector3(0, 7.0 * tf.basis.get_scale().y, 0)})
 				var sc := 1.0
 				if t > 2.4:
 					sc = maxf(0.001, 1.0 - (t - 2.4) / 0.7)
@@ -861,6 +891,8 @@ func apply_harvest_state(list: Array) -> void:
 		if i < 0 or i >= harvest_all.size():
 			continue
 		var e: Dictionary = harvest_all[i]
+		if int(e["max"]) <= 0:
+			continue     # кактус из старого сохранения (тогда он рубился)
 		if bool(v[3]):
 			_deplete(e, true, Vector3.INF, true)
 			e["timer"] = float(v[2])
@@ -1120,11 +1152,11 @@ func scatter_collectibles() -> void:
 
 ## Находки биомов (0.18) — отдельным проходом после остальной генерации, чтобы прежние объекты острова
 ## остались на своих местах и с теми же номерами (сохранения 0.17 подходят):
-##  джунгли — бананы, пустыня — плоды кактусов, снега — кедровые шишки, горы и равнины — целебные травы,
-##  хвойные леса, горы и снега — потёки смолы (сырьё для лампового масла), пляж — плавник
+##  джунгли — банановые растения с гроздьями, пустыня — плоды на кактусах, снега — кедровые шишки,
+##  горы и равнины — целебные травы, хвойные леса, горы и снега — смола на пнях и потёки на стволах елей, пляж — плавник
 func scatter_biome_finds() -> void:
 	var counts := {}
-	var limits := {"banana": 110, "cactus_fruit": 90, "pine_nuts": 90, "herbs": 120, "resin": 120, "driftwood": 80}
+	var limits := {"banana": 110, "cactus_fruit": 150, "pine_nuts": 90, "herbs": 120, "resin": 120, "driftwood": 80, "resin_drip": 170}
 	for k in limits:
 		counts[k] = 0
 	for t in 60000:
@@ -1142,8 +1174,6 @@ func scatter_biome_finds() -> void:
 			kind = "driftwood" if r < 0.5 and hh < 2.5 else ""
 		elif b == Terrain.B_JUNGLE:
 			kind = "banana" if r < 0.6 else "herbs"
-		elif b == Terrain.B_DESERT:
-			kind = "cactus_fruit" if r < 0.7 else ""
 		elif b == Terrain.B_SNOW:
 			kind = "pine_nuts" if r < 0.55 else "resin"
 		elif b == Terrain.B_MOUNT:
@@ -1154,9 +1184,191 @@ func scatter_biome_finds() -> void:
 			kind = "resin" if r < 0.4 and (hh > 12.0 or terrain.forest(x, z) > 0.3) else ""
 		if kind == "" or int(counts[kind]) >= int(limits[kind]):
 			continue
-		add_collect(kind, x, z)
+		if kind == "banana":
+			# банан — высокое растение: не впритык к деревьям и не на склоне
+			if terrain.slope(x, z) > 0.3 or not harvest_near(Vector3(x, hh, z), 1.4).is_empty():
+				continue
+			add_banana(x, z)
+		else:
+			add_collect(kind, x, z)
 		counts[kind] = int(counts[kind]) + 1
+	# плоды растут на самих кактусах, смола выступает на стволах хвойных
+	for e in harvest_all:
+		var tp := String(e.get("type", ""))
+		if tp == "cactus" and rng.randf() < 0.55 and int(counts["cactus_fruit"]) < int(limits["cactus_fruit"]):
+			add_cactus_fruit(e)
+			counts["cactus_fruit"] = int(counts["cactus_fruit"]) + 1
+		elif (tp == "pine" or tp == "spine") and rng.randf() < 0.3 and int(counts["resin_drip"]) < int(limits["resin_drip"]):
+			add_resin_drip(e, rng.randf() * TAU)
+			counts["resin_drip"] = int(counts["resin_drip"]) + 1
 	veg_counts["finds"] = counts
+
+## Растущая находка: растение (plant_node) стоит всегда, а собирается только плод (fruit) — он и прячется до нового урожая
+func _add_grown(kind: String, fruit: Node3D, pos: Vector3) -> Dictionary:
+	var c: Dictionary = COLLECT[kind]
+	var it := {"type": "collect", "kind": kind, "item": c["item"], "name": c["name"], "amount": c["amount"], "respawn": c["respawn"],
+		"node": fruit, "pos": pos, "has": true, "timer": 0.0, "grown": true}
+	interactables.append(it)
+	return it
+
+## Банановое растение (джунгли): ложный ствол из листовых влагалищ, широкие листья и свисающая гроздь с «сердцем»
+func add_banana(x: float, z: float) -> void:
+	var hh := h(x, z)
+	var sc := rng.randf_range(0.85, 1.2)
+	var plant := MeshInstance3D.new()
+	plant.mesh = _banana_meshes()[0]
+	plant.position = Vector3(x, hh - 0.05, z)
+	plant.rotation.y = rng.randf() * TAU
+	plant.scale = Vector3.ONE * sc
+	plant.visibility_range_end = 200.0
+	root.add_child(plant)
+	var fruit := MeshInstance3D.new()
+	fruit.mesh = _banana_meshes()[1]
+	plant.add_child(fruit)
+	_add_collider(x, z, 0.15 * sc, hh - 0.5, hh + 2.3 * sc)
+	_add_grown("banana", fruit, plant.transform * Vector3(0.42, 1.45, 0))
+
+## Плоды опунции на макушке и «руках» кактуса
+func add_cactus_fruit(e: Dictionary) -> void:
+	var tf: Transform3D = e["xf"]
+	var fruit := MeshInstance3D.new()
+	fruit.mesh = _cactus_fruit_mesh()
+	fruit.transform = tf
+	fruit.visibility_range_end = 160.0
+	root.add_child(fruit)
+	var it := _add_grown("cactus_fruit", fruit, tf * Vector3(0, 1.9, 0))
+	it["cactus"] = true
+
+## Потёки смолы на стволе ели или пихты (собираются руками; пропадают, пока дерево срублено)
+func add_resin_drip(e: Dictionary, a: float) -> void:
+	var tf: Transform3D = e["xf"]
+	var s := tf.basis.get_scale().x
+	var y := 1.3
+	var r := (0.42 - 0.16 * y / 7.6) * s
+	var dir := Vector3(cos(a), 0, sin(a))
+	var mi := MeshInstance3D.new()
+	mi.mesh = _resin_drip_mesh()
+	mi.position = tf.origin + dir * r + Vector3(0, y * tf.basis.get_scale().y, 0)
+	mi.rotation.y = -a
+	mi.visibility_range_end = 90.0
+	root.add_child(mi)
+	var it := _add_grown("resin_drip", mi, mi.position + dir * 0.05)
+	it["tree_hi"] = int(e["hi"])
+	e["drip"] = it
+
+var _banana_cache: Array = []
+func _banana_meshes() -> Array:
+	if not _banana_cache.is_empty():
+		return _banana_cache
+	var stem_m := Tex.mat("bark", Color(0.62, 0.72, 0.42), false, 1.0)
+	var parts: Array = [[Models.cyl(0.1, 0.16, 2.3, 9), Transform3D(Basis.IDENTITY, Vector3(0, 1.15, 0)), stem_m]]
+	# сухие нижние листья, прижатые к стволу
+	var dry := Tex.color_mat(Color(0.55, 0.42, 0.24), {"roughness": 1.0, "double": true})
+	for i in 3:
+		var a := i * 2.1
+		parts.append([Models.box(Vector3(0.22, 0.9, 0.01)), Transform3D(Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, 0.25), Vector3(cos(a) * 0.16, 0.9, -sin(a) * 0.16)), dry])
+	var plant := Models.merge(parts)
+	# листья: широкие изогнутые лопасти от макушки, с более светлой средней жилкой
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := Vector3(0, 2.25, 0)
+	for i in 7:
+		var yaw := i / 7.0 * TAU + (i % 2) * 0.35
+		var lift := 0.55 + (i % 3) * 0.18
+		var segs := 6
+		var L := 1.9 - (i % 3) * 0.2
+		var prev: Array = []
+		for sgi in segs + 1:
+			var t := float(sgi) / segs
+			var w := 0.42 * sin(PI * minf(1.0, t * 1.05 + 0.04)) + 0.03
+			# лист поднимается из макушки и свешивается к концу
+			var along := Vector3(0, sin(lift) * t * L - t * t * L * 0.75, cos(lift) * t * L)
+			var b := Basis(Vector3.UP, yaw)
+			var droop := t * 0.25
+			var lft := b * (along + Vector3(-w, -droop * w, 0)) + top
+			var mid := b * (along + Vector3(0, 0.03, 0)) + top
+			var rgt := b * (along + Vector3(w, -droop * w, 0)) + top
+			var row := [lft, mid, rgt]
+			if not prev.is_empty():
+				for side in 2:
+					var p0: Vector3 = prev[side]
+					var p1: Vector3 = prev[side + 1]
+					var q0: Vector3 = row[side]
+					var q1: Vector3 = row[side + 1]
+					var nrm := (p1 - p0).cross(q0 - p0).normalized()
+					if nrm.y < 0:
+						nrm = -nrm
+					var shade := 0.85 + 0.15 * float(side)
+					for v in [[p0, side == 1], [p1, side == 0], [q0, side == 1], [p1, side == 0], [q1, side == 0], [q0, side == 1]]:
+						var is_mid: bool = v[1]
+						st.set_color(Color(0.62, 0.78, 0.36) if is_mid else Color(0.24 * shade, 0.52 * shade, 0.16 * shade))
+						st.set_normal(nrm)
+						st.add_vertex(v[0])
+			prev = row
+	var leaves := st.commit()
+	var lm := StandardMaterial3D.new()
+	lm.vertex_color_use_as_albedo = true
+	lm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	lm.roughness = 0.75
+	leaves.surface_set_material(0, lm)
+	# лист — отдельная поверхность растения
+	var pm := plant as ArrayMesh
+	var arr := leaves.surface_get_arrays(0)
+	pm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	pm.surface_set_material(pm.get_surface_count() - 1, lm)
+	# гроздь: изогнутая плодоножка, ярусы «рук» с пальцами, загнутыми вверх, и фиолетовое сердце внизу
+	var fp: Array = []
+	var stalk := Tex.color_mat(Color(0.36, 0.48, 0.2), {"roughness": 0.8})
+	var peel := Tex.color_mat(Color(0.86, 0.8, 0.26), {"roughness": 0.55})
+	var peel2 := Tex.color_mat(Color(0.62, 0.72, 0.22), {"roughness": 0.6})
+	fp.append([Models.cyl(0.03, 0.035, 0.5, 6), Transform3D(Basis(Vector3.FORWARD, 2.0), Vector3(0.2, 2.05, 0)), stalk])
+	fp.append([Models.cyl(0.03, 0.03, 0.85, 6), Transform3D(Basis.IDENTITY, Vector3(0.42, 1.5, 0)), stalk])
+	for tier in 4:
+		var y := 1.78 - tier * 0.17
+		var n := 7 - tier
+		for k in n:
+			var a := k * TAU / n + tier * 0.4
+			var ring := 0.11 - tier * 0.01
+			# пальцы загибаются наружу и вверх, как у настоящей грозди
+			var b := Basis(Vector3.UP, a) * Basis(Vector3.BACK, -0.55)
+			fp.append([Models.cyl(0.016, 0.022, 0.17, 6), Transform3D(b, Vector3(0.42 + cos(a) * ring, y, -sin(a) * ring)), peel if (k + tier) % 3 != 0 else peel2])
+	var heart := Tex.color_mat(Color(0.42, 0.1, 0.22), {"roughness": 0.5})
+	fp.append([Models.cyl(0.0, 0.06, 0.2, 8), Transform3D(Basis(Vector3.RIGHT, PI), Vector3(0.42, 0.98, 0)), heart])
+	fp.append([Models.sphere(0.06, 8, 5), Transform3D(Basis.IDENTITY, Vector3(0.42, 1.09, 0)), heart])
+	_banana_cache = [plant, Models.merge(fp)]
+	return _banana_cache
+
+var _cactus_fruit_m: Mesh
+func _cactus_fruit_mesh() -> Mesh:
+	if _cactus_fruit_m != null:
+		return _cactus_fruit_m
+	var fruit := Tex.color_mat(Color(0.8, 0.16, 0.36), {"roughness": 0.5})
+	var parts: Array = []
+	# верх колонны и концы «рук» (как в _cactus_mesh)
+	for tip in [[Vector3(0, 3.2, 0), 0.26, 4], [Vector3(0.82, 2.3, 0), 0.13, 3], [Vector3(-0.82, 2.65, 0), 0.13, 2]]:
+		var c: Vector3 = tip[0]
+		var rr: float = tip[1]
+		for i in int(tip[2]):
+			var a := i * TAU / float(tip[2]) + 0.5
+			var p := c + Vector3(cos(a) * rr * 0.62, rr * 0.78, sin(a) * rr * 0.62)
+			parts.append([Models.sphere(0.055, 8, 5), Transform3D(Basis(Vector3(cos(a), 0, sin(a)).cross(Vector3.UP).normalized(), -0.4).scaled(Vector3(1, 1.35, 1)), p), fruit])
+	_cactus_fruit_m = Models.merge(parts)
+	return _cactus_fruit_m
+
+var _resin_drip_m: Mesh
+func _resin_drip_mesh() -> Mesh:
+	if _resin_drip_m != null:
+		return _resin_drip_m
+	var amber := Tex.color_mat(Color(0.96, 0.62, 0.12), {"roughness": 0.12, "metallic": 0.1, "emission": Color(0.45, 0.22, 0.02), "emission_energy": 0.35})
+	var dark := Tex.color_mat(Color(0.7, 0.38, 0.08), {"roughness": 0.2})
+	var parts: Array = [[Models.box(Vector3(0.025, 0.42, 0.07)), Transform3D(Basis.IDENTITY, Vector3(0, 0.02, 0)), dark]]
+	for i in 4:
+		var y := 0.18 - i * 0.12
+		var k := 1.0 - i * 0.12
+		parts.append([Models.sphere(0.04 * k, 7, 5), Transform3D(Basis.IDENTITY.scaled(Vector3(0.8, 1.7, 1.0)), Vector3(0.012, y, (i % 2) * 0.03 - 0.015)), amber])
+	parts.append([Models.sphere(0.03, 6, 4), Transform3D(Basis.IDENTITY.scaled(Vector3(0.8, 2.2, 0.8)), Vector3(0.01, -0.26, 0.0)), amber])
+	_resin_drip_m = Models.merge(parts)
+	return _resin_drip_m
 
 ## Одиночные контейнеры в глуши: в основном бочки и ящики, изредка сундук
 static func _loose_kind(r: float) -> String:
@@ -1288,6 +1500,8 @@ func _update_regrowth(dt: float) -> void:
 					mark(it)
 		elif (tp == "plant" or tp == "collect" or tp == "bush") and not it["has"]:
 			it["timer"] = maxf(0.0, float(it["timer"]) - dt)
+			if it.has("tree_hi") and bool(harvest_all[int(it["tree_hi"])].get("gone", false)):
+				continue    # смола ждёт, пока дерево вырастет
 			if it["timer"] <= 0.0 and _clear_of_player(it["pos"], SMALL_CLEAR):
 				if tp == "bush":
 					it["has"] = true

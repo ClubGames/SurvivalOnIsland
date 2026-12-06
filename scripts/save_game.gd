@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 10  # 10 — тела с инвентарём, температура, отравление, лампы и светильники (сохранения 9 загружаются целиком); 9 — большой остров с биомами (старые сохранения переносят только прогресс игрока); 8 — задания жителей, репутация, стражник-компаньон; 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 11  # 11 — бананы растут на растениях, плоды на кактусах, смола на стволах (находки 0.18 другие — их состояние из 10 не берётся); 10 — тела с инвентарём, температура, отравление, лампы и светильники (сохранения 9 загружаются целиком); 9 — большой остров с биомами (старые сохранения переносят только прогресс игрока); 8 — задания жителей, репутация, стражник-компаньон; 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -196,6 +196,7 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 	n_uid = int(g.world.n_uid)
 	d["n_uid"] = n_uid
 	d["uid_sig"] = int(g.world.uid_sig)
+	d["uid_sig_legacy"] = int(g.world.uid_sig_legacy)
 	d["harvest_sig"] = int(g.world.harvest_sig)
 	var deps: Array = []
 	for dp in g.deploys:
@@ -316,8 +317,14 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 		for u in present:
 			old_n = maxi(old_n, int(u) + 1)
 	if d.has("uid_sig"):
-		# сохранение 0.17: тот же остров, только без находок биомов 0.18 (они идут после старых номеров)
-		compatible = compatible and (int(d["uid_sig"]) == int(g.world.uid_sig) or int(d["uid_sig"]) == int(g.world.uid_sig_legacy))
+		# сохранение 0.17: тот же остров, только без находок биомов 0.18 (они идут после старых номеров).
+		# Сохранение 0.18.0 (версия 10): находки там расставлены иначе — берём только объекты до них
+		var same := int(d["uid_sig"]) == int(g.world.uid_sig)
+		var legacy := int(d["uid_sig"]) == int(g.world.uid_sig_legacy) or int(d.get("uid_sig_legacy", 0)) == int(g.world.uid_sig_legacy) \
+			or (not d.has("uid_sig_legacy") and int(d.get("version", 0)) == 10)
+		if not same and legacy:
+			old_n = mini(old_n, int(g.world.n_uid_legacy))
+		compatible = compatible and (same or legacy)
 	else:
 		# старое сохранение без отпечатка: номера совпадают, только если набор объектов не менялся
 		compatible = compatible and old_n == int(g.world.n_uid)
