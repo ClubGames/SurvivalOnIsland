@@ -118,7 +118,7 @@ func _hit(e: Dictionary, r: Dictionary, dir: Vector3) -> void:
 		if dmg_ok and not bool(e["player"]) and _friendly(src, a):
 			dmg_ok = false
 		if dmg_ok:
-			var head := point.y - a.position.y > 1.52 and not (a is Animal)
+			var head := a.is_head_hit(point) and not (a is Animal)
 			var dmg := float(e["dmg"]) * (2.0 if head else 1.0)
 			if bool(e["player"]) and src == game.player:
 				game.hud.hit_marker(head)

@@ -47,7 +47,16 @@ var net_puppet := false
 var net_pos := Vector3.ZERO
 var net_yaw := 0.0
 var net_seen := false
-const POSES := ["normal", "zombie", "captive", "sit"]
+const POSES := ["normal", "zombie", "captive", "sit", "crouch"]
+# движение (0.19): инерция, склоны, ступеньки
+var hv := Vector3.ZERO        # фактическая горизонтальная скорость: к желаемой (mv) — с разгоном и торможением
+var accel := 14.0             # разгон, м/с² (звери резвее — Animal задаёт своё)
+var step_off := 0.0           # модель догоняет тело плавно, когда NPC шагнул на ступеньку или с неё
+var lean := 0.0               # наклон корпуса вбок (уворот), рад
+var lean_to := 0.0
+const NPC_STEP := 0.5
+var col_shape: CollisionShape3D   # присел — и попасть в него труднее (капсула ниже)
+const CROUCH_H := 1.25
 # лестницы и сходни (Main.climb_links): цель выше или ниже — идём к низу/верху и лезем
 var can_climb := true
 var route: Dictionary = {}      # {link, up, i, t}
@@ -68,7 +77,8 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	collision_layer = 2
 	collision_mask = 1
 	floor_snap_length = 0.6
-	floor_max_angle = deg_to_rad(55.0)
+	floor_max_angle = deg_to_rad(48.0)
+	floor_constant_speed = true
 	safe_margin = 0.02
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -77,6 +87,7 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	cs.shape = cap
 	cs.position.y = 0.9
 	add_child(cs)
+	col_shape = cs
 	model = _make_model()
 	model.build("trader" if k == "trader" else k, opts.get("weapon", ""))
 	add_child(model)
@@ -100,10 +111,18 @@ func pos() -> Vector3:
 	return position
 
 func head_pos() -> Vector3:
-	return position + Vector3(0, 1.75 + y_offset, 0)
+	return position + Vector3(0, head_h() + y_offset, 0)
 
 func chest_pos() -> Vector3:
-	return position + Vector3(0, 1.25 + y_offset, 0)
+	return position + Vector3(0, (0.85 if pose == "crouch" else 1.25) + y_offset, 0)
+
+## Высота головы над ногами: присевший — ниже
+func head_h() -> float:
+	return 1.2 if pose == "crouch" else 1.75
+
+## Попадание в голову: точка выше шеи
+func is_head_hit(point: Vector3) -> bool:
+	return point.y - position.y > head_h() - 0.23
 
 func dist_to(p: Vector3) -> float:
 	return Vector2(p.x - position.x, p.z - position.z).length()
@@ -287,7 +306,9 @@ func _steer(p: Vector3, speed: float, dt: float, stop_dist: float = 0.5, avoid_w
 		if door_t <= 0.0:
 			door_t = 0.3
 			game.npc_try_door(self, ang)
+	# у цели — заранее притормаживаем (инерция), чтобы не проскочить её
 	var sp := minf(speed, dist / maxf(dt, 0.001))
+	sp = minf(sp, sqrt(2.0 * accel * 1.4 * maxf(dist - stop_dist * 0.5, 0.0)) + 0.4)
 	mv = Vector3(sin(ang), 0, cos(ang)) * sp
 	speed_now = speed
 	stuck_t += dt
@@ -362,8 +383,13 @@ func set_pending(t: float, fn: Callable) -> void:
 func update_model(dt: float) -> void:
 	phase += dt * (speed_now * 2.4 + 0.5)
 	attack_anim = maxf(0.0, attack_anim - dt * 4.0)
-	model.position.y = y_offset
-	model.animate(phase, speed_now, pose, attack_anim, 0.0 if alive else dead_t, aiming)
+	step_off = move_toward(step_off, 0.0, dt * (0.5 + absf(step_off) * 10.0))
+	model.position.y = y_offset + step_off
+	lean = move_toward(lean, lean_to if alive else 0.0, dt * 3.5)
+	lean_to = move_toward(lean_to, 0.0, dt * 1.5)
+	model.rotation.z = lean
+	var ps := pose if alive or pose != "crouch" else "normal"
+	model.animate(phase, speed_now, ps, attack_anim, 0.0 if alive else dead_t, aiming)
 
 ## Шаг ИИ + физика. scale > 1 для дальних NPC, обновляемых реже
 func tick(dt: float, scale: float = 1.0) -> void:
@@ -391,7 +417,10 @@ func tick(dt: float, scale: float = 1.0) -> void:
 				fn.call()
 	mv = Vector3.ZERO
 	climb_vel = Vector3.ZERO
+	if pose == "crouch":
+		pose = "normal"      # присед держится, только пока ИИ его подтверждает каждый шаг
 	ai(dt)
+	_fit_shape()
 	if climbing:
 		climb_idle += dt
 		if climb_idle > 1.5:
@@ -399,30 +428,96 @@ func tick(dt: float, scale: float = 1.0) -> void:
 			_end_route()
 	if not alive or removed:
 		return
-	update_model(dt)
 	physics_step(dt, scale)
+	update_model(dt)
 
 func physics_step(dt: float, scale: float) -> void:
 	if climbing:
 		vy = 0.0
+		hv = Vector3.ZERO
 		velocity = climb_vel * scale
 		move_and_slide()
 		sep = Vector3.ZERO
 		return
-	if is_on_floor():
+	var on_f := is_on_floor()
+	if on_f:
 		vy = -1.0
 	else:
 		vy -= GRAV * dt
 	# в колючках (Building.tick_spikes) все еле продираются
-	var k := scale
+	var want := mv
 	if slow_t > 0.0:
 		slow_t -= dt
-		k *= Building.SPIKE_SLOW
-	velocity = Vector3(mv.x * k + sep.x, vy, mv.z * k + sep.z)
+		want *= Building.SPIKE_SLOW
+	# в гору — медленнее
+	if on_f and want.length() > 0.1:
+		want *= slope_k(get_floor_normal(), want, 0.6)
+	# инерция: разгон и торможение (тормозить — резче), в воздухе почти без управления
+	var a := accel if want.length() >= hv.length() - 0.05 else accel * 1.6
+	if not on_f:
+		a *= 0.25
+	hv = hv.move_toward(Vector3(want.x, 0, want.z), a * dt)
+	velocity = Vector3(hv.x * scale + sep.x, vy, hv.z * scale + sep.z)
+	var y0 := position.y
 	move_and_slide()
+	if is_on_wall():
+		# упёрлись — скорость гасится (иначе после препятствия NPC «выстреливает» вперёд)
+		var vh := Vector3(velocity.x - sep.x, 0, velocity.z - sep.z) / maxf(scale, 0.001)
+		if vh.length() < hv.length():
+			hv = vh
+		if on_f and want.length() > 0.5:
+			_step_up(want)
+	var dy := position.y - y0
+	if on_f and is_on_floor() and dy < -0.12 * maxf(scale, 1.0):
+		step_off -= dy          # сошёл со ступеньки — модель опускается плавно
+	step_off = clampf(step_off, -0.5, 0.5)
+	speed_now = Vector2(hv.x, hv.z).length() if mv.length() > 0.05 or hv.length() > 0.3 else 0.0
 	sep = Vector3.ZERO
 	if position.y < -20.0:
 		position.y = game.world.h(position.x, position.z) + 1.0
+
+## Капсула под позу: присел — ниже
+func _fit_shape() -> void:
+	if col_shape == null or not (col_shape.shape is CapsuleShape3D):
+		return
+	var cap := col_shape.shape as CapsuleShape3D
+	var h := CROUCH_H if pose == "crouch" else 1.8
+	if absf(cap.height - h) > 0.01:
+		cap.height = h
+		col_shape.position.y = h * 0.5
+
+## Множитель скорости на склоне: в гору — медленнее (k — насколько), под гору — чуть быстрее
+static func slope_k(n: Vector3, dir: Vector3, k: float) -> float:
+	var h := Vector3(dir.x, 0, dir.z)
+	if h.length() < 0.01 or n.y > 0.995:
+		return 1.0
+	var grade := -Vector3(n.x, 0, n.z).dot(h.normalized()) / maxf(n.y, 0.2)   # подъём на метр пути
+	if grade > 0.0:
+		return clampf(1.0 - grade * k, 0.45, 1.0)
+	return clampf(1.0 - grade * 0.15, 1.0, 1.1)
+
+## Ступенька: отвесный край не выше NPC_STEP и ровно наверху — шагаем на неё (модель догоняет плавно)
+func _step_up(want: Vector3) -> bool:
+	var dir := want.normalized()
+	var xf := global_transform
+	var up := Vector3(0, NPC_STEP, 0)
+	if test_move(xf, up):
+		return false
+	xf.origin += up
+	if test_move(xf, dir * 0.4):
+		return false
+	xf.origin += dir * 0.4
+	var col := KinematicCollision3D.new()
+	if not test_move(xf, Vector3(0, -NPC_STEP - 0.05, 0), col):
+		return false
+	if col.get_normal().y < cos(floor_max_angle):
+		return false
+	var rise := NPC_STEP - col.get_travel().length()
+	if rise < 0.03:
+		return false
+	global_position += Vector3(0, rise + 0.01, 0) + dir * 0.06
+	step_off -= rise
+	return true
 
 func ai(_dt: float) -> void:
 	pass
@@ -481,6 +576,7 @@ func net_tick(dt: float) -> void:
 			y_offset -= dt * 0.3
 		update_model(dt)
 		return
+	_fit_shape()
 	var k := minf(1.0, dt * 10.0)
 	position = position.lerp(net_pos, k)
 	yaw += wrap_angle(net_yaw - yaw) * k

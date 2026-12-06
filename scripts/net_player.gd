@@ -95,7 +95,10 @@ func net_tick(dt: float) -> void:
 	var k := minf(1.0, dt * 12.0)
 	position = position.lerp(net_target, k)
 	rotation.y += Actor.wrap_angle(net_yaw_t - rotation.y) * k
-	model.scale = Vector3(1.0, 0.72 if crouching else 1.0, 1.0)
+	# присел — настоящая поза на корточках (колени, 0.19), а не сплющенная модель
+	if not downed:
+		pose = "crouch" if crouching else "normal"
+	_fit_shape()
 	update_model(dt)
 
 func tick(dt: float, _scale: float = 1.0) -> void:

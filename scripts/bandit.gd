@@ -25,6 +25,7 @@ const STEAL_EVERY := 2.2       # секунд на одну стопку
 
 func setup_bandit(g, pos: Vector3, gng, guard = null, force_wid: String = "", is_boss: bool = false) -> void:
 	boss = is_boss
+	dodge_skill = 0.75 if is_boss else 0.6
 	var def_w: String = "sword" if is_boss else GUARD_POOL[randi() % GUARD_POOL.size()]
 	set_wid(force_wid if WEAPONS.has(force_wid) else def_w)
 	var tech: int = int(g.bandit_tech)

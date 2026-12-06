@@ -15,6 +15,7 @@ var title := ""
 func setup_guard(g, v: Dictionary, p: Vector3, weapon_id: String, walks: bool = false) -> void:
 	set_wid(weapon_id if WEAPONS.has(weapon_id) else "bow")
 	setup(g, "guard", p, {"hp": 110.0, "weapon": wid})
+	dodge_skill = 0.5
 	village = v
 	post = p
 	patrol = walks

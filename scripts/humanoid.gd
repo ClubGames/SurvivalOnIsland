@@ -9,6 +9,9 @@ var arm_l: Node3D
 var arm_r: Node3D
 var leg_l: Node3D
 var leg_r: Node3D
+var knee_l: Node3D            # колени (0.19): голень — отдельный шарнир, можно присесть и шагать по-человечески
+var knee_r: Node3D
+const HIP_Y := 0.95
 var weapon: Node3D
 var weapon_name := ""
 var quiver: Node3D
@@ -158,8 +161,18 @@ func _make_leg(side: float, pants_m: Material) -> Node3D:
 	var p := Node3D.new()
 	p.position = Vector3(side * 0.13, 0.95, 0)
 	body.add_child(p)
-	_box(Vector3(0.19, 0.88, 0.2), pants_m, Vector3(0, -0.44, 0), p)
-	_box(Vector3(0.2, 0.1, 0.3), Tex.color_mat(Color(0.16, 0.12, 0.09)), Vector3(0, -0.88, 0.04), p)
+	# бедро и голень с коленом; ботинок — на голени
+	_box(Vector3(0.19, 0.48, 0.2), pants_m, Vector3(0, -0.23, 0), p)
+	var kn := Node3D.new()
+	kn.name = "Knee"
+	kn.position = Vector3(0, -0.46, 0)
+	p.add_child(kn)
+	_box(Vector3(0.18, 0.44, 0.19), pants_m, Vector3(0, -0.2, 0), kn)
+	_box(Vector3(0.2, 0.1, 0.3), Tex.color_mat(Color(0.16, 0.12, 0.09)), Vector3(0, -0.42, 0.04), kn)
+	if side > 0.0:
+		knee_l = kn
+	else:
+		knee_r = kn
 	return p
 
 ## Анимация: phase — фаза шага, speed — скорость, pose — normal/zombie/captive/sit, attack 0..1, dead 0..1+
@@ -168,8 +181,19 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 	var sw := sin(phase) * k * 0.8
 	leg_l.rotation.x = sw
 	leg_r.rotation.x = -sw
-	hips.position.y = 0.95 + absf(cos(phase)) * k * 0.05
+	leg_l.position.y = HIP_Y
+	leg_r.position.y = HIP_Y
+	# колено сгибается, когда нога идёт вперёд (перенос), и чуть-чуть — под весом
+	var kl := k * (0.08 + maxf(0.0, -cos(phase)) * 0.85)
+	var kr := k * (0.08 + maxf(0.0, cos(phase)) * 0.85)
+	if knee_l != null:
+		knee_l.rotation.x = kl
+		knee_r.rotation.x = kr
+	# тело опускается в момент переноса ноги (на согнутом колене) и поднимается над опорной
+	hips.position.y = HIP_Y - absf(sin(phase)) * k * 0.035
 	hips.rotation = Vector3.ZERO
+	if k > 0.5:
+		hips.rotation.x = (k - 0.5) * 0.22   # на бегу корпус наклонён вперёд
 	head_pivot.rotation = Vector3.ZERO
 	if dead <= 0.0 and pose != "downed" and body.rotation.x != 0.0:
 		body.rotation.x = 0.0
@@ -195,10 +219,35 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 			arm_r.rotation = Vector3(0.5, 0, 0.35)
 			hips.rotation.x = 0.2
 			head_pivot.rotation.x = 0.35
+		"crouch":
+			# присел на корточки (за укрытием, стрельба с колена): бёдра вперёд, колени согнуты; присядкой можно и идти
+			var cw := sin(phase) * k * 0.35
+			var hy := 0.55
+			leg_l.position.y = hy
+			leg_r.position.y = hy
+			leg_l.rotation.x = -1.15 + cw
+			leg_r.rotation.x = -0.95 - cw
+			if knee_l != null:
+				knee_l.rotation.x = 2.05 - cw * 0.5
+				knee_r.rotation.x = 1.85 + cw * 0.5
+			hips.position.y = hy
+			hips.rotation.x = 0.32
+			head_pivot.rotation.x = -0.25
+			if aim:
+				arm_r.rotation = Vector3(-1.8, 0, 0)
+				arm_l.rotation = Vector3(-1.6, 0, -0.5)
+			else:
+				arm_l.rotation = Vector3(-0.5, 0, 0.1)
+				arm_r.rotation = Vector3(-0.6 - attack * 2.0, 0, -0.1)
 		"sit":
 			leg_l.rotation.x = -1.4
 			leg_r.rotation.x = -1.4
-			hips.position.y = 0.45
+			leg_l.position.y = 0.5
+			leg_r.position.y = 0.5
+			if knee_l != null:
+				knee_l.rotation.x = 1.4
+				knee_r.rotation.x = 1.4
+			hips.position.y = 0.5
 			arm_l.rotation = Vector3(0.5, 0, -0.35)
 			arm_r.rotation = Vector3(0.5, 0, 0.35)
 			head_pivot.rotation.x = 0.4
@@ -221,7 +270,7 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 			li.light_energy = 1.6 + sin(tm * 9.0) * 0.18 + sin(tm * 23.0 + 0.7) * 0.12
 	# лук: при прицеливании древко вертикально, в опущенной руке — вдоль руки
 	if weapon_name == "bow" and weapon != null:
-		weapon.rotation.x = -PI / 2.0 if aim and pose == "normal" else 0.0
+		weapon.rotation.x = -PI / 2.0 if aim and (pose == "normal" or pose == "crouch") else 0.0
 	if dead > 0.0:
 		var t := minf(1.0, dead * 2.5)
 		body.rotation.x = -t * PI / 2.0

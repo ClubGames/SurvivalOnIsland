@@ -80,6 +80,24 @@ var hurt_t := 0.0
 var eye_h := EYE
 var was_on_floor := true
 var fall_vy := 0.0
+# движение (0.19): инерция, склоны, ступеньки, плавная камера
+var air_t := 0.0              # сколько уже без опоры: короткий отрыв на кочке или краю ступеньки — ещё не полёт
+var cam_off := 0.0            # камера догоняет тело плавно (ступенька вверх/вниз — без рывка)
+var land_dip := 0.0           # камера проседает при приземлении
+var bob_k := 0.0              # сила покачивания при ходьбе (плавно нарастает и затухает)
+var stumble_t := 0.0          # после жёсткого приземления — несколько мгновений еле идём
+var sliding := false          # съезжаем по слишком крутому склону
+var slide_vel := Vector3.ZERO
+var landings := 0             # сколько раз «приземлялись» (для автотеста: подъём по лестнице — не прыжки)
+var steps_up := 0             # сколько ступенек взяли
+const COYOTE := 0.15          # столько можно провисеть без опоры, не считаясь в полёте
+const STEP_H := 0.5           # самая высокая ступенька, на которую шагаем
+const SLIDE_MAX := 6.0        # быстрее по крутому склону не съехать (трение) — и урона от падения нет
+const ACCEL := 20.0           # разгон на земле, м/с²
+const DECEL := 26.0           # торможение на земле
+const AIR_ACCEL := 3.0        # в воздухе почти не повернуть
+const BACK_K := 0.65          # назад идём медленнее
+const SIDE_K := 0.85          # боком — тоже
 var slow_t := 0.0             # замедление в колючках (Building.tick_spikes)
 var last_attacker := ""      # сетевая игра: кто ранил последним (для сообщения о гибели)
 # плавание: далеко от острова нельзя — там акулы
@@ -132,8 +150,10 @@ func setup(g) -> void:
 	game = g
 	collision_layer = 4
 	collision_mask = 1
-	floor_snap_length = 0.4
-	floor_max_angle = deg_to_rad(50.0)
+	floor_snap_length = 0.55          # прижимает к лестнице и склону вниз — без подскоков и «полётов» на каждой ступеньке
+	floor_max_angle = deg_to_rad(46.0) # круче — уже не взбежать, а съехать (самые крутые сходни монументов — 44°)
+	floor_constant_speed = true        # скорость по склону считаем сами (Actor.slope_k)
+	floor_block_on_wall = true
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.35
@@ -765,6 +785,47 @@ func _climb(dt: float, fz: float, wish: Vector3, walk: bool) -> bool:
 		game.sfx.play("step_wood" if String(L.get("mat", "wood")) == "wood" else "step_stone", 0.45)
 	return true
 
+## Ступенька (лестница, порог, камень): впереди отвесный край не выше STEP_H, наверху ровная площадка —
+## поднимаемся ровно на её высоту, без подбрасывания и падения обратно. Крутой склон (не отвесный) ступенькой
+## не считается: по нему не взбежать, только съехать
+func _try_step(wish: Vector3, dt: float) -> bool:
+	var dir := Vector3(wish.x, 0, wish.z)
+	if dir.length() < 0.1:
+		return false
+	dir = dir.normalized()
+	var riser := false
+	for i in get_slide_collision_count():
+		var n := get_slide_collision(i).get_normal()
+		var nh := Vector3(n.x, 0, n.z)
+		# край ступеньки капсула задевает скруглённым низом — нормаль там наклонная, это тоже «стенка»
+		if n.y < 0.8 and n.y > -0.3 and nh.length() > 0.1 and nh.normalized().dot(dir) < -0.3:
+			riser = true
+	if not riser:
+		return false
+	var xf := global_transform
+	var up := Vector3(0, STEP_H, 0)
+	if test_move(xf, up):
+		return false          # над головой низко
+	xf.origin += up
+	var fwd := dir * 0.4
+	if test_move(xf, fwd):
+		return false          # и наверху стена — это не ступенька
+	xf.origin += fwd
+	var col := KinematicCollision3D.new()
+	if not test_move(xf, Vector3(0, -STEP_H - 0.05, 0), col):
+		return false          # пустота: край обрыва
+	if col.get_normal().y < cos(floor_max_angle):
+		return false          # наверху круто
+	var rise := STEP_H - col.get_travel().length()
+	if rise < 0.03 or rise > STEP_H:
+		return false
+	global_position += Vector3(0, rise + 0.01, 0) + dir * minf(0.12, wish.length() * dt)
+	velocity.y = 0.0
+	cam_off -= rise
+	air_t = 0.0
+	steps_up += 1
+	return true
+
 func _die() -> void:
 	hp = 0.0
 	alive = false
@@ -912,13 +973,21 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if slow_t > 0.0:
 		slow_t -= dt
 		speed *= Building.SPIKE_SLOW
+	if stumble_t > 0.0:
+		stumble_t -= dt
+		speed *= 0.45
 	var wish := Vector3.ZERO
 	if moving:
 		var l := Vector2(fx, fz).normalized()
 		var sn := sin(yaw)
 		var cs := cos(yaw)
-		wish = Vector3(l.x * cs - l.y * sn, 0, -l.x * sn - l.y * cs) * speed
-	speed_now = speed if moving else 0.0
+		# назад и боком человек идёт медленнее, чем вперёд
+		var dir_k := 1.0
+		if fz < -0.1:
+			dir_k = BACK_K
+		elif absf(fz) <= 0.1:
+			dir_k = SIDE_K
+		wish = Vector3(l.x * cs - l.y * sn, 0, -l.x * sn - l.y * cs) * speed * dir_k
 	rotation.y = yaw
 
 	var ground: float = g.world.h(position.x, position.z)
@@ -926,7 +995,19 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if _sea_check(dt, ground):
 		return
 	var on_ladder := not swimming and not downed and _climb(dt, fz, wish, walk)
+	# опора под ногами (по итогу прошлого шага физики)
+	var floor_now := is_on_floor()
+	if floor_now or swimming or on_ladder:
+		air_t = 0.0
+	else:
+		air_t += dt
+	var grounded := air_t < COYOTE
+	# склон: в гору тем медленнее, чем круче; под гору — чуть быстрее
+	if floor_now and not swimming and not on_ladder and wish.length() > 0.1:
+		wish *= Actor.slope_k(get_floor_normal(), wish, 0.5)
+	speed_now = wish.length() if moving else 0.0
 	var vy := velocity.y
+	sliding = false
 	if on_ladder:
 		pass
 	elif swimming:
@@ -937,31 +1018,59 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 				_die()
 				return
 	else:
-		if is_on_floor():
+		if floor_now:
 			vy = minf(vy, 0.0)
-			if walk and Input.is_action_just_pressed("jump") and stamina > 5.0 and not downed:
-				vy = 6.2
-				stamina -= 5.0
 		else:
 			vy -= GRAV * dt
+			# слишком крутой склон (для физики это «стена», но не отвесная): съезжаем вдоль него с трением, а не падаем камнем
+			if is_on_wall() and get_wall_normal().y > 0.08:
+				sliding = true
+				var wn := get_wall_normal()
+				var down := (Vector3.DOWN - wn * wn.dot(Vector3.DOWN)).normalized()
+				var s_now := clampf(velocity.dot(down) + GRAV * -down.y * dt, 0.0, SLIDE_MAX)
+				slide_vel = down * s_now - wn * 0.3
+		# прыжок: с земли или сразу после того, как сошли с края (койот-время); со склона, по которому съезжаем, — нельзя
+		if grounded and not sliding and walk and Input.is_action_just_pressed("jump") and stamina > 5.0 and not downed:
+			vy = 6.2
+			stamina -= 5.0
+			air_t = COYOTE
 	var pre_vy := velocity.y
+	var y0 := position.y
 	if on_ladder:
 		pre_vy = 0.0
 	else:
-		velocity = Vector3(wish.x, vy, wish.z)
+		# инерция: разгон и торможение не мгновенные, в воздухе почти не управляем
+		var cur := Vector3(velocity.x, 0, velocity.z)
+		var acc := AIR_ACCEL
+		if swimming:
+			acc = 6.0
+		elif downed:
+			acc = 12.0
+		elif grounded and not sliding:
+			acc = ACCEL if wish.length() >= cur.length() - 0.05 else DECEL
+		var hv := cur.move_toward(wish, acc * dt)
+		velocity = Vector3(hv.x, vy, hv.z)
+		if sliding:
+			velocity = slide_vel
 		pre_vy = velocity.y
 		move_and_slide()
-	# простая "ступенька": залезаем на невысокие препятствия
-	if moving and is_on_wall() and not swimming and not on_ladder:
-		var motion := Vector3(wish.x, 0, wish.z) * dt * 2.0
-		var up := Transform3D(global_transform.basis, global_position + Vector3(0, 0.45, 0))
-		if not test_move(global_transform, Vector3(0, 0.45, 0)) and not test_move(up, motion):
-			global_position += Vector3(0, 0.45, 0) + motion
-	# урон от падения
-	if is_on_floor() and not was_on_floor and fall_vy < -3.0:
+	# ступенька: отвесный край не выше STEP_H, наверху ровно — встаём точно на неё
+	if moving and grounded and not swimming and not on_ladder and not downed and is_on_wall():
+		_try_step(wish, dt)
+	var dy := position.y - y0
+	if not on_ladder and not swimming:
+		if floor_now and is_on_floor() and dy < -(0.08 + speed * dt * 1.1):
+			# шагнули вниз со ступеньки (физика прижала к полу) — камера опускается плавно
+			cam_off -= dy
+	# приземление: качнуть руки и камеру — только после настоящего полёта, а не на каждой кочке или ступеньке
+	if is_on_floor() and air_t > COYOTE and fall_vy < -4.0:
 		vm.landed(-fall_vy)
+		land_dip = maxf(land_dip, clampf((-fall_vy - 3.0) * 0.025, 0.0, 0.22))
+		landings += 1
+	# урон от падения
 	if is_on_floor() and not was_on_floor and fall_vy < -13.0:
 		damage((-fall_vy - 13.0) * 6.0, Vector3.ZERO)
+		stumble_t = 0.8
 	was_on_floor = is_on_floor() or swimming or on_ladder
 	fall_vy = pre_vy
 	# граница мира
@@ -976,18 +1085,25 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		position.y = ground + 2.0
 		velocity = Vector3.ZERO
 
-	# шаги
-	if moving and (is_on_floor() or swimming):
-		bob += dt * speed * 1.6
-		step_t -= dt * speed
-		if step_t <= 0.0:
-			step_t = 2.2
-			g.sfx.play(_step_sound(ground), 0.6)
+	# шаги: покачивание и звук по фазе шага (шаг — в нижней точке покачивания); частота растёт со скоростью
+	var walking := moving and ((grounded and not sliding) or swimming)
+	bob_k = move_toward(bob_k, 1.0 if walking else 0.0, dt * 5.0)
+	if walking:
+		var hz := 1.6 + speed_now * 0.25
+		var prev_bob := bob
+		bob += dt * PI * hz
+		if floorf(bob / PI) != floorf(prev_bob / PI):
+			g.sfx.play(_step_sound(ground), 0.6 * (0.55 if crouching else 1.0))
 
-	# камера
+	# камера: высота глаз + плавное догоняние (ступеньки) + проседание при приземлении + покачивание
 	eye_h = lerpf(eye_h, EYE_DOWN if downed else (EYE_CROUCH if crouching else EYE), minf(1.0, dt * (4.0 if downed else 10.0)))
-	camera.position.y = eye_h + (sin(bob * 2.0) * 0.04 if is_on_floor() and moving else 0.0)
-	var roll := (0.18 + sin(bob * 0.7) * 0.04) if downed else 0.0
+	cam_off = clampf(cam_off, -0.45, 0.45)
+	cam_off = move_toward(cam_off, 0.0, dt * (0.4 + absf(cam_off) * 12.0))
+	land_dip = move_toward(land_dip, 0.0, dt * (0.25 + land_dip * 4.0))
+	var bob_a := bob_k * (1.0 - 0.8 * ads_k) * (0.6 if crouching else (1.35 if speed_now > 5.0 else 1.0))
+	camera.position.y = eye_h + cam_off - land_dip - absf(sin(bob)) * 0.045 * bob_a
+	camera.position.x = cos(bob) * 0.012 * bob_a
+	var roll := (0.18 + sin(bob * 0.7) * 0.04) if downed else cos(bob) * 0.006 * bob_a
 	if nausea_t > 0.0 and not downed:
 		# тошнота: мир плывёт — камера медленно качается, при рвоте сильнее
 		var tm := Time.get_ticks_msec() / 1000.0
@@ -1092,7 +1208,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if reloading > 0.0 and not def["melee"]:
 		rl = 1.0 - reloading / maxf(0.05, reload_total)
 	vm.ads_k = ads_k
-	vm.animate(dt, moving, sprint, crouching, bob, rl)
+	vm.animate(dt, moving and (grounded or swimming), sprint, crouching, bob, rl)
 	fishing.tick(dt)
 	_update_aim_view()
 	var lit := light_on()

@@ -37,6 +37,7 @@ func setup_animal(g, sp: String, pos: Vector3, yw: float = INF) -> void:
 		opts["yaw"] = yw
 	setup(g, species, pos, opts)
 	faction = "animal"
+	accel = 24.0        # звери срываются с места резко
 	can_climb = false   # звери по лестницам не лазают
 	home = position
 	wait_t = randf_range(0.0, 6.0)

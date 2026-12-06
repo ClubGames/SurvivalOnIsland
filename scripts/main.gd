@@ -823,6 +823,7 @@ func player_shoot(def: Dictionary, id: String) -> void:
 	elif Items.has_att(held, "att_laser"):
 		spread *= 0.6
 	var pb := point_blank_target(fwd)
+	shot_warn(o, fwd, float(def["range"]))
 	if silent:
 		_shoot_arrow(def, id, o, fwd, muzzle, spread, pb)
 		return
@@ -847,7 +848,7 @@ func player_shoot(def: Dictionary, id: String) -> void:
 		var col = r["collider"]
 		if col is Actor:
 			var a: Actor = col
-			var is_head := point.y - a.position.y > 1.52
+			var is_head := a.is_head_hit(point)
 			var dmg: float = def["damage"] * (2.0 if is_head else 1.0)
 			if id == "shotgun":
 				dmg *= maxf(0.3, 1.0 - o.distance_to(point) / float(def["range"]))
@@ -902,6 +903,18 @@ func on_player_arrow_in(a: Actor) -> void:
 		net.send_arrow_in(a)
 		return
 	a.arrows_in += 1
+
+## Выстрел прошёл рядом с бойцом (или он видел, что в него целятся) — он может рвануть в сторону
+func shot_warn(o: Vector3, fwd: Vector3, rng: float) -> void:
+	for a in actors:
+		if not is_instance_valid(a) or not (a is Fighter) or not a.alive or a.net_puppet:
+			continue
+		var to: Vector3 = a.chest_pos() - o
+		var along := to.dot(fwd)
+		if along < 2.0 or along > rng:
+			continue
+		if (to - fwd * along).length() < 2.5:
+			(a as Fighter).shot_near(o)
 
 ## Выстрел слышат банды и охрана базы поблизости
 func noise_alert(src: Object, p: Vector3) -> void:
@@ -5282,6 +5295,7 @@ func _test_v18() -> bool:
 	if wrong > 0:
 		errs.append("находки не в своём биоме: %d" % wrong)
 	await _test_v181(errs)
+	await _test_v190(errs)
 	# уборка
 	player.position = keep_pos
 	player.velocity = Vector3.ZERO
@@ -5297,6 +5311,238 @@ func _test_v18() -> bool:
 		_log("V18 ERR: " + str(er))
 	_log("v0.18: ошибок %d" % errs.size())
 	return errs.is_empty()
+
+## v0.19: ходьба по ступенькам и склонам — без подскоков, «приземлений» и скачков камеры; крутой склон не взбежать,
+## по нему съезжают без урона; разгон и торможение. NPC: уворот от прицела, стрельба с колена, укрытие за стеной
+func _test_v190(errs: Array) -> void:
+	var keep_pos := player.position
+	var keep_w := player.weapon
+	var c := _flat_spot(player.position, 300.0, 10.0)
+	var B := Vector3(c.x, 220.0, c.z)
+	var root := StaticBody3D.new()
+	root.collision_layer = 1
+	add_child(root)
+	var mk := func(size: Vector3, xf: Transform3D) -> void:
+		var cs := CollisionShape3D.new()
+		var sh := BoxShape3D.new()
+		sh.size = size
+		cs.shape = sh
+		cs.transform = xf
+		root.add_child(cs)
+	mk.call(Vector3(80, 1, 80), Transform3D(Basis(), B - Vector3(0, 0.5, 0)))
+	# лестница из настоящих ступенек (10 × 20 см, проступь 30 см) к площадке на 2 м
+	for i in 10:
+		var hh := (i + 1) * 0.2
+		mk.call(Vector3(2.0, hh, 0.3), Transform3D(Basis(), B + Vector3(0, hh / 2.0, -2.0 - (i + 0.5) * 0.3)))
+	mk.call(Vector3(2.0, 2.0, 4.0), Transform3D(Basis(), B + Vector3(0, 1.0, -7.0)))
+	# пандус 30° и крутой склон 60° с площадками наверху
+	for e in [[Vector3(10, 0, 0), 30.0], [Vector3(-10, 0, 0), 60.0]]:
+		var a := deg_to_rad(float(e[1]))
+		var L := 7.0 if float(e[1]) < 45.0 else 8.0
+		var o: Vector3 = B + (e[0] as Vector3)
+		var nrm := Vector3(0, cos(a), sin(a))
+		mk.call(Vector3(3.0, 0.2, L), Transform3D(Basis(Vector3.RIGHT, a), o + Vector3(0, sin(a) * L / 2.0, -2.0 - cos(a) * L / 2.0) - nrm * 0.1))
+		var top := sin(a) * L
+		mk.call(Vector3(3.0, top, 4.0), Transform3D(Basis(), o + Vector3(0, top / 2.0, -2.0 - cos(a) * L - 2.0)))
+	# стена-укрытие для NPC
+	mk.call(Vector3(7.0, 2.6, 0.5), Transform3D(Basis(), B + Vector3(2.5, 1.3, 27.0)))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var dt := 1.0 / 60.0
+	# 1. разгон: с места сразу не бежим, через полсекунды — полный шаг
+	player.position = B + Vector3(0, 0.05, 6)
+	player.velocity = Vector3.ZERO
+	player.yaw = 0.0
+	player.pitch = 0.0
+	player.climbing = false
+	for i in 20:
+		player.tick(dt, true)
+	Input.action_press("move_forward")
+	for i in 3:
+		player.tick(dt, true)
+	var v_start := Vector2(player.velocity.x, player.velocity.z).length()
+	for i in 40:
+		player.tick(dt, true)
+	var v_full := Vector2(player.velocity.x, player.velocity.z).length()
+	Input.action_release("move_forward")
+	for i in 3:
+		player.tick(dt, true)
+	var v_stop := Vector2(player.velocity.x, player.velocity.z).length()
+	_log("v0.19 разгон: %.2f → %.2f м/с, через 0.05 с после отпускания %.2f" % [v_start, v_full, v_stop])
+	if v_start > 2.0 or v_full < 3.8 or v_stop < 0.2 or v_stop > v_full - 0.5:
+		errs.append("инерция: старт %.2f, полный %.2f, торможение %.2f" % [v_start, v_full, v_stop])
+	# 2. лестница: ступеньки берутся, ни одного «приземления», камера не прыгает вверх-вниз
+	var r: Dictionary = await _v190_walk(B + Vector3(0, 0.05, 0), 0.0, 5.0, func() -> bool: return player.position.z < B.z - 6.5)
+	_log("v0.19 лестница: высота %.2f, ступенек %d, приземлений %d, камера: макс. шаг %.3f, откат %.3f, без опоры %.2f с" % [player.position.y - B.y, r["steps"], r["lands"], r["dmax"], r["back"], r["air"]])
+	if player.position.y < B.y + 1.9:
+		errs.append("игрок не поднялся по ступенькам: %.2f м" % (player.position.y - B.y))
+	if int(r["lands"]) > 0 or float(r["back"]) > 0.06 or float(r["dmax"]) > 0.16 or int(r["steps"]) < 5:
+		errs.append("ступеньки: приземлений %d, откат камеры %.3f, шаг камеры %.3f, ступенек %d" % [r["lands"], r["back"], r["dmax"], r["steps"]])
+	# и вниз: камера опускается плавно, без «приземлений»
+	r = await _v190_walk(player.position, PI, 3.0, func() -> bool: return player.position.z > B.z - 1.0)
+	_log("v0.19 вниз по ступенькам: высота %.2f, приземлений %d, камера: макс. шаг %.3f" % [player.position.y - B.y, r["lands"], r["dmax"]])
+	if player.position.y > B.y + 0.3 or int(r["lands"]) > 0 or float(r["dmax"]) > 0.16:
+		errs.append("спуск по ступенькам: высота %.2f, приземлений %d, шаг камеры %.3f" % [player.position.y - B.y, r["lands"], r["dmax"]])
+	# 3. пандус 30°: в гору медленнее, опора не теряется
+	r = await _v190_walk(B + Vector3(10, 0.05, 0), 0.0, 6.0, func() -> bool: return player.position.z < B.z - 9.0)
+	_log("v0.19 пандус 30°: высота %.2f, скорость в гору %.2f м/с, приземлений %d, без опоры %.2f с" % [player.position.y - B.y, r["vup"], r["lands"], r["air"]])
+	if player.position.y < B.y + 3.3 or int(r["lands"]) > 0 or float(r["vup"]) > 3.9 or float(r["vup"]) < 1.5:
+		errs.append("пандус: высота %.2f, приземлений %d, скорость %.2f" % [player.position.y - B.y, r["lands"], r["vup"]])
+	# 4. крутой склон 60°: вверх не взбежать
+	var y0 := B.y
+	r = await _v190_walk(B + Vector3(-10, 0.05, 0), 0.0, 3.0, Callable())
+	_log("v0.19 склон 60° вверх: поднялся на %.2f м" % (r["ymax"] - y0))
+	if float(r["ymax"]) - y0 > 0.7:
+		errs.append("на склон 60° можно взбежать: %.2f м" % (float(r["ymax"]) - y0))
+	# сверху — съезжаем без урона
+	player.hp = 100.0
+	var top60 := sin(deg_to_rad(60.0)) * 8.0
+	r = await _v190_walk(B + Vector3(-10, top60 + 0.05, -6.6), PI, 5.0, func() -> bool: return player.position.y < B.y + 0.2 and player.is_on_floor() and player.position.z > B.z - 1.0)
+	_log("v0.19 склон 60° вниз: высота %.2f, урон %.1f, макс. скорость падения %.1f" % [player.position.y - B.y, 100.0 - player.hp, r["vdown"]])
+	if player.hp < 99.9:
+		errs.append("урон после крутого склона: %.1f" % (100.0 - player.hp))
+	if player.position.y > B.y + 0.5:
+		errs.append("не съехал по крутому склону: %.2f" % (player.position.y - B.y))
+	player.hp = 100000.0
+	# 5. NPC: уворот, стрельба с колена, укрытие
+	player.position = B + Vector3(0, 0.05, 8)
+	player.velocity = Vector3.ZERO
+	for i in 10:
+		player.tick(dt, true)
+	var bp := B + Vector3(0, 0.05, 24)
+	var b := Bandit.new()
+	b.setup_bandit(self, bp, null, bp, "bow")
+	b.position = bp
+	await get_tree().physics_frame
+	b.target = player
+	b.alert_t = 60.0
+	player.weapon = "rifle"
+	player.ads_k = 1.0
+	var dodged_at := Vector3.INF
+	var shift := 0.0
+	var k := 0
+	for i in 100:
+		_look_at(b.chest_pos())
+		var dg := b.dodges
+		b.tick(0.05, 0.05 * Engine.physics_ticks_per_second)
+		k += 1
+		if k % 4 == 0:
+			await get_tree().physics_frame
+		if not is_instance_valid(b) or not b.alive:
+			break
+		if dg == 0 and b.dodges > 0:
+			dodged_at = b.position
+		if dodged_at != Vector3.INF:
+			shift = maxf(shift, Vector2(b.position.x - dodged_at.x, b.position.z - dodged_at.z).length())
+			if b.dodge_t <= 0.0:
+				break
+	_log("v0.19 уворот от прицела: рывков %d, сдвиг %.2f м" % [b.dodges if is_instance_valid(b) else -1, shift])
+	if not is_instance_valid(b) or b.dodges == 0 or shift < 0.25:
+		errs.append("бандит не уворачивается от прицела (рывков %d, сдвиг %.2f)" % [b.dodges if is_instance_valid(b) else -1, shift])
+	if is_instance_valid(b):
+		player.ads_k = 0.0
+		b.dodge_t = 0.0
+		b.dodge_cd = 100.0
+		b.position = bp
+		b.hv = Vector3.ZERO
+		b.crouch_shoot = true
+		b.strafe_t = 5.0
+		for i in 8:
+			_look_at(b.chest_pos())
+			b.tick(0.05, 0.05 * Engine.physics_ticks_per_second)
+		await get_tree().physics_frame
+		var cap := b.col_shape.shape as CapsuleShape3D
+		var knee: float = b.model.knee_l.rotation.x if b.model.knee_l != null else 0.0
+		_log("v0.19 стрельба с колена: поза %s, капсула %.2f, голова %.2f, колено %.2f" % [b.pose, cap.height, b.head_pos().y - b.position.y, knee])
+		if b.pose != "crouch" or cap.height > 1.3 or b.head_pos().y - b.position.y > 1.3 or knee < 1.0:
+			errs.append("лучник не приседает: поза %s, капсула %.2f, колено %.2f" % [b.pose, cap.height, knee])
+		# ранили — бежит за стену и прячется там на корточках
+		b.crouch_shoot = false
+		b.strafe_t = 5.0
+		b.cover_cd = 0.0
+		b.tick(0.05, 0.05 * Engine.physics_ticks_per_second)
+		damage_actor(b, 8.0, player, Vector3(0, 0, 1))
+		var hid := false
+		var seen := true
+		k = 0
+		for i in 200:
+			b.tick(0.05, 0.05 * Engine.physics_ticks_per_second)
+			k += 1
+			if k % 4 == 0:
+				await get_tree().physics_frame
+			if not is_instance_valid(b) or not b.alive:
+				break
+			if b.cover_state == "hide":
+				hid = true
+				seen = line_of_sight(player.eye_pos(), b.chest_pos())
+				break
+		_log("v0.19 укрытие: убегал %d раз, спрятался %s, виден %s, поза %s, точка %s" % [b.covers if is_instance_valid(b) else -1, str(hid), str(seen), b.pose if is_instance_valid(b) else "-", str(b.cover_pt - B) if is_instance_valid(b) else "-"])
+		if not hid or seen or not is_instance_valid(b) or b.pose != "crouch":
+			errs.append("раненый лучник не прячется за стену (спрятался %s, виден %s)" % [str(hid), str(seen)])
+		if is_instance_valid(b):
+			b.queue_free()
+	player.weapon = keep_w
+	player.ads_k = 0.0
+	root.queue_free()
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+
+## Автотест 0.19: идём вперёд (yaw) с точки p, пока stop() не скажет хватит; собираем, как вела себя камера и опора
+func _v190_walk(p: Vector3, yw: float, limit: float, stop: Callable) -> Dictionary:
+	var dt := 1.0 / 60.0
+	player.position = p
+	player.velocity = Vector3.ZERO
+	player.yaw = yw
+	player.pitch = 0.0
+	player.climbing = false
+	for i in 15:
+		player.tick(dt, true)
+	await get_tree().physics_frame
+	var lands0: int = player.landings
+	var steps0: int = player.steps_up
+	var eye_of := func() -> float: return player.global_position.y + player.cam_off - player.land_dip
+	var e_prev: float = eye_of.call()
+	var e_best := e_prev
+	var e_low := e_prev
+	var res := {"dmax": 0.0, "back": 0.0, "air": 0.0, "ymax": player.position.y, "vdown": 0.0, "vup": 0.0}
+	var up_d := 0.0
+	var up_t := 0.0
+	Input.action_press("move_forward")
+	var t := 0.0
+	var k := 0
+	while t < limit:
+		var p0 := player.position
+		player.tick(dt, true)
+		t += dt
+		k += 1
+		var e: float = eye_of.call()
+		res["dmax"] = maxf(float(res["dmax"]), absf(e - e_prev))
+		# откат: камера то поднимается, то проваливается обратно (при подъёме — ниже лучшего, при спуске — выше худшего)
+		if yw == 0.0:
+			e_best = maxf(e_best, e)
+			res["back"] = maxf(float(res["back"]), e_best - e)
+		else:
+			e_low = minf(e_low, e)
+			res["back"] = maxf(float(res["back"]), e - e_low)
+		e_prev = e
+		res["air"] = maxf(float(res["air"]), player.air_t)
+		res["ymax"] = maxf(float(res["ymax"]), player.position.y)
+		res["vdown"] = maxf(float(res["vdown"]), -player.velocity.y)
+		if player.position.y > p0.y + 0.002 and player.is_on_floor():
+			up_d += Vector2(player.position.x - p0.x, player.position.z - p0.z).length()
+			up_t += dt
+		if k % 4 == 0:
+			await get_tree().physics_frame
+		if stop.is_valid() and stop.call():
+			break
+	Input.action_release("move_forward")
+	for i in 10:
+		player.tick(dt, true)
+	res["lands"] = player.landings - lands0
+	res["steps"] = player.steps_up - steps0
+	res["vup"] = up_d / maxf(up_t, 0.001)
+	return res
 
 ## v0.18.1: бананы растут на растениях, кактус — не дерево (плоды на нём), смола на стволах, кокосы со срубленной пальмы
 func _test_v181(errs: Array) -> void:

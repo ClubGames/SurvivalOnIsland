@@ -26,6 +26,7 @@ func setup_companion(g, pos: Vector3, weapon_id: String, owner: String, nm: Stri
 	set_wid(weapon_id)
 	setup(g, "guard", pos, {"hp": HP, "weapon": wid})
 	faction = "guard"
+	dodge_skill = 0.4
 	speed = 3.4
 	run_speed = 6.6
 	strafe = 1.0 if randf() < 0.5 else -1.0
