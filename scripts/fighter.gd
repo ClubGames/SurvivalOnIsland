@@ -155,8 +155,9 @@ func under_aim(t) -> bool:
 	var dd := to.length()
 	if dd < 2.0 or dd > 120.0:
 		return false
-	var lat := (to - t.forward() * to.dot(t.forward())).length()
-	if to.dot(t.forward()) <= 0.0 or lat > 1.3:
+	var fw: Vector3 = t.forward()
+	var lat := (to - fw * to.dot(fw)).length()
+	if to.dot(fw) <= 0.0 or lat > 1.3:
 		return false
 	return game.line_of_sight(eye, chest_pos())
 
