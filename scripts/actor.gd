@@ -468,7 +468,7 @@ func physics_step(dt: float, scale: float) -> void:
 		if on_f and want.length() > 0.5:
 			_step_up(want)
 	# сошёл с края ступеньки — сразу на следующую (не летит)
-	if on_f and not is_on_floor() and vy <= 0.0:
+	if not is_on_floor() and vy <= 0.0 and vy > -3.5:
 		var cd := KinematicCollision3D.new()
 		if test_move(global_transform, Vector3(0, -NPC_STEP - 0.05, 0), cd) and cd.get_normal().y > 0.5:
 			global_position += cd.get_travel()

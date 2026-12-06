@@ -1028,7 +1028,8 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		else:
 			vy -= GRAV * dt
 			# слишком крутой склон (для физики это «стена», но не отвесная): съезжаем вдоль него с трением, а не падаем камнем
-			if is_on_wall() and get_wall_normal().y > 0.08:
+			# (не в первые мгновения без опоры: это может быть просто край ступеньки, через который перекатываемся)
+			if not grounded and is_on_wall() and get_wall_normal().y > 0.08:
 				sliding = true
 				var wn := get_wall_normal()
 				var down := (Vector3.DOWN - wn * wn.dot(Vector3.DOWN)).normalized()
@@ -1063,15 +1064,16 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if moving and grounded and not swimming and not on_ladder and not downed and is_on_wall():
 		_try_step(wish, dt)
 	# вниз по ступенькам: сошли с края — сразу встаём на следующую ступеньку (не летим), камера опускается плавно
-	var snapped := false
-	if floor_now and not is_on_floor() and not on_ladder and not swimming and not sliding and pre_vy <= 0.0:
+	# (каждый шаг, пока опора потеряна лишь на миг: капсула катится через край, а не перелетает ступеньки)
+	if grounded and not is_on_floor() and not on_ladder and not swimming and not sliding and not downed and pre_vy <= 0.0:
 		var cd := KinematicCollision3D.new()
 		if test_move(global_transform, Vector3(0, -STEP_H - 0.05, 0), cd) and cd.get_normal().y > 0.5:
-			global_position += cd.get_travel()
+			var tr := cd.get_travel()
+			global_position += tr
 			velocity.y = minf(velocity.y, 0.0)
-			snapped = true
+			cam_off -= tr.y
 	var dy := position.y - y0
-	if not on_ladder and not swimming and floor_now and (snapped or is_on_floor()):
+	if not on_ladder and not swimming and floor_now and is_on_floor():
 		var hmove := Vector2(velocity.x, velocity.z).length() * dt
 		if dy < -(0.04 + hmove * 1.1):
 			cam_off -= dy
