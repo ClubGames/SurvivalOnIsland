@@ -5305,6 +5305,11 @@ func _test_v181(errs: Array) -> void:
 	hour = 12.0
 	sky.update(hour)
 	# 1. кактус не рубится, голой рукой колется
+	# 0. новые текстуры (0.18.2) грузятся из файлов, а не рисуются процедурно (без видеокарты картинку из текстуры не достать — проверяем при отрисовке)
+	for tn in ["cloth", "canvas", "metal", "thatch", "leather", "cactus"]:
+		var td := Tex.get_tex(tn)
+		if DisplayServer.get_name() != "headless" and (not td.get("file", false) or not td.has("normal")):
+			errs.append("текстура «%s» не загрузилась из файла" % tn)
 	# 0. у всех новых вещей есть картинка и модель в руке
 	for id in ["banana", "cactus_fruit", "pine_nuts", "herbs", "fish_meat", "fat", "resin", "turpentine", "lamp_oil", "oil_lamp", "wall_lamp", "hide_hood", "hide_pants"]:
 		var tx := Icons.tex(id)

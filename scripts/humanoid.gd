@@ -87,13 +87,13 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 				_box(Vector3(0.34, 0.08, 0.34), Tex.color_mat(Color(0.16, 0.1, 0.06)), Vector3(0, 0.36, 0), head_pivot)
 		"guard":
 			# кожаный шлем, наплечный ремень и жилет
-			var leather := Tex.mat("cloth", Color(0.42, 0.28, 0.16), false, 1.0)
+			var leather := Tex.mat("leather", Color.WHITE, false, 1.0, {"roughness": 0.75})
 			_cyl(0.19, 0.2, 0.14, leather, Vector3(0, 0.34, 0), head_pivot, 10)
 			_box(Vector3(0.36, 0.04, 0.36), leather, Vector3(0, 0.29, 0), head_pivot)
 			_box(Vector3(0.52, 0.42, 0.3), leather, Vector3(0, 0.4, 0), hips)
 			_box(Vector3(0.54, 0.08, 0.32), Tex.color_mat(Color(0.2, 0.14, 0.08)), Vector3(0, 0.05, 0), hips)
 		"trader":
-			var hat_m := Tex.mat("cloth", Color(0.42, 0.29, 0.16), false, 1.0)
+			var hat_m := Tex.mat("leather", Color(0.98, 1.0, 0.95), false, 1.0, {"roughness": 0.8})
 			_cyl(0.32, 0.32, 0.03, hat_m, Vector3(0, 0.35, 0), head_pivot, 14)
 			_cyl(0.19, 0.2, 0.18, hat_m, Vector3(0, 0.44, 0), head_pivot, 14)
 			_box(Vector3(0.42, 0.5, 0.22), Tex.mat("canvas", Color(0.6, 0.45, 0.25), false, 1.0), Vector3(0, 0.35, -0.25), hips)

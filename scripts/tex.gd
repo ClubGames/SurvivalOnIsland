@@ -125,6 +125,14 @@ static func _px(kind: String, x: int, y: int, n: float, h: float) -> Color:
 				c = Color(0.25, 0.22, 0.15)
 			else:
 				c = c * (1.0 - e * 0.3)
+		"leather":
+			# запасной вариант на случай, если файл assets/textures/leather.jpg не загрузился
+			c = Color(0.48, 0.33, 0.2).lerp(Color(0.36, 0.24, 0.14), n).lerp(Color(0.55, 0.4, 0.26), h * 0.12)
+		"cactus":
+			var rib := 0.5 + 0.5 * cos(float(x) * TAU / 16.0)
+			c = Color(0.24, 0.42, 0.2).lerp(Color(0.38, 0.58, 0.3), rib).lerp(Color(0.3, 0.48, 0.22), n * 0.3)
+			if x % 16 == 0 and y % 12 < 2:
+				c = Color(0.85, 0.82, 0.68)
 		"leaves":
 			c = Color(0.2, 0.42, 0.14).lerp(Color(0.38, 0.6, 0.22), n).lerp(Color(0.1, 0.25, 0.08), h * 0.35)
 		"palmleaf":
@@ -214,6 +222,7 @@ const TEX_PARAMS := {
 	"metal": [128, 0.05, 19, 1.5], "concrete": [256, 0.04, 20, 2.5], "brick": [256, 0.06, 21, 4.0], "thatch": [128, 0.08, 22, 3.0],
 	"canvas": [128, 0.04, 23, 1.0], "cloth": [64, 0.08, 24, 0.0], "logwall": [128, 0.04, 25, 5.0], "sandbag": [128, 0.06, 26, 4.0],
 	"leaves": [128, 0.12, 27, 2.0], "palmleaf": [128, 0.1, 28, 0.0],
+	"leather": [128, 0.05, 29, 2.0], "cactus": [128, 0.05, 30, 3.0],
 }
 
 static func get_tex(name: String) -> Dictionary:

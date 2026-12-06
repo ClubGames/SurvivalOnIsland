@@ -358,15 +358,21 @@ func _jungle_tree_mesh() -> ArrayMesh:
 
 ## Кактус: колонна с двумя «руками»
 func _cactus_mesh() -> ArrayMesh:
-	var green := Tex.color_mat(Color(0.3, 0.5, 0.24), {"roughness": 0.85})
-	var parts := [[Models.cyl(0.26, 0.3, 3.2, 10), Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0)), green],
+	# кожица кактуса (рёбра с колючками) — текстура обходит цилиндр один раз по кругу, по высоте повторяется,
+	# чтобы колючки не растянулись: ствол 3.2 м — 2 раза, «руки» — по своей длине
+	var green := Tex.mat("cactus", Color.WHITE, false, 1.0, {"roughness": 0.8})
+	var trunk_m := green.duplicate() as StandardMaterial3D
+	trunk_m.uv1_scale = Vector3(1.0, 2.2, 1.0)
+	var arm_m := green.duplicate() as StandardMaterial3D
+	arm_m.uv1_scale = Vector3(1.0, 0.8, 1.0)
+	var parts := [[Models.cyl(0.26, 0.3, 3.2, 10), Transform3D(Basis.IDENTITY, Vector3(0, 1.6, 0)), trunk_m],
 		[Models.sphere(0.26, 10, 6), Transform3D(Basis.IDENTITY, Vector3(0, 3.2, 0)), green]]
 	for side in [[1.0, 1.3, 1.0], [-1.0, 1.9, 0.75]]:
 		var sx: float = side[0]
 		var y: float = side[1]
 		var up: float = side[2]
-		parts.append([Models.cyl(0.13, 0.15, 0.7, 8), Transform3D(Basis(Vector3.FORWARD, PI / 2.0), Vector3(sx * 0.5, y, 0)), green])
-		parts.append([Models.cyl(0.13, 0.14, up, 8), Transform3D(Basis.IDENTITY, Vector3(sx * 0.82, y + up / 2.0, 0)), green])
+		parts.append([Models.cyl(0.13, 0.15, 0.7, 8), Transform3D(Basis(Vector3.FORWARD, PI / 2.0), Vector3(sx * 0.5, y, 0)), arm_m])
+		parts.append([Models.cyl(0.13, 0.14, up, 8), Transform3D(Basis.IDENTITY, Vector3(sx * 0.82, y + up / 2.0, 0)), arm_m])
 		parts.append([Models.sphere(0.13, 8, 5), Transform3D(Basis.IDENTITY, Vector3(sx * 0.82, y + up, 0)), green])
 	return Models.merge(parts)
 

@@ -699,7 +699,7 @@ static func held_item(id: String) -> Node3D:
 				_mi(cyl(0.005, 0.005, 0.05, 6), clay, Vector3(0.04, 0.02, 0), Vector3(0, 0, 0.5), m)
 				_mi(sphere(0.006, 6, 4), Tex.color_mat(Color(0.95, 0.72, 0.2), {"roughness": 0.1}), Vector3(-0.012, 0.04, 0.038), Vector3.ZERO, m).scale = Vector3(1, 2.2, 1)
 		"hide_hood", "hide_pants":
-			var hm2 := Tex.mat("cloth", Color(0.42, 0.28, 0.17), false, 4.0, {"roughness": 1.0})
+			var hm2 := Tex.mat("leather", Color.WHITE, false, 4.0, {"roughness": 0.8})
 			var fur := Tex.color_mat(Color(0.62, 0.5, 0.36), {"roughness": 1.0})
 			for i in 2:
 				_mi(box(Vector3(0.12, 0.022, 0.09)), hm2, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
@@ -708,7 +708,7 @@ static func held_item(id: String) -> Node3D:
 				_mi(sphere(0.014, 6, 4), fur, Vector3(-0.05 + k * 0.02, 0.046, -0.045), Vector3.ZERO, m)
 		"hide_vest":
 			for i in 2:
-				_mi(box(Vector3(0.12, 0.022, 0.09)), Tex.mat("cloth", Color(0.45, 0.31, 0.19), false, 4.0), Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
+				_mi(box(Vector3(0.12, 0.022, 0.09)), Tex.mat("leather", Color(1.0, 1.0, 1.0), false, 4.0, {"roughness": 0.8}), Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
 			_mi(box(Vector3(0.12, 0.02, 0.025)), Tex.color_mat(Color(0.75, 0.68, 0.58), {"roughness": 1.0}), Vector3(0, 0.045, -0.04), Vector3.ZERO, m)
 		"burlap_hood", "burlap_shirt", "burlap_pants":
 			for i in 2:

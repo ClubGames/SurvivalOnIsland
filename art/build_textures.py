@@ -29,6 +29,14 @@ SPEC = {
     "brick": {"mean": (0.46, 0.28, 0.21), "normal": 3.5, "band": 0.1},
     "concrete": {"mean": (0.58, 0.57, 0.54), "normal": 2.2, "band": 0.22},
     "rust": {"mean": (0.54, 0.32, 0.17), "normal": 2.5, "band": 0.2},
+    # 0.18.1: ткань, мешковина, металл и солома — вместо процедурных (средний цвет как у них: материалы их подкрашивают),
+    # кожа шкур и кожица кактуса — новые
+    "cloth": {"mean": (0.68, 0.68, 0.68), "normal": 1.2, "band": 0.22},
+    "canvas": {"mean": (0.56, 0.49, 0.36), "normal": 2.5, "band": 0.12},
+    "metal": {"mean": (0.43, 0.45, 0.48), "normal": 1.6, "band": 0.22},
+    "thatch": {"mean": (0.56, 0.45, 0.25), "normal": 3.0, "band": 0.14},
+    "leather": {"mean": (0.43, 0.29, 0.18), "normal": 2.2, "band": 0.2},
+    "cactus": {"mean": (0.33, 0.5, 0.26), "normal": 3.0, "band": 0.12},
 }
 
 
@@ -72,7 +80,12 @@ def normal_map(a: np.ndarray, strength: float) -> np.ndarray:
 
 def build(name: str) -> None:
     spec = SPEC[name]
-    im = Image.open(os.path.join(SRC, name + ".jpg")).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)
+    im = Image.open(os.path.join(SRC, name + ".jpg")).convert("RGB")
+    if im.width != im.height:
+        # широкие картинки обрезаем по центру до квадрата, чтобы узор не растянулся
+        m = min(im.size)
+        im = im.crop(((im.width - m) // 2, (im.height - m) // 2, (im.width - m) // 2 + m, (im.height - m) // 2 + m))
+    im = im.resize((SIZE, SIZE), Image.LANCZOS)
     a = np.asarray(im).astype(np.float32) / 255.0
     a = seamless(a, spec["band"])
     mean = a.reshape(-1, 3).mean(axis=0)
