@@ -2835,6 +2835,8 @@ func update_fires() -> void:
 func _physics_process(dt: float) -> void:
 	if not running or autotest:
 		return
+	if shots_dir != "":
+		_shots_beat()
 	var active: bool = LIVE_PANELS.has(hud.panel) or net.mode != ""
 	if active:
 		if CRAFT_PANELS.has(hud.panel):
@@ -3074,7 +3076,7 @@ func _shot(name: String, width: int = 640) -> void:
 	img.resize(width, width * 9 / 16, Image.INTERPOLATE_LANCZOS)
 	# в check run влезает ~48 КБ jpeg: крупные снимки жмём сильнее
 	img.save_jpg(shots_dir.path_join(name + ".jpg"), 0.7 if width <= 640 else 0.45)
-	_log("скриншот " + name)
+	_log("скриншот %s (%d с, %d к/с)" % [name, Time.get_ticks_msec() / 1000, Engine.get_frames_per_second()])
 
 ## Скриншот правой нижней части экрана крупнее — для проверки рук и предметов
 func _shot_vm(name: String) -> void:
@@ -5792,6 +5794,17 @@ func _res_shots() -> void:
 		await _frames(10)
 		await _shot("26_collectibles")
 	player.hp = 100.0
+
+## Скриншоты: раз в 30 с пишем, чем занят мир — чтобы по логу CI было видно, где медленно
+var _beat_at := 0
+func _shots_beat() -> void:
+	var now := Time.get_ticks_msec()
+	if now < _beat_at:
+		return
+	_beat_at = now + 30000
+	var pp := player.position
+	print("[diag] %d с: %d к/с, игрок (%.0f, %.0f, %.0f) биом %d, NPC %d, стрел летит %d / торчит %d, объектов %d" % [now / 1000,
+		Engine.get_frames_per_second(), pp.x, pp.y, pp.z, world.terrain.biome(pp.x, pp.z), actors.size(), arrows.flying.size(), arrows.stuck.size(), world.interactables.size()])
 
 func _frames(n: int) -> void:
 	for i in n:
