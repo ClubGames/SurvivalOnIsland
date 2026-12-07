@@ -2351,7 +2351,7 @@ func npc_try_door(a: Actor, ang: float) -> void:
 	if Building.apply_op(self, b, "toggle", "", "") != "":
 		return
 	for e in npc_doors:
-		if e[0] == b:
+		if is_same(e[0], b):
 			e[1] = elapsed + 2.5
 			return
 	npc_doors.append([b, elapsed + 2.5])
@@ -8220,11 +8220,28 @@ func _test_building() -> bool:
 		if not bool(door["open"]):
 			errs.append("NPC не открыл незапертую дверь")
 		npc.position = npc_keep
-		if not npc_doors.is_empty():
-			npc_doors[0][1] = elapsed - 1.0
+		# время закрытия — именно у этой двери; в проёме никого (по острову бродят NPC — на медленной машине кто-то
+		# мог забрести к дому, тогда дверь законно не захлопывается)
+		var n_entries := npc_doors.size()
+		for e in npc_doors:
+			if is_same(e[0], door):
+				e[1] = elapsed - 1.0
+		var dpp: Vector3 = door["pos"]
+		var aside: Array = []
+		for ac in actors:
+			if is_instance_valid(ac) and ac.alive and Vector2(ac.position.x - dpp.x, ac.position.z - dpp.z).length() < 2.5:
+				aside.append([ac, ac.position])
+				ac.position += Vector3(0, 0, 60)
+		var pl_keep := player.position
+		if Vector2(player.position.x - dpp.x, player.position.z - dpp.z).length() < 2.5:
+			player.position = dpp + Vector3(0, 0, 8)
 		_tick_npc_doors()
+		player.position = pl_keep
+		for e in aside:
+			(e[0] as Node3D).position = e[1]
 		if bool(door["open"]):
-			errs.append("дверь за NPC не закрылась")
+			errs.append("дверь за NPC не закрылась (записей %d, в проёме было %d, замок «%s»)" % [n_entries, aside.size(), String(door["lock"])])
+			Building.apply_op(self, door, "toggle", "", "")      # закрываем сами, чтобы проверки замка ниже не путались
 	else:
 		errs.append("нет NPC для проверки дверей")
 	Building.apply_op(self, door, "lock", "Чужой", "Чужой")
