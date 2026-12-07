@@ -66,6 +66,9 @@ const COLLECT := {
 ## Находки, появившиеся в 0.18: в отпечатке мира старых сохранений их не было (uid_sig_legacy)
 const COLLECT_018 := ["banana", "cactus_fruit", "pine_nuts", "herbs", "resin", "driftwood", "resin_drip"]
 var n_uid_legacy := 0     # сколько объектов мира было до находок 0.18 (у них те же номера, что в 0.17)
+## Островки (0.20): {x, z, r, baseY, name, idx}. Не монументы (список монументов старых сохранений не меняется)
+var islets: Array = []
+var n_uid_019 := 0        # сколько объектов мира было в 0.19: объекты островков и сюжета идут после них
 
 func _init(parent: Node3D, s: int) -> void:
 	seed_v = s
@@ -111,7 +114,55 @@ func _init(parent: Node3D, s: int) -> void:
 	uid_sig_legacy = _sig(legacy, "type")
 	n_uid_legacy = legacy.size()
 	harvest_sig = _sig(harvest_all, "kind")
+	# 0.20: островки и записки сюжета — после всех старых номеров (отпечатки мира те же, что в 0.19)
+	n_uid_019 = interactables.size()
+	scatter_islets()
+	for i in range(n_uid_019, interactables.size()):
+		interactables[i]["uid"] = i
+	n_uid = interactables.size()
 	randomize()
+
+## Островки: тайник, пальмы, плавник
+func scatter_islets() -> void:
+	var palm := _palm_meshes()
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = seed_v * 17 + 3
+	for i in terrain.islets.size():
+		var e: Vector3 = terrain.islets[i]
+		var x := e.x
+		var z := e.y
+		var m := {"type": "islet", "x": x, "z": z, "rot": r2.randf() * TAU, "baseY": h(x, z) - 0.05, "r": e.z, "idx": i}
+		Monuments.new(self, m).build()
+		m["name"] = String(m.get("name", "Островок"))
+		islets.append(m)
+		# пальмы по краю и плавник на берегу
+		for k in 5:
+			var a := r2.randf() * TAU
+			var rr := r2.randf_range(0.35, 0.7) * e.z
+			var px := x + cos(a) * rr
+			var pz := z + sin(a) * rr
+			var ph := h(px, pz)
+			if ph < 1.2:
+				continue
+			var tf := Transform3D(Basis(Vector3.UP, r2.randf() * TAU).scaled(Vector3.ONE * r2.randf_range(0.85, 1.15)), Vector3(px, ph - 0.1, pz))
+			for mesh in palm:
+				var mi := MeshInstance3D.new()
+				mi.mesh = mesh
+				mi.transform = tf
+				mi.visibility_range_end = 900.0
+				root.add_child(mi)
+			_add_collider(px, pz, 0.28, ph - 0.5, ph + 6.0)
+		for k2 in 2:
+			var a2 := r2.randf() * TAU
+			var rr2 := e.z * 0.8
+			add_collect("driftwood", x + cos(a2) * rr2, z + sin(a2) * rr2)
+
+## Ближайший островок в радиусе r ({} — нет)
+func islet_near(p: Vector3, r: float) -> Dictionary:
+	for m in islets:
+		if Vector2(float(m["x"]) - p.x, float(m["z"]) - p.z).length() < r + float(m["r"]):
+			return m
+	return {}
 
 static func _sig(arr: Array, key: String) -> int:
 	var parts := PackedStringArray()

@@ -976,6 +976,25 @@ func mount(d: Dictionary) -> bool:
 		" (мотор берёт ламповое масло или скипидар из вашего инвентаря)" if motor else ""], "info")
 	return true
 
+## E в лодке: у берега — сойти; в открытом море — только по второму нажатию (там акулы)
+var _jump_off_t := -10.0
+func leave_boat() -> void:
+	if not riding():
+		return
+	var base: Vector3 = boat["base"]
+	var land := false
+	for i in 16:
+		var a := float(i) * TAU / 16.0
+		if float(game.world.h(base.x + cos(a) * 5.5, base.z + sin(a) * 5.5)) > 0.15:
+			land = true
+			break
+	var now := float(game.elapsed)
+	if not land and float(game.world.h(base.x, base.z)) < -3.0 and now - _jump_off_t > 2.5:
+		_jump_off_t = now
+		game.hud.message("Берега рядом нет: здесь глубоко и водятся акулы. Нажмите E ещё раз, чтобы всё-таки прыгнуть в воду", "warn")
+		return
+	dismount()
+
 ## Сойти: на берег рядом, если он есть, иначе — в воду у борта
 func dismount(to_land: bool = true) -> void:
 	if not riding():
@@ -1043,8 +1062,8 @@ func _ride(dt: float, walk: bool, fx: float, fz: float) -> float:
 	crouching = true
 	var kind := String(d["kind"])
 	var motor := kind == "motor_boat"
-	var throttle := fz if walk else 0.0
-	var turn_in := fx if walk else 0.0
+	var throttle := fz if walk and not downed else 0.0      # раненый не гребёт
+	var turn_in := fx if walk and not downed else 0.0
 	var vmax := RAFT_SPEED
 	motor_on = false
 	if motor:
@@ -1106,6 +1125,11 @@ func _ride(dt: float, walk: bool, fx: float, fz: float) -> float:
 			return float(g.world.h(position.x, position.z))
 	_place_on_boat()
 	position.y = np.y + seat_of(kind).y
+	# винт крутится, пока работает мотор
+	if motor:
+		var pr = (d["node"] as Node3D).find_child("Prop", true, false)
+		if pr != null:
+			(pr as Node3D).rotate_z(dt * (40.0 * absf(throttle) if motor_on else 0.0))
 	# звук мотора
 	if motor_on:
 		g.sfx.set_motor(0.35 + absf(throttle) * 0.45, 0.8 + absf(boat_speed) / BOAT_SPEED * 0.7)
@@ -1374,7 +1398,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		fall_vy = pre_vy
 		# граница мира
 		var dc := Vector2(position.x, position.z).length()
-		var lim := Terrain.ISLAND_RADIUS * 1.25
+		var lim := BOAT_LIM     # 0.20: дальше островков — открытый океан
 		if dc > lim:
 			position.x *= lim / dc
 			position.z *= lim / dc

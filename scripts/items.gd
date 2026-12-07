@@ -212,6 +212,9 @@ const TABLES := {
 	"bandit": [["arrow", 12, 4, 12], ["bandage", 8, 1, 2], ["canned", 6, 1, 1], ["water", 6, 1, 1],
 		["rope", 6, 1, 2], ["watch", 2, 1, 1], ["machete", 1, 1, 1], ["bow", 2, 1, 1], ["sword", 1, 1, 1], ["cloth", 6, 5, 12],
 		["gunpowder", 3, 5, 15], ["metal_frag", 6, 10, 25], ["burlap_hood", 2, 1, 1]],
+	# островки: то, чего на большом острове мало
+	"islet": [["rifle", 6, 1, 1], ["ammo_rifle", 12, 8, 16], ["att_holo", 6, 1, 1], ["att_silencer", 5, 1, 1], ["lamp_oil", 14, 4, 8],
+		["gears", 10, 2, 3], ["pipe", 10, 2, 3], ["spring", 8, 2, 3], ["medkit", 10, 1, 2], ["armor", 5, 1, 1], ["gunpowder", 8, 20, 40]],
 	"fish": [["raw_fish", 70, 1, 1], ["raw_fish", 12, 2, 2], ["scrap", 8, 2, 6], ["rope", 4, 1, 1], ["cloth", 4, 3, 8], ["watch", 1, 1, 1], ["ammo_pistol", 1, 2, 5]],
 	"fish_deep": [["raw_fish", 60, 1, 1], ["raw_fish", 22, 2, 3], ["scrap", 8, 4, 10], ["rope", 3, 1, 1], ["watch", 3, 1, 1], ["gears", 2, 1, 1], ["spring", 2, 1, 1]],
 }
@@ -268,6 +271,16 @@ static func roll_loot(kind: String) -> Dictionary:
 			add.call(_roll_table(TABLES["common"]))
 			if randf() < 0.12:
 				add.call(["keycard_green", 1])
+		# островки (0.20): добраться можно только на лодке — и добыча того стоит
+		"islet":
+			add.call(["scrap", randi_range(25, 45)])
+			for i in 2:
+				add.call(_roll_table(TABLES["rare"]))
+			add.call(_roll_table(TABLES["islet"]))
+			if randf() < 0.6:
+				add.call(_roll_table(TABLES["islet"]))
+			if randf() < 0.2:
+				add.call(["keycard_blue", 1])
 		# кейсы с ключ-картами: карта следующего уровня наверняка
 		"card_green":
 			add.call(["scrap", randi_range(6, 12)])

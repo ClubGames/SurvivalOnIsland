@@ -137,7 +137,7 @@ const VITALS := [
 const MON_ICONS := {
 	"wreck": ["⚓", Color(0.9, 0.9, 0.9)], "village": ["⌂", Color(0.5, 1.0, 0.5)], "bandit_base": ["☠", Color(1.0, 0.35, 0.3)],
 	"lighthouse": ["♜", Color(1.0, 0.95, 0.6)], "radio": ["⚡", Color(1.0, 0.8, 0.4)], "military": ["✪", Color(0.7, 0.85, 0.5)],
-	"ruins": ["▙", Color(0.85, 0.75, 0.6)], "plane": ["✈", Color(0.8, 0.9, 1.0)],
+	"ruins": ["▙", Color(0.85, 0.75, 0.6)], "plane": ["✈", Color(0.8, 0.9, 1.0)], "islet": ["◆", Color(0.55, 0.9, 1.0)],
 }
 
 func _init(g) -> void:
@@ -845,7 +845,7 @@ func _draw_minimap() -> void:
 	var inner := Rect2(Vector2(3, 3), sz - Vector2(6, 6))
 	minimap.draw_texture_rect_region(map_tex, inner, src, Color(1, 1, 1, 0.95))
 	var k := inner.size.x / span
-	for m in game.world.monuments:
+	for m in game.world.monuments + game.world.islets:
 		var q := inner.position + (_w2map(Vector3(m["x"], 0, m["z"])) - src.position) * k
 		if q.x < -10 or q.y < -10 or q.x > sz.x + 10 or q.y > sz.y + 10:
 			continue
@@ -898,7 +898,7 @@ func _draw_compass() -> void:
 			compass.draw_line(Vector2(x, cy - 3), Vector2(x, cy + 4), Color(1, 1, 1, 0.45 * a), 1.5)
 	# монументы на компасе (в пределах 300 м)
 	var pp: Vector3 = game.player.position
-	for m in game.world.monuments:
+	for m in game.world.monuments + game.world.islets:
 		var dx: float = float(m["x"]) - pp.x
 		var dz: float = float(m["z"]) - pp.z
 		var dist := sqrt(dx * dx + dz * dz)
@@ -1990,7 +1990,7 @@ func _draw_bigmap() -> void:
 		var bcol: Color = Terrain.BIOME_COLORS[i + 1]
 		bigmap.draw_string_outline(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, 5, Color(0, 0, 0, 0.45))
 		bigmap.draw_string(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, Color(bcol, 0.75))
-	for m in game.world.monuments:
+	for m in game.world.monuments + game.world.islets:
 		var q := _w2map(Vector3(m["x"], 0, m["z"])) * k
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
 		bigmap.draw_circle(q, 21, Color(0, 0, 0, 0.45))

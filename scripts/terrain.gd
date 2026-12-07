@@ -32,6 +32,10 @@ var centers: Array[Vector2] = []   # центры биомов 1..6 (индек�
 var bw := PackedFloat32Array()     # веса шести биомов в каждой вершине сетки
 var dom := PackedByteArray()       # преобладающий биом вершины (1..6)
 var vcols := PackedColorArray()    # цвета вершин рельефа (для карты)
+## Островки (0.20): Vector3(x, z, радиус). Лежат дальше, чем можно доплыть (нужна лодка), и вне зоны
+## расстановки объектов основного острова — поэтому мир старых сохранений не меняется
+var islets: Array = []
+const ISLET_N := 3
 
 func _init(s: int) -> void:
 	seed_v = s
@@ -54,6 +58,7 @@ func _init(s: int) -> void:
 	bw.resize(N * N * 6)
 	dom.resize(N * N)
 	_plan_biomes()
+	_plan_islets()
 	generate()
 
 ## Горы — в середине острова, остальные пять биомов — кольцом вокруг них.
@@ -161,6 +166,59 @@ func base_height(x: float, z: float, w: PackedFloat32Array) -> float:
 		hh = lerpf(hh, minf(hh, 1.6 + (land - 0.05) * 8.0), 0.5)
 	return hh
 
+## Где берег основного острова по направлению a (радиус, за которым дальше только море)
+func _coast_r(a: float) -> float:
+	var last_land := 0.0
+	var r := 300.0
+	while r < 880.0:
+		var x := cos(a) * r
+		var z := sin(a) * r
+		if base_height(x, z, weights(x, z)) > -4.0:
+			last_land = r
+		r += 8.0
+	return last_land
+
+func _plan_islets() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_v * 53 + 11
+	var base := r.randf() * TAU
+	var tries := 0
+	while islets.size() < ISLET_N and tries < 60:
+		tries += 1
+		var a := base + float(islets.size()) * TAU / ISLET_N + r.randf_range(-0.5, 0.5) + float(tries / ISLET_N) * 0.37
+		var rad := r.randf_range(20.0, 26.0)
+		var cr := _coast_r(a)
+		var lo := maxf(cr + 75.0 + rad, ISLAND_RADIUS * 1.1 + rad * 1.45)
+		var hi := 845.0 - rad - 14.0
+		if lo > hi:
+			continue
+		var rc := r.randf_range(lo, minf(hi, lo + 40.0))
+		var c := Vector2(cos(a), sin(a)) * rc
+		if absf(c.x) > WORLD_SIZE / 2.0 - rad * 1.6 - 8.0 or absf(c.y) > WORLD_SIZE / 2.0 - rad * 1.6 - 8.0:
+			continue
+		var ok := true
+		for e in islets:
+			if Vector2(e.x, e.y).distance_to(c) < 160.0:
+				ok = false
+		if ok:
+			islets.append(Vector3(c.x, c.y, rad))
+
+## Высота островка в точке (−100 — далеко от всех островков)
+func islet_h(x: float, z: float) -> float:
+	var best := -100.0
+	for e in islets:
+		var dx: float = x - e.x
+		var dz: float = z - e.y
+		var R: float = e.z
+		var dd := sqrt(dx * dx + dz * dz)
+		if dd > R * 1.7:
+			continue
+		var t := dd / R + noise2.get_noise_2d(x * 0.045, z * 0.045) * 0.18
+		var land := 1.0 - smoothstep_f(0.45, 1.25, t)
+		var top := 2.4 + (1.0 - smoothstep_f(0.0, 0.7, t)) * 3.2 + noise.get_noise_2d(x * 0.06, z * 0.06) * 0.7
+		best = maxf(best, lerpf(-13.0, top, land))
+	return best
+
 func generate() -> void:
 	for j in N:
 		for i in N:
@@ -175,6 +233,8 @@ func generate() -> void:
 					best = b
 			dom[k] = best + 1
 			h[k] = base_height(x, z, w)
+			if not islets.is_empty() and absf(x) + absf(z) > 680.0:
+				h[k] = maxf(h[k], islet_h(x, z))
 
 func flatten(cx: float, cz: float, radius: float, target: float, blend: float = 14.0) -> void:
 	var r2 := radius + blend

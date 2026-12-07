@@ -210,9 +210,9 @@ func wall_z(L: float, hh: float, t: float, lx: float, ly: float, lz: float, m: M
 		box(t, hh - gap_h, gap, lx, ly + gap_h, lz, m)
 
 ## Контейнеры по ценности: бочка < ящик < сундук < военный ящик (Items.roll_loot)
-const CRATE_NAMES := {"barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля",
+const CRATE_NAMES := {"islet": "Тайник", "barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля",
 	"elite": "Запертый ящик", "card_green": "Кейс смотрителя", "card_blue": "Кейс связиста", "card_red": "Кейс офицера"}
-const CRATE_RESPAWN := {"barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0, "elite": 1200.0,
+const CRATE_RESPAWN := {"islet": 1500.0, "barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0, "elite": 1200.0,
 	"card_green": 900.0, "card_blue": 900.0, "card_red": 900.0}
 ## Размер коллизии контейнера
 static func crate_size(kind: String) -> Vector3:
@@ -915,7 +915,7 @@ static func scene_key(m: Dictionary) -> String:
 ## layout — сцена монумента (MonumentScene); null — взять из scenes/monuments, если она там есть
 func build(layout: Node = null) -> void:
 	var own := false
-	if layout == null and not preview and String(mon["type"]) != "loose":
+	if layout == null and not preview and String(mon["type"]) != "loose" and String(mon["type"]) != "islet":
 		layout = MonumentScene.instance_for(scene_key(mon))
 		own = layout != null
 	if layout != null:
@@ -943,6 +943,49 @@ func _build_code() -> void:
 		"bandit_base": _bandit_base()
 		"village": _village()
 		"loose": crate(mon["kind"], 0, 0)
+		"islet": _islet()
+
+## Островок (0.20): тайник с особой добычей и следы тех, кто здесь бывал. Тема — по номеру островка
+func _islet() -> void:
+	var idx: int = int(mon.get("idx", 0)) % 3
+	var wd := M("wood_dark")
+	var planks := M("planks")
+	var stones := M("stone")
+	var cloth := Tex.mat("canvas", Color(0.62, 0.58, 0.46), true, 0.5, {"double": true})
+	match idx:
+		0:
+			label("Островок контрабандистов")
+			tent(-3.0, 1.5, 0.4, Color(0.55, 0.6, 0.45))
+			crate("chest", 1.5, -1.0, _gy(1.5, -1.0), 0.3, {"loot": "islet", "name": "Тайник контрабандистов"})
+			crate("barrel", 2.8, 0.8, _gy(2.8, 0.8), 0.0)
+			crate("barrel", 3.4, -0.4, _gy(3.4, -0.4), 0.7)
+			for i in 7:
+				var a := float(i) / 7.0 * TAU
+				box(0.28, 0.2, 0.28, 0.5 + cos(a) * 0.6, _gy(0.5, 3.0), 3.0 + sin(a) * 0.6, stones, {"collide": false, "ry": a})
+		1:
+			label("Птичий утёс")
+			for k in 6:
+				var a2 := float(k) * 1.1
+				var rr := 3.0 + float(k % 3)
+				box(1.4, 1.1 + float(k % 2) * 0.8, 1.2, cos(a2) * rr, _gy(cos(a2) * rr, sin(a2) * rr), sin(a2) * rr, stones, {"ry": a2})
+			crate("military", 0.0, 0.0, _gy(0.0, 0.0), 0.9, {"loot": "islet", "name": "Ящик метеостанции"})
+			# мачта метеостанции с флюгером
+			cyl(0.06, 0.08, 5.0, -1.5, _gy(-1.5, 1.2), 1.2, M("rust"), {"seg": 6})
+			box(0.9, 0.05, 0.12, -1.5, _gy(-1.5, 1.2) + 5.0, 1.2, M("rust"), {"collide": false})
+		_:
+			label("Отмель с катером")
+			# разбитый катер на боку
+			push(Vector3(-2.5, _gy(-2.5, 0.0) + 0.3, 0.0), 0.6, 0.35)
+			box(1.8, 0.1, 5.0, 0, 0, 0, M("hull"), {"collide": true, "force_collide": true})
+			box(0.1, 0.9, 5.0, -0.9, 0, 0, M("hull"), {"collide": false})
+			box(0.1, 0.9, 3.0, 0.9, 0, -1.0, M("hull"), {"collide": false})
+			box(1.6, 0.06, 0.5, 0, 0.5, 1.0, planks, {"collide": false})
+			pop()
+			crate("wood", 0.5, 1.6, _gy(0.5, 1.6), 0.2, {"loot": "wreck"})
+			crate("chest", 1.8, -1.2, _gy(1.8, -1.2), 1.1, {"loot": "islet", "name": "Сундук шкипера"})
+			# обрывок паруса на шесте
+			cyl(0.05, 0.06, 3.0, 3.0, _gy(3.0, 1.0), 1.0, wd, {"seg": 6})
+			box(0.04, 1.0, 1.2, 3.0, _gy(3.0, 1.0) + 1.8, 1.6, cloth, {"collide": false})
 
 func _wreck() -> void:
 	label("Обломки корабля")

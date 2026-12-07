@@ -24,6 +24,7 @@ var vill_timer := 0.0
 var guard_timer := 0.0
 var vguard_timer := 0.0
 var animal_timer := 5.0
+var shark_timer := 6.0
 var boss_timer := 0.0
 # бандиты: добыча, которую принесли добытчики, и изученное на неё снаряжение
 var bandit_supplies := 0
@@ -51,6 +52,7 @@ var npc_doors: Array = []     # двери, открытые NPC: [запись,
 var next_nid := 1000000       # номера сумок и построек (совпадают у всех игроков сетевой игры)
 var client_world := false     # мир получен от хозяина (NPC — марионетки), даже если связь уже закрыта
 var net_test := ""            # автотест сети: "host" или "client"
+var sharks_off := false       # автотест: акулы не появляются (старые сценарии у воды)
 var weather_test := false     # автотест погоды: смена погоды включена
 var climate_off := false      # автотест: старые сценарии идут при ровных 22 °C (холод и жара проверяются отдельно)
 var events: WorldEvents       # сброс груза, кровавая луна, налёт на базу
@@ -269,7 +271,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action("interact"):
 		# рядом раненый товарищ — E держат, чтобы поднять его, а не открыть что-то за ним
 		if player.riding():
-			player.dismount()
+			player.leave_boat()
 		elif not player.downed and revive_target() == null:
 			interact()
 	elif player.downed and (event.is_action("inventory") or event.is_action("craft") or event.is_action("heal") or event.is_action("eat") or event.is_action("drink")):
@@ -769,7 +771,7 @@ func damage_actor(t: Object, amount: float, source: Object, dir: Vector3) -> voi
 		if source != null and is_instance_valid(source):
 			d = (source.position - player.position).normalized()
 			if source is Actor and not (source is NetPlayer):
-				player.last_attacker = {"zombie": "зомби", "bandit": "бандит", "trader": "торговец", "villager": "житель", "boar": "кабан", "wolf": "волк"}.get(String(source.kind), "")
+				player.last_attacker = {"zombie": "зомби", "bandit": "бандит", "trader": "торговец", "villager": "житель", "boar": "кабан", "wolf": "волк", "shark": "акула"}.get(String(source.kind), "")
 		player.damage(amount, d)
 	elif is_instance_valid(t) and t.has_method("take_damage"):
 		t.take_damage(amount, source, dir)
@@ -1197,6 +1199,17 @@ func on_kill(actor, src: Object) -> void:
 		elif src is NetPlayer:
 			net.msg_to(src.peer_id, "%s убит — разделайте тушу [E]" % String(NPC_NAMES.get(actor.kind, "Зверь")), "good")
 		make_body(actor, {}, "Туша: %s" % String(NPC_NAMES.get(actor.kind, "зверь")).to_lower(), String(actor.kind))
+	elif actor.faction == "shark":
+		# акула уходит на дно; убившему — филе и жир (как с разделки)
+		var got := {"fish_meat": randi_range(5, 8), "fat": randi_range(2, 4)}
+		if by_player:
+			stats["animals"] = int(stats.get("animals", 0)) + 1
+			player.give("fish_meat", int(got["fish_meat"]), true)
+			player.give("fat", int(got["fat"]), true)
+			hud.message("Акула убита! Вы вырезали филе ×%d и жир ×%d" % [int(got["fish_meat"]), int(got["fat"])], "good")
+			hud.inventory_changed()
+		elif src is NetPlayer:
+			net.give_to(src.peer_id, got, "Акула убита! Филе и жир — ваши")
 	elif actor is Companion:
 		make_body(actor, {}, "Тело: %s" % String(actor.title))
 		var L = actor.leader()
@@ -2677,6 +2690,60 @@ func spawn_animal(sp: String, pos: Vector3) -> Animal:
 	actors.append(an)
 	return an
 
+func spawn_shark(pos: Vector3) -> Shark:
+	var sh := Shark.new()
+	sh.setup_shark(self, pos)
+	actors.append(sh)
+	return sh
+
+## Акулы (0.20): появляются в глубокой воде вокруг тех, кто плывёт или в лодке далеко от берега, и у островков
+func _shark_director(dt: float) -> void:
+	shark_timer -= dt
+	if shark_timer > 0.0:
+		return
+	shark_timer = 7.0
+	var sharks: Array = actors.filter(func(a): return a is Shark and a.alive)
+	for sh in sharks:
+		if nearest_player_dist(sh.position) > 220.0:
+			sh.remove()
+	if sharks_off:
+		return
+	sharks = actors.filter(func(a): return a is Shark and a.alive and not a.removed)
+	if sharks.size() >= 6:
+		return
+	for p in all_players():
+		if not p.alive:
+			continue
+		var pp: Vector3 = p.position
+		var gh := world.h(pp.x, pp.z)
+		if gh > -4.0:
+			continue
+		var islet := world.islet_near(pp, 120.0)
+		var want := 2 if not islet.is_empty() else 1
+		if gh < -10.0 or (p == player and player.riding() and String(player.boat.get("kind", "")) == "raft"):
+			want += 1
+		var near := 0
+		for sh in sharks:
+			if (sh.position as Vector3).distance_to(pp) < 120.0:
+				near += 1
+		if near >= want:
+			continue
+		for t in 20:
+			var a := randf() * TAU
+			var q := pp + Vector3(cos(a), 0, sin(a)) * randf_range(45.0, 75.0)
+			if world.h(q.x, q.z) < -5.0:
+				spawn_shark(q)
+				return
+
+## Хозяин: акула ударила в лодку — седоку предупреждение
+func shark_warn(d: Dictionary) -> void:
+	var rider := String(d.get("rider", ""))
+	if rider == net.my_name or rider == "":
+		hud.message("Акула бьёт в борт! Отстреливайтесь или уходите к берегу", "warn")
+		hud.flash_near_miss()
+	else:
+		net.msg_to_name(rider, "Акула бьёт в борт! Отстреливайтесь или уходите к берегу", "warn")
+
 func spawn_wolf_pack(pos: Vector3, n: int = -1) -> Array:
 	var pk: Array = []
 	for i in (n if n > 0 else randi_range(2, 3)):
@@ -2938,6 +3005,7 @@ func director(dt: float) -> void:
 				vl.setup_villager(self, v, v["homePoints"][0])
 				actors.append(vl)
 	_animal_director(dt)
+	_shark_director(dt)
 	_mon_director(dt)
 	# стража деревень пополняется, пока игрок далеко
 	vguard_timer -= dt
@@ -3102,7 +3170,7 @@ const BIOME_HINTS := {Terrain.B_DESERT: "днём жажда мучает поч
 	Terrain.B_MOUNT: "здесь больше металлической руды", Terrain.B_JUNGLE: "кокосы, ягоды и кабаны"}
 
 const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец", "guard": "Стражник",
-	"deer": "Олень", "boar": "Кабан", "wolf": "Волк"}
+	"deer": "Олень", "boar": "Кабан", "wolf": "Волк", "shark": "Акула"}
 
 ## Полоска здоровья над прицелом: постройка, спальное место, NPC, другой игрок, дерево или глыба
 func _update_look_target() -> void:
@@ -6498,6 +6566,7 @@ func _nt_ask(what: String, arg: int = 0) -> Variant:
 
 func _net_test_begin() -> void:
 	climate_off = true
+	sharks_off = true
 	if net_test == "host":
 		net.my_name = "Хозяин"
 		hud.menu_seed.text = "777"
@@ -8094,6 +8163,7 @@ func _test_crafting() -> bool:
 func _run_autotest() -> void:
 	_log("старт, сид %d" % seed_v)
 	climate_off = true
+	sharks_off = true
 	# старые сценарии рассчитаны на гибель без ранения и на тихий остров без самолётов и налётов
 	downed_ok = false
 	events.enabled = false

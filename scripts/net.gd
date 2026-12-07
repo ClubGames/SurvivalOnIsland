@@ -574,6 +574,10 @@ func _make_actor(d: Dictionary) -> void:
 				gd.set_wid(gw)
 				gd.title = String(d.get("ti", ""))
 				a = gd
+		"shark":
+			var sk := Shark.new()
+			sk.setup_shark(game, pos, yw)
+			a = sk
 		"deer", "boar", "wolf":
 			var an := Animal.new()
 			an.setup_animal(game, String(d["c"]), pos, yw)
@@ -1201,6 +1205,9 @@ func c_pickup_deploy(key: int) -> void:
 	var d := find_it(key)
 	if d.is_empty() or String(d["type"]) != "deploy":
 		return
+	if Deploy.is_boat(String(d["kind"])) and (String(d.get("rider", "")) != "" or is_same(game.player.boat, d)):
+		rpc_id(s, "h_msg", "В лодке кто-то сидит", "warn")
+		return
 	if d.has("items") and not Inv.is_empty(d["items"]):
 		rpc_id(s, "h_msg", "Сначала освободите %s" % String(d["name"]).to_lower(), "warn")
 		return
@@ -1255,6 +1262,24 @@ func announce(text: String, kind: String = "info") -> void:
 		_to_ready("h_msg", [text, kind])
 	elif mode == "client":
 		rpc_id(1, "c_announce", text, kind)
+
+## Хозяин: сообщение игроку по имени
+func msg_to_name(nm: String, text: String, kind: String) -> void:
+	if nm == my_name:
+		game.hud.message(text, kind)
+		return
+	for pid in players:
+		if pid != 1 and String(players[pid]["name"]) == nm:
+			msg_to(int(pid), text, kind)
+			return
+
+## Хозяин: выдать гостю вещи (добыча с акулы и т. п.)
+func give_to(pid: int, got: Dictionary, text: String = "") -> void:
+	if mode != "host":
+		return
+	rpc_id(pid, "h_got", got, "")
+	if text != "":
+		rpc_id(pid, "h_msg", text, "good")
 
 func msg_to(pid: int, text: String, kind: String) -> void:
 	if pid == my_id():
