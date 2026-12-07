@@ -247,8 +247,16 @@ func find_cover(threat_eye: Vector3) -> Vector3:
 			p.y = (down["position"] as Vector3).y
 			if p.y > position.y + 1.2 or p.y < 0.0:
 				continue
-			# укрыт: присевшего не видно ни по груди, ни по голове
-			if g.line_of_sight(threat_eye, p + Vector3(0, 0.85, 0)) or g.line_of_sight(threat_eye, p + Vector3(0, 1.2, 0)):
+			# укрыт: присевшего не видно ни по груди, ни по голове — и с запасом в полметра вбок
+			# (у края стены иначе хватит чуть не дойти, чтобы торчать из-за угла)
+			var tv := Vector3(p.x - threat_eye.x, 0, p.z - threat_eye.z)
+			var sd := Vector3(tv.z, 0, -tv.x).normalized() * 0.5
+			var seen := false
+			for o: Vector3 in [Vector3.ZERO, sd, -sd]:
+				if g.line_of_sight(threat_eye, p + o + Vector3(0, 0.85, 0)) or g.line_of_sight(threat_eye, p + o + Vector3(0, 1.2, 0)):
+					seen = true
+					break
+			if seen:
 				continue
 			var score: float = float(r) - (pd - my_d) * 0.15
 			if score >= bd:
@@ -310,7 +318,7 @@ func _tactics(dt: float, t, tp: Vector3, d: float) -> bool:
 			if move_to(cover_via, run_speed, dt, 0.3):
 				cover_via = Vector3.INF
 			return true
-		if move_to(cover_pt, run_speed, dt, 0.7):
+		if move_to(cover_pt, run_speed, dt, 0.35):
 			cover_state = "hide"
 			cover_t = randf_range(2.5, 5.0)
 			cover_chk = 0.4
