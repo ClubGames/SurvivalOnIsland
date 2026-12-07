@@ -200,6 +200,10 @@ func _cover_path(p: Vector3) -> Vector3:
 	var to := p - position
 	to.y = 0.0
 	var side := Vector3(to.z, 0, -to.x).normalized()
+	# из всех годных точек обхода — самый короткий путь (а не первая попавшаяся: обход дальнего конца стены
+	# бывает вдвое длиннее, и пока бежишь — тебя подстрелят)
+	var best := Vector3(0, -1e9, 0)
+	var best_len := INF
 	for k in [2.5, -2.5, 4.5, -4.5, 6.5, -6.5, 8.5, -8.5]:
 		var v := position + to * 0.5 + side * float(k)
 		var dn: Dictionary = g._ray(v + Vector3(0, 2.6, 0), v - Vector3(0, 3.0, 0), 1)
@@ -208,9 +212,13 @@ func _cover_path(p: Vector3) -> Vector3:
 		v.y = (dn["position"] as Vector3).y
 		if absf(v.y - position.y) > 1.2:
 			continue
+		var plen := position.distance_to(v) + v.distance_to(p)
+		if plen >= best_len:
+			continue
 		if _wide_clear(me, v + up) and _wide_clear(v + up, p + up):
-			return v
-	return Vector3(0, -1e9, 0)
+			best = v
+			best_len = plen
+	return best
 
 ## Пройти по прямой: свободен не только луч по центру, но и полоса шириной с тело (иначе NPC цепляется
 ## плечом за угол стены и застревает, хотя «видит» точку)
@@ -290,7 +298,9 @@ func _tactics(dt: float, t, tp: Vector3, d: float) -> bool:
 		if cp != Vector3.INF:
 			cover_pt = cp
 			cover_state = "run"
-			cover_t = 6.0
+			# время на перебежку — по длине пути (с обходом), с запасом на разгон и повороты
+			var plen := position.distance_to(cp) if cover_via == Vector3.INF else position.distance_to(cover_via) + cover_via.distance_to(cp)
+			cover_t = 3.0 + plen / maxf(run_speed, 1.0) * 1.6
 			covers += 1
 			dodge_t = 0.0
 	elif hurt and cover_state == "" and dodge_t <= 0.0 and randf() < 0.5 * dodge_skill:
@@ -314,8 +324,12 @@ func _tactics(dt: float, t, tp: Vector3, d: float) -> bool:
 			cover_state = ""
 			return false
 		if cover_via != Vector3.INF:
-			# точку обхода проходим почти точно: срезав угол на метр, можно упереться в ту же стену
-			if move_to(cover_via, run_speed, dt, 0.3):
+			# точку обхода проходим почти точно: срезав угол на метр, можно упереться в ту же стену.
+			# Но если от неё до укрытия уже свободно (полоса шириной с тело) — бежим прямо
+			var up := Vector3(0, 0.9, 0)
+			if position.distance_to(cover_via) < 1.6 and _wide_clear(position + up, cover_pt + up):
+				cover_via = Vector3.INF
+			elif move_to(cover_via, run_speed, dt, 0.3):
 				cover_via = Vector3.INF
 			return true
 		if move_to(cover_pt, run_speed, dt, 0.35):
