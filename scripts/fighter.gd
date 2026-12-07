@@ -195,12 +195,12 @@ func _cover_path(p: Vector3) -> Vector3:
 	var g = game
 	var up := Vector3(0, 0.9, 0)
 	var me := position + up
-	if g.line_of_sight(me, p + up):
+	if _wide_clear(me, p + up):
 		return Vector3.INF
 	var to := p - position
 	to.y = 0.0
 	var side := Vector3(to.z, 0, -to.x).normalized()
-	for k in [2.5, -2.5, 4.5, -4.5, 6.5, -6.5]:
+	for k in [2.5, -2.5, 4.5, -4.5, 6.5, -6.5, 8.5, -8.5]:
 		var v := position + to * 0.5 + side * float(k)
 		var dn: Dictionary = g._ray(v + Vector3(0, 2.6, 0), v - Vector3(0, 3.0, 0), 1)
 		if dn.is_empty():
@@ -208,9 +208,22 @@ func _cover_path(p: Vector3) -> Vector3:
 		v.y = (dn["position"] as Vector3).y
 		if absf(v.y - position.y) > 1.2:
 			continue
-		if g.line_of_sight(me, v + up) and g.line_of_sight(v + up, p + up):
+		if _wide_clear(me, v + up) and _wide_clear(v + up, p + up):
 			return v
 	return Vector3(0, -1e9, 0)
+
+## Пройти по прямой: свободен не только луч по центру, но и полоса шириной с тело (иначе NPC цепляется
+## плечом за угол стены и застревает, хотя «видит» точку)
+func _wide_clear(a: Vector3, b: Vector3) -> bool:
+	var g = game
+	if not g.line_of_sight(a, b):
+		return false
+	var d := b - a
+	d.y = 0.0
+	if d.length() < 0.05:
+		return true
+	var side := Vector3(d.z, 0, -d.x).normalized() * 0.65
+	return g.line_of_sight(a + side, b + side) and g.line_of_sight(a - side, b - side)
 
 ## Точка за укрытием от глаз противника: дерево, камень, стена, бугор — недалеко и не навстречу ему
 func find_cover(threat_eye: Vector3) -> Vector3:
@@ -293,7 +306,8 @@ func _tactics(dt: float, t, tp: Vector3, d: float) -> bool:
 			cover_state = ""
 			return false
 		if cover_via != Vector3.INF:
-			if move_to(cover_via, run_speed, dt, 1.0):
+			# точку обхода проходим почти точно: срезав угол на метр, можно упереться в ту же стену
+			if move_to(cover_via, run_speed, dt, 0.3):
 				cover_via = Vector3.INF
 			return true
 		if move_to(cover_pt, run_speed, dt, 0.7):
