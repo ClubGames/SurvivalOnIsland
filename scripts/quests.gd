@@ -284,7 +284,10 @@ func tracker_text() -> String:
 
 # ---------------- сохранение ----------------
 func to_dict() -> Dictionary:
-	return {"rep": rep.duplicate(), "active": active.duplicate(true), "offers": offers.duplicate(true), "uid": next_uid, "done": done}
+	var d := {"rep": rep.duplicate(), "active": active.duplicate(true), "offers": offers.duplicate(true), "uid": next_uid, "done": done}
+	if game != null and game.get("story") != null:
+		d["story"] = game.story.to_dict()
+	return d
 
 func from_dict(d: Dictionary) -> void:
 	rep = (d.get("rep", {}) as Dictionary).duplicate()
@@ -292,3 +295,5 @@ func from_dict(d: Dictionary) -> void:
 	offers = (d.get("offers", {}) as Dictionary).duplicate(true)
 	next_uid = int(d.get("uid", 1))
 	done = int(d.get("done", 0))
+	if game != null and game.get("story") != null and d.has("story"):
+		game.story.from_dict(d["story"])

@@ -128,7 +128,7 @@ func tick_host(dt: float) -> bool:
 	t_left -= dt
 	if t_left > 0.0:
 		return false
-	var ng: int = int(game.get("ng_level")) if game.get("ng_level") != null else 0
+	var ng: int = int(game.story.ng) if game.get("story") != null else 0     # «Новая игра+» — штормит чаще
 	var w := WEIGHTS.duplicate()
 	w["storm"] = float(w["storm"]) + ng * 5.0
 	w["fog"] = float(w["fog"]) + ng * 3.0

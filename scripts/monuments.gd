@@ -105,6 +105,11 @@ func pop() -> void:
 func wpos(lx: float, ly: float, lz: float) -> Vector3:
 	return root.transform * Vector3(lx, ly, lz)
 
+## Место для сюжета (0.20): мир запоминает точку, сюжет потом кладёт туда свою вещь
+func story_spot(k: String, v) -> void:
+	if not preview and world.get("story_spots") != null:
+		world.story_spots[k] = v
+
 ## Мировая точка в текущей локальной системе (внутри push/pop)
 func _xw(lx: float, ly: float, lz: float) -> Vector3:
 	return root.transform * (xf * Vector3(lx, ly, lz))
@@ -971,6 +976,11 @@ func _islet() -> void:
 			crate("military", 0.0, 0.0, _gy(0.0, 0.0), 0.9, {"loot": "islet", "name": "Ящик метеостанции"})
 			# мачта метеостанции с флюгером
 			cyl(0.06, 0.08, 5.0, -1.5, _gy(-1.5, 1.2), 1.2, M("rust"), {"seg": 6})
+			# шкаф с приборами у мачты: в нём запасные радиолампы (сюжет)
+			box(0.7, 1.2, 0.45, -1.5, _gy(-1.5, 2.1), 2.1, M("white"))
+			box(0.5, 0.3, 0.02, -1.5, _gy(-1.5, 2.1) + 0.7, 1.87, M("screen"), {"collide": false})
+			story_spot("tubes", wpos(-1.5, _gy(-1.5, 2.1) + 0.9, 1.75))
+			story_spot("tubes_name", "Птичий утёс")
 			box(0.9, 0.05, 0.12, -1.5, _gy(-1.5, 1.2) + 5.0, 1.2, M("rust"), {"collide": false})
 		_:
 			label("Отмель с катером")
@@ -1044,6 +1054,7 @@ func _wreck() -> void:
 	lamp(0.0, 2.6, 0.0, 7.0)
 	pop()
 	crate("chest", rx0 + 1.5, -2.2, 4.62, PI, {"name": "Сейф капитана"})
+	story_spot("log", wpos(rx0 - 1.35, 5.54, 1.55))       # журнал капитана — на столе в рубке
 	crate("case_green", rx0 - 0.6, 2.3, 4.62, 0.0)
 	# труба, мачта, прожектор — на крыше рубки
 	cyl(0.25, 0.25, 3, rx0, 7.75, 0, M("metal"), {"collide": false})
@@ -1368,6 +1379,8 @@ func _radio() -> void:
 	var sdoor := mon_door(bx + 2.0, 0.0, 0.0, -PI / 2.0, 1.2, 2.3, "keycard_green", "Дверь серверной", gen)
 	# без ссылки рубильник → дверь (дверь уже ссылается на рубильник; цикл словарей ломает сравнение ==)
 	gen["on_change"] = func() -> void: Monuments.apply_door(sdoor)
+	story_spot("radio_gen", gen)
+	story_spot("tx", wpos(bx + 3.4, 1.15, -2.3))          # передатчик серверной (сюжет)
 	# кабель от вышки к бункеру
 	for i in 6:
 		box(1.0, 0.08, 0.08, 2.2 + i * 0.9, 0.04, 0.6 + sin(i) * 0.2, M("dark"), {"collide": false, "ry": 0.15})

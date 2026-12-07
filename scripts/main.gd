@@ -62,6 +62,8 @@ var downed_ok := true         # можно упасть раненым вмес�
 var revive_t := 0.0           # сколько уже держим E над раненым товарищем
 var revive_pid := -1
 var quests: Quests            # задания жителей и репутация в деревнях (0.16)
+var story: Story              # сюжет «Сигнал бедствия» (0.20)
+var _ng_carry := {}           # «Новая игра+»: что переносится на новый остров
 var test_hold := false        # автотест: «держим E»
 const REVIVE_TIME := 4.0      # секунд удерживать E, чтобы поднять товарища
 const SELF_REVIVE_TIME := 4.0 # лёжа: подняться аптечкой
@@ -228,7 +230,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if key == null or not key.pressed or key.echo:
 		return
 	var p := hud.panel
-	if p == "death" or p == "menu":
+	if p == "death" or p == "menu" or p == "credits":
 		if p == "death" and event.is_action("quickload") and net.mode == "":
 			continue_game()
 		return
@@ -249,7 +251,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			pass
 		elif p == "loot" and event.is_action("interact"):
 			hud.loot_all()
-		elif (p == "trade" or p == "village") and event.is_action("interact"):
+		elif (p == "trade" or p == "village" or p == "note") and event.is_action("interact"):
 			hud.close_panel()
 		elif p == "saves" and event.is_action("pause"):
 			hud.saves_close()
@@ -589,6 +591,8 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	weather.setup(self)
 	weather.enabled = not (autotest or shots_dir != "") or weather_test
 	quests = Quests.new(self)
+	story = Story.new(self)
+	story.setup_world()
 	revive_t = 0.0
 	revive_pid = -1
 	var client := net.mode == "client"
@@ -606,6 +610,9 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 		player.give("bandage", 1, true)
 		player.give("water", 1, true)
 		player.sel = 0
+		if not _ng_carry.is_empty():
+			_apply_ng_carry()
+		story._update_marker()
 		player.changed()
 
 	for v in ([] if client else world.monuments_of("village")):
@@ -693,10 +700,14 @@ func find_target(me: Object, factions: Array, rng: float) -> Object:
 	var bd := rng
 	var mp: Vector3 = me.position
 	if factions.has("player"):
+		# 0.20: в тумане, грозу и дождь игрока замечают с меньшего расстояния (вплотную — как обычно)
+		var sk: float = weather.sight_k() if weather != null else 1.0
 		for p in all_players():
 			if not p.alive:
 				continue
 			var d := Vector2(p.position.x - mp.x, p.position.z - mp.z).length()
+			if d > 6.0 and sk < 0.999:
+				d = 6.0 + (d - 6.0) / maxf(sk, 0.3)
 			if p.downed:
 				d *= 1.8     # лежачий — не первая цель, но его добивают, если рядом никого
 			if d < bd:
@@ -1776,6 +1787,8 @@ func prompt_for(it) -> String:
 			return "[E] Обыскать: %s" % it["name"]
 		"mondoor", "switch":
 			return mon_prompt(it)
+		"story":
+			return story.prompt(it)
 		"plant":
 			return "[E] Собрать: %s" % it["name"]
 		"collect":
@@ -1860,6 +1873,8 @@ func interact_with(it) -> void:
 	match String(it["type"]):
 		"mondoor", "switch":
 			_mon_use(it)
+		"story":
+			story.use(it)
 		"container":
 			if String(it.get("butcher", "")) != "":
 				if cut_tool_k() <= 0.0:
@@ -2690,6 +2705,35 @@ func spawn_animal(sp: String, pos: Vector3) -> Animal:
 	actors.append(an)
 	return an
 
+## Сюжет пройден: катер забирает игрока — титры
+func story_rescued() -> void:
+	sfx.play("coin")
+	if not autotest and shots_dir == "":
+		save_game(false)
+	hud.open_credits({"days": day, "zombies": int(stats.get("zombies", 0)), "bandits": int(stats.get("bandits", 0)),
+		"animals": int(stats.get("animals", 0)), "rescued": int(stats.get("rescued", 0)), "ng": story.ng})
+
+## «Остаться на острове» после титров: игра продолжается, сюжет пройден
+func story_stay() -> void:
+	hud.close_panel(true)
+	hud.message("Катер ушёл без вас — вы решили остаться. Остров ваш: стройте, исследуйте, выживайте.", "good")
+
+## «Новая игра+»: новый остров, изученные рецепты остаются, мертвецы — крепче
+func new_game_plus() -> void:
+	_ng_carry = {"known": player.known.duplicate(), "ng": story.ng + 1}
+	save_game(false)
+	restart_random()
+
+func _apply_ng_carry() -> void:
+	for r in _ng_carry.get("known", []):
+		if not player.known.has(r):
+			player.known.append(r)
+	story.ng = int(_ng_carry.get("ng", 1))
+	player.give("bandage", 2, true)
+	player.give("canned", 2, true)
+	_ng_carry = {}
+	hud.message("Новая игра+ (%d): изученные рецепты при вас, но мертвецы здесь крепче." % story.ng, "good")
+
 func spawn_shark(pos: Vector3) -> Shark:
 	var sh := Shark.new()
 	sh.setup_shark(self, pos)
@@ -2912,7 +2956,7 @@ func spawn_zombie() -> bool:
 		if not base_mon.is_empty() and Vector2(x - base_mon["x"], z - base_mon["z"]).length() < 24.0:
 			continue
 		var zb := Zombie.new()
-		zb.setup_zombie(self, Vector3(x, hh, z), day)
+		zb.setup_zombie(self, Vector3(x, hh, z), day + (story.ng * 6 if story != null else 0))   # «Новая игра+» — мертвецы крепче
 		# с 3-й ночи среди мертвецов попадается громила (один, с 8-й ночи — до двух)
 		var bm := events != null and events.is_blood_moon()
 		if day >= 3 and randf() < (0.1 + minf(0.1, float(day) * 0.01)) * (2.0 if bm else 1.0) and brute_count() < (1 if day < 8 else 2) + (2 if bm else 0):
@@ -3100,6 +3144,7 @@ func update(dt: float, input_active: bool) -> void:
 	var fo2 := get_viewport().gui_get_focus_owner()
 	var can_walk: bool = WALK_PANELS.has(hud.panel) and not (fo2 is LineEdit) and get_window().has_focus()
 	player.tick(dt, input_active, can_walk and not autotest)
+	story.tick(dt)
 	_biome_tick(dt)
 	_tick_crafting(dt)
 	weather.tick_local(dt, player.camera, player.position)
@@ -5487,12 +5532,344 @@ func _test_v18() -> bool:
 	_log("v0.18: ошибок %d" % errs.size())
 	return errs.is_empty()
 
+## v0.20: погода (дождь мочит, бочка набирает воду), островки с тайниками, лодка (ход, топливо, сойти, разбить),
+## акула (кусает пловца, убитая даёт филе), сюжет от журнала до титров
+func _test_v200() -> bool:
+	var errs: Array = []
+	var keep_pos := player.position
+	var keep_hour := hour
+	climate_off = true
+	# 1. островки: есть, суша посреди моря, у каждого тайник; к ним не доплыть с берега
+	var T: Terrain = world.terrain
+	_log("v0.20 островков: %d, на карте: %d" % [T.islets.size(), world.islets.size()])
+	if T.islets.size() < 2 or world.islets.size() != T.islets.size():
+		errs.append("островков мало: %d" % T.islets.size())
+	for m in world.islets:
+		var c := Vector3(float(m["x"]), 0, float(m["z"]))
+		var hc := world.h(c.x, c.z)
+		var stash := 0
+		for it in world.interactables:
+			if String(it.get("type", "")) == "container" and String(it.get("kind", "")) == "islet" and (it["pos"] as Vector3).distance_to(c + Vector3(0, hc, 0)) < float(m["r"]) + 2.0:
+				stash += 1
+		var dir := Vector2(c.x, c.z).normalized()
+		var gap := world.h(c.x - dir.x * (float(m["r"]) + 30.0), c.z - dir.y * (float(m["r"]) + 30.0))
+		_log("  %s: высота %.1f, тайников %d, глубина в 30 м от берега %.1f, до центра %.0f м" % [String(m["name"]), hc, stash, gap, Vector2(c.x, c.z).length()])
+		if hc < 1.0 or stash < 1 or gap > -3.0:
+			errs.append("островок %s: высота %.1f, тайников %d, пролив %.1f" % [String(m["name"]), hc, stash, gap])
+		if world.islet_near(c + Vector3(30, 0, 0), 20.0).is_empty():
+			errs.append("islet_near не находит островок")
+	var loot := Items.roll_loot("islet")
+	if int(loot.get("scrap", 0)) < 25 or loot.size() < 2:
+		errs.append("добыча тайника островка бедная: %s" % str(loot))
+	# место у берега: вода глубиной 3–5 м, суша рядом
+	var sea := Vector3.INF
+	var out := Vector2.ZERO
+	for i in 24:
+		var a := float(i) / 24.0 * TAU
+		var dv := Vector2(cos(a), sin(a))
+		var r := 250.0
+		while r < 760.0:
+			var hh := world.h(dv.x * r, dv.y * r)
+			if hh < -3.2:
+				if hh > -6.0 and world.h(dv.x * (r - 22.0), dv.y * (r - 22.0)) > 0.3:
+					sea = Vector3(dv.x * r, 0, dv.y * r)
+					out = dv
+				break
+			r += 2.0
+		if sea != Vector3.INF:
+			break
+	if sea == Vector3.INF:
+		errs.append("не нашлось места у берега для лодки")
+	else:
+		# 2. лодка: моторка спущена на воду, едет на топливе, в открытом море сойти — только по второму нажатию
+		var rot := atan2(-out.x, -out.y)
+		player.position = sea + Vector3(-out.x * 3.0, 0.5, -out.y * 3.0)
+		var n0 := deploys.size()
+		place_deploy("motor_boat", sea, rot, true)
+		var d: Dictionary = deploys.back() if deploys.size() > n0 else {}
+		if d.is_empty() or not Deploy.is_boat(String(d["kind"])):
+			errs.append("моторка не спустилась на воду")
+		else:
+			player.give("lamp_oil", 3, true)
+			var oil0 := player.count("lamp_oil")
+			var ok_mount := player.mount(d)
+			var b0: Vector3 = d["base"]
+			Input.action_press("move_forward")
+			for i in 150:
+				player.tick(1.0 / 60.0, true)
+			Input.action_release("move_forward")
+			for i in 60:
+				player.tick(1.0 / 60.0, true)
+			var moved := Vector2((d["base"] as Vector3).x - b0.x, (d["base"] as Vector3).z - b0.z).length()
+			var on_boat := player.position.distance_to(d["base"]) < 2.5
+			_log("v0.20 моторка: сел %s, проплыл %.1f м, масла %d → %d, топливо %.1f, игрок в лодке %s, %s" % [str(ok_mount), moved, oil0, player.count("lamp_oil"), float(d.get("fuel", 0.0)), str(on_boat), player.boat_status()])
+			if not ok_mount or moved < 8.0 or player.count("lamp_oil") >= oil0 or not on_boat or player.boat_status() == "":
+				errs.append("моторка: сел %s, проплыл %.1f, масло %d→%d, в лодке %s" % [str(ok_mount), moved, oil0, player.count("lamp_oil"), str(on_boat)])
+			var bb: Vector3 = d["base"]
+			if world.h(bb.x, bb.z) < -3.0 and not _boat_near_land(d):
+				player.leave_boat()
+				var still := player.riding()
+				player.leave_boat()
+				_log("v0.20 сойти в открытом море: после первого E в лодке %s, после второго %s" % [str(still), str(player.riding())])
+				if not still or player.riding():
+					errs.append("в открытом море сходят с лодки с первого нажатия (или не сходят вовсе)")
+			player.dismount(false)
+			# разбить: лодка исчезает, груз — на берег
+			Inv.add(d["items"], "wood", 10)
+			var bags0 := world.interactables.size()
+			boat_damage(d, 99999.0, "тест")
+			_log("v0.20 разбитая лодка: убрана %s, мешков +%d" % [str(not deploys.has(d)), world.interactables.size() - bags0 + 1])
+			if deploys.has(d) or player.riding():
+				errs.append("разбитая лодка осталась")
+		# 3. акула: кусает пловца, убитая даёт филе и жир
+		var deep := sea + Vector3(out.x * 12.0, 0, out.y * 12.0)
+		player.position = Vector3(sea.x, Player.WATER_Y, sea.z)
+		player.velocity = Vector3.ZERO
+		player.hp = 100.0
+		for i in 5:
+			player.tick(1.0 / 60.0, true)
+		var sh := spawn_shark(deep)
+		var hp0 := player.hp
+		var bit := false
+		for i in 300:
+			sh.tick(0.05)
+			if player.hp < hp0 - 1.0:
+				bit = true
+				break
+			player.position = Vector3(sea.x, Player.WATER_Y, sea.z)
+		var meat0 := player.count("fish_meat")
+		damage_actor(sh, 9999.0, player, Vector3(0, 0, 1))
+		_log("v0.20 акула: укусила %s (здоровье %.0f → %.0f), убита %s, филе +%d" % [str(bit), hp0, player.hp, str(not sh.alive), player.count("fish_meat") - meat0])
+		if not bit or sh.alive or player.count("fish_meat") <= meat0:
+			errs.append("акула: укус %s, жива %s, филе %d→%d" % [str(bit), str(sh.alive), meat0, player.count("fish_meat")])
+		player.hp = 100000.0
+		player.position = keep_pos
+		player.velocity = Vector3.ZERO
+	# 4. погода: дождь мочит под открытым небом, бочка набирает воду
+	# место не в пустыне и не в снегах (там дождя нет — песчаная буря и метель)
+	var bp := _flat_spot(keep_pos, 200.0, 4.0)
+	for t in 30:
+		if T.wt(bp.x, bp.z, Terrain.B_DESERT) + T.wt(bp.x, bp.z, Terrain.B_SNOW) < 0.1:
+			break
+		bp = _flat_spot(keep_pos if t < 10 else Vector3.ZERO, 200.0 if t < 10 else Terrain.ISLAND_RADIUS * 0.7, 4.0)
+	bp.y = world.h(bp.x, bp.z)
+	var nb := deploys.size()
+	place_deploy("rain_barrel", bp, 0.0, true)
+	var barrel: Dictionary = deploys.back() if deploys.size() > nb else {}
+	weather.set_state("storm", 300.0, 300.0)
+	weather.t_left = 150.0
+	player.position = bp + Vector3(2.0, 0.3, 0)
+	player.wet = 0.0
+	for i in 40:
+		weather.tick_world(1.0)
+		weather.tick_local(1.0, player.camera, player.position)
+		player._tick_wet(1.0)
+	var water_n := Inv.count(barrel["items"], "water") if not barrel.is_empty() else -1
+	_log("v0.20 гроза: сила %.2f, промок %.2f, воды в бочке %d, на море %.2f" % [weather.strength(), player.wet, water_n, weather.sea_k])
+	if player.wet < 0.5 or water_n < 1:
+		errs.append("дождь: промок %.2f, бочка %d" % [player.wet, water_n])
+	weather.set_state("clear", 600.0, 600.0)
+	player.wet = 0.0
+	# 5. сюжет: журнал → передатчик → лампы → починка → связь → катер → титры
+	var st := story
+	_log("v0.20 сюжет: места %s, этап %d" % [str(st.spots.keys()), st.stage])
+	for kk in ["log", "tx", "tubes", "rescue"]:
+		if not st.spots.has(kk):
+			errs.append("сюжет: нет места «%s»" % kk)
+	if st.spots.has("log") and st.spots.has("tx") and st.spots.has("tubes"):
+		var wr: Dictionary = world.monuments_of("wreck")[0]
+		var rd: Array = world.monuments_of("radio")
+		if (st.spots["log"] as Vector3).distance_to(Vector3(float(wr["x"]), (st.spots["log"] as Vector3).y, float(wr["z"]))) > 30.0:
+			errs.append("журнал далеко от обломков")
+		if not rd.is_empty() and (st.spots["tx"] as Vector3).distance_to(Vector3(float(rd[0]["x"]), (st.spots["tx"] as Vector3).y, float(rd[0]["z"]))) > 25.0:
+			errs.append("передатчик далеко от радиовышки")
+		st.stage = Story.S_LOG
+		st.use(st.its["log"])
+		var s1 := st.stage
+		var note_ok := hud.panel == "note"
+		hud.close_panel(true)
+		if st.gen != null:
+			st.gen["on"] = false
+		st.use(st.its["tx"])
+		var s_nopower := st.stage
+		if st.gen != null:
+			st.gen["on"] = true
+		player.take("radio_tubes", player.count("radio_tubes"))
+		st.use(st.its["tx"])
+		var s2 := st.stage
+		st.use(st.its["tubes"])
+		var s3 := st.stage
+		var tubes := player.count("radio_tubes")
+		st.use(st.its["tx"])
+		var s4 := st.stage
+		player.position = (st.spots["tx"] as Vector3) + Vector3(0, -0.5, 1.0)
+		st.tx_left = 0.5
+		st.tick(1.0)
+		var s5 := st.stage
+		hour = 7.0
+		st.tick(0.1)
+		var boat_here: bool = world.interactables.has(st.its.get("rescue", {}))
+		var saved := quests.to_dict()
+		if boat_here:
+			st.use(st.its["rescue"])
+		var credits := hud.panel == "credits"
+		hud.close_panel(true)
+		var s6 := st.stage
+		_log("v0.20 сюжет: журнал %d (окно %s), без питания %d, без ламп %d, лампы %d (в сумке %d), починка %d, связь → %d, катер утром %s, титры %s, итог %d" % [s1, str(note_ok), s_nopower, s2, s3, tubes, s4, s5, str(boat_here), str(credits), s6])
+		if s1 != Story.S_RADIO or not note_ok or s_nopower != Story.S_RADIO or s2 != Story.S_TUBES or s3 != Story.S_REPAIR or tubes != 1 \
+				or s4 != Story.S_TX or s5 != Story.S_RESCUE or not boat_here or not credits or s6 != Story.S_DONE or player.count("radio_tubes") != 0:
+			errs.append("сюжет не проходится: %d %d %d %d %d %d %s %s %d" % [s1, s_nopower, s2, s3, s4, s5, str(boat_here), str(credits), s6])
+		# сохранение этапа вместе с заданиями
+		quests.from_dict(saved)
+		if st.stage != Story.S_RESCUE or String(st.tracker_text()) == "":
+			errs.append("этап сюжета не сохраняется: %d" % st.stage)
+		var nmk := 0
+		for mk in markers:
+			if (mk as Dictionary).get("story", false):
+				nmk += 1
+		if nmk != 1:
+			errs.append("сюжетных меток на карте %d (нужна одна)" % nmk)
+		st.stage = Story.S_LOG
+		st._update_marker()
+		st.tick(0.1)
+		if st.gen != null:
+			st.gen["on"] = false
+	# уборка
+	hour = keep_hour
+	sky.update(hour)
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	player.hp = 100000.0
+	for er in errs:
+		_log("V20 ERR: " + str(er))
+	_log("v0.20: ошибок %d" % errs.size())
+	return errs.is_empty()
+
+## Скриншоты 0.20: моторка с игроком, акула у плота, гроза, журнал капитана, катер спасателей, титры
+func _v20_shots() -> void:
+	if shots_dir == "" or DisplayServer.get_name() == "headless":
+		return
+	player.alive = true
+	player.hp = 100000.0
+	hour = 11.0
+	var keep := player.position
+	# вода у берега: та же, что в автотесте
+	var sea := Vector3.INF
+	var out := Vector2.ZERO
+	for i in 24:
+		var a := float(i) / 24.0 * TAU
+		var dv := Vector2(cos(a), sin(a))
+		var r := 250.0
+		while r < 760.0:
+			var hh := world.h(dv.x * r, dv.y * r)
+			if hh < -3.2:
+				if hh > -6.0 and world.h(dv.x * (r - 22.0), dv.y * (r - 22.0)) > 0.3:
+					sea = Vector3(dv.x * r, 0, dv.y * r)
+					out = dv
+				break
+			r += 2.0
+		if sea != Vector3.INF:
+			break
+	if sea != Vector3.INF:
+		var rot := atan2(-out.x, -out.y)
+		place_deploy("motor_boat", sea, rot, true)
+		var d: Dictionary = deploys.back()
+		var raft_at := sea + Vector3(-out.y * 7.0, 0, out.x * 7.0)
+		place_deploy("raft", raft_at, rot + 0.6, true)
+		player.mount(d)
+		await _frames(10)
+		player.yaw = rot + 0.5
+		player.pitch = -0.15
+		player.camera.rotation.x = player.pitch
+		await _frames(10)
+		await _shot("60_boat_ride")
+		player.dismount(false)
+		var sh := spawn_shark(raft_at + Vector3(out.x * 6.0, 0, out.y * 6.0))
+		sh.set_process(false)
+		player.position = raft_at + Vector3(-out.x * 9.0, 3.0, -out.y * 9.0) + Vector3(0, 0, 0)
+		player.velocity = Vector3.ZERO
+		player.set_physics_process(false)
+		await _frames(2)
+		_look_at(sh.position + Vector3(0, -0.3, 0))
+		await _frames(10)
+		await _shot("61_shark")
+		weather.enabled = true
+		weather.set_state("storm", 200.0, 200.0)
+		weather.t_left = 100.0
+		await _frames(40)
+		await _shot("62_storm_sea")
+		weather.set_state("clear", 600.0, 600.0)
+		weather.enabled = weather_test
+		sh.remove()
+		player.set_physics_process(true)
+	# журнал капитана и катер спасателей
+	if story.spots.has("log"):
+		var lp: Vector3 = story.spots["log"]
+		# место у стола: пол рядом с журналом, без стены между (рубка может быть повёрнута как угодно)
+		var stand := lp + Vector3(0.9, -0.9, 0.9)
+		for i in 12:
+			var a := float(i) * TAU / 12.0
+			var q := lp + Vector3(cos(a), 0, sin(a)) * 1.2
+			if not _ray(lp + Vector3(0, 0.25, 0), q + Vector3(0, 0.25, 0), 1).is_empty():
+				continue
+			var dn := _ray(q + Vector3(0, 0.2, 0), q - Vector3(0, 1.6, 0), 1)
+			if dn.is_empty():
+				continue
+			var fy: float = (dn["position"] as Vector3).y
+			if fy < lp.y - 1.2 or fy > lp.y - 0.5:
+				continue
+			stand = Vector3(q.x, fy + 0.05, q.z)
+			break
+		player.position = stand
+		await _frames(3)
+		_look_at(lp)
+		await _frames(8)
+		await _shot("63_captain_log")
+		story.use(story.its["log"])
+		await _frames(6)
+		await _shot("64_note")
+		hud.close_panel(true)
+	if story.spots.has("rescue"):
+		var keep_stage := story.stage
+		story.stage = Story.S_RESCUE
+		hour = 7.0
+		story.tick(0.1)
+		var rp: Vector3 = story.spots["rescue"]
+		var wr: Dictionary = world.monuments_of("wreck")[0]
+		var to_w := (Vector3(float(wr["x"]), 0, float(wr["z"])) - rp).normalized()
+		player.position = Vector3(rp.x, 0, rp.z) + to_w * 14.0
+		player.position.y = maxf(world.h(player.position.x, player.position.z), Player.WATER_Y) + 0.4
+		await _frames(3)
+		_look_at(rp + Vector3(0, 1.0, 0))
+		await _frames(10)
+		await _shot("65_rescue_boat")
+		hud.open_credits({"days": day, "zombies": int(stats.get("zombies", 0)), "bandits": int(stats.get("bandits", 0)), "animals": int(stats.get("animals", 0)), "rescued": 1, "ng": 0})
+		await _frames(6)
+		await _shot("66_credits")
+		hud.close_panel(true)
+		story.stage = keep_stage
+		hour = 12.0
+		story.tick(0.1)
+	player.position = keep
+	player.velocity = Vector3.ZERO
+	await _frames(3)
+
 ## v0.19: ходьба по ступенькам и склонам — без подскоков, «приземлений» и скачков камеры; крутой склон не взбежать,
 ## по нему съезжают без урона; разгон и торможение. NPC: уворот от прицела, стрельба с колена, укрытие за стеной
 func _test_v190(errs: Array) -> void:
 	var keep_pos := player.position
 	var keep_w := player.weapon
+	# ИИ NPC не ступает туда, где под ним море (по карте высот, даже на помосте в небе) — нужна суша под всей площадкой
 	var c := _flat_spot(player.position, 300.0, 10.0)
+	for t in 40:
+		var dry := true
+		for ox in [-14.0, -6.0, 0.0, 6.0, 14.0]:
+			for oz in [-16.0, -8.0, 0.0, 8.0, 16.0, 24.0, 30.0, 34.0]:
+				if world.h(c.x + ox, c.z + oz) < 0.6:
+					dry = false
+		if dry:
+			break
+		c = _flat_spot(player.position if t < 20 else Vector3.ZERO, 300.0 if t < 20 else Terrain.ISLAND_RADIUS * 0.6, 10.0)
 	var B := Vector3(c.x, 220.0, c.z)
 	var root := StaticBody3D.new()
 	root.collision_layer = 1
@@ -5655,7 +6032,10 @@ func _test_v190(errs: Array) -> void:
 				break
 		_log("v0.19 укрытие: убегал %d раз, спрятался %s, виден %s, поза %s, точка %s" % [b.covers if is_instance_valid(b) else -1, str(hid), str(seen), b.pose if is_instance_valid(b) else "-", str(b.cover_pt - B) if is_instance_valid(b) else "-"])
 		if not hid or seen or not is_instance_valid(b) or b.pose != "crouch":
-			errs.append("раненый лучник не прячется за стену (спрятался %s, виден %s)" % [str(hid), str(seen)])
+			errs.append("раненый лучник не прячется за стену (спрятался %s, виден %s, убегал %d, состояние «%s», точка %s, сейчас %s, жив %s)" % [str(hid), str(seen),
+				b.covers if is_instance_valid(b) else -1, b.cover_state if is_instance_valid(b) else "-",
+				str(b.cover_pt - B) if is_instance_valid(b) else "-", str(b.position - B) if is_instance_valid(b) else "-",
+				str(is_instance_valid(b) and b.alive)])
 		if is_instance_valid(b):
 			b.queue_free()
 	player.weapon = keep_w
@@ -6396,6 +6776,14 @@ func _mon_shots() -> void:
 		await _mon_shot_at(m, Vector3(r * 0.95, r * 0.75, r * 0.95), Vector3(0, 1.0, 0), "%d_mon_%s" % [n, key])
 		n += 1
 		await _mon_shot_at(m, Vector3(-r * 0.15, 2.4, r * 1.05), Vector3(0, 1.6, 0), "%d_mon_%s_close" % [n, key])
+		n += 1
+	# островки (0.20): издали с моря и вблизи у тайника
+	for i in world.islets.size():
+		var im: Dictionary = world.islets[i]
+		var ir := float(im["r"])
+		await _mon_shot_at(im, Vector3(ir * 1.9, 9.0, ir * 1.9), Vector3(0, 1.0, 0), "%d_islet_%d" % [n, i])
+		n += 1
+		await _mon_shot_at(im, Vector3(-4.5, 2.0, 5.5), Vector3(0.5, 0.6, 0), "%d_islet_%d_close" % [n, i])
 		n += 1
 	player.set_physics_process(true)
 	if player.vm != null:
@@ -8341,6 +8729,12 @@ func _run_autotest() -> void:
 		await _frames(2)
 		get_tree().quit(20)
 		return
+	var v20_ok: bool = await _test_v200()
+	if not v20_ok:
+		_log("V20 FAIL")
+		await _frames(2)
+		get_tree().quit(21)
+		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:
 		player.alive = true
@@ -8398,6 +8792,7 @@ func _run_autotest() -> void:
 	await _vm_shots()
 	await _res_shots()
 	await _mon_shots()
+	await _v20_shots()
 	var save_ok: bool = await _test_save_load()
 	if not save_ok:
 		_log("SAVE/LOAD FAIL")

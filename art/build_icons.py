@@ -51,6 +51,8 @@ ORDER = [
     # 0.18: еда биомов, разделка, топливо, светильники, одежда из шкур
     "banana", "cactus_fruit", "pine_nuts", "herbs", "fish_meat", "fat", "resin", "turpentine", "lamp_oil",
     "oil_lamp", "wall_lamp", "hide_hood", "hide_pants",
+    # 0.20: лодки, бочка для дождя, радиолампы (сюжет), островок на карте
+    "raft", "motor_boat", "rain_barrel", "radio_tubes", "map_islet",
 ]
 
 

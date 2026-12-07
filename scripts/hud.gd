@@ -111,6 +111,10 @@ var pause_btns := {}
 var pause_net_lbl: Label
 var pause_host_btn: Button
 var death_btns := {}
+var note_title: Label            # записка / журнал (сюжет 0.20)
+var note_text: Label
+var credits_stats: Label         # титры после спасения
+var credits_btns := {}
 var death_spawns: VBoxContainer   # кнопки «Очнуться: спальник / кровать»
 var _death_spawn_t := 0.0
 var net_lbl: Label
@@ -167,6 +171,8 @@ func _ready() -> void:
 	village_ui.build()
 	_build_map()
 	_build_death()
+	_build_note()
+	_build_credits()
 	_build_saves()
 	hud_root.visible = false
 
@@ -1214,8 +1220,12 @@ func update_hud(dt: float) -> void:
 	if _quest_lbl_t <= 0.0:
 		_quest_lbl_t = 0.5
 		var qt := ""
+		if game.story != null:
+			qt = game.story.tracker_text()
 		if game.quests != null:
-			qt = game.quests.tracker_text()
+			var qq: String = game.quests.tracker_text()
+			if qq != "":
+				qt += ("\n" if qt != "" else "") + qq
 		var mc = game.my_companion()
 		if mc != null:
 			qt += ("\n" if qt != "" else "") + "%s · %d/%d · %s" % [mc.title, ceili(mc.hp), int(mc.max_hp), "стоит" if mc.mode == "stay" else "рядом"]
@@ -2041,6 +2051,75 @@ func _build_death() -> void:
 	vb.add_child(death_btns["new"])
 	death_btns["menu"] = _button("В главное меню", Callable(game, "back_to_menu"), 18)
 	vb.add_child(death_btns["menu"])
+
+## Записка, журнал: окно с текстом (сюжет)
+func _build_note() -> void:
+	var s := _screen("note", 0.6)
+	var vb := _window(s, "Записка", Vector2(640, 0))
+	note_title = vb.get_node("Head/Title")
+	note_text = _label("", 17, C_TEXT)
+	note_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note_text.custom_minimum_size = Vector2(600, 0)
+	vb.add_child(note_text)
+	vb.add_child(_button("Закрыть", close_panel.bind(false), 18, "Primary"))
+
+func show_note(title: String, text: String) -> void:
+	note_title.text = title
+	note_text.text = text
+	open_panel("note")
+
+## Титры: спасение, итоги, «остаться» или «Новая игра+»
+func _build_credits() -> void:
+	var s := _screen("credits", 0.0)
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nvoid fragment(){ float d = distance(UV, vec2(0.5, 0.4)); COLOR = vec4(mix(vec3(0.05, 0.12, 0.18), vec3(0.01, 0.02, 0.04), d * 1.3), 0.8 + d * 0.2); }"
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	bg.material = mat
+	s.add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	s.add_child(center)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	vb.custom_minimum_size = Vector2(560, 0)
+	center.add_child(vb)
+	var t := _label("СПАСЕНИЕ", 64, Color(0.55, 0.9, 1.0), f_title, true)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(t)
+	var sub := _label("Катер береговой охраны уходит от острова. Позади — обломки, мертвецы и долгие ночи у костра.", 18, C_TEXT)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.custom_minimum_size = Vector2(540, 0)
+	vb.add_child(sub)
+	credits_stats = _label("", 17, C_TEXT)
+	credits_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(credits_stats)
+	var cr := _label("Выживание на острове · ClubGames", 14, C_DIM)
+	cr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(cr)
+	vb.add_child(_gap(12))
+	credits_btns["ng"] = _button("Новая игра+ (новый остров, рецепты остаются)", Callable(game, "new_game_plus"), 19, "Primary")
+	vb.add_child(credits_btns["ng"])
+	credits_btns["stay"] = _button("Остаться на острове", Callable(game, "story_stay"), 18)
+	vb.add_child(credits_btns["stay"])
+	credits_btns["menu"] = _button("В главное меню", Callable(game, "back_to_menu"), 18)
+	vb.add_child(credits_btns["menu"])
+
+func open_credits(st: Dictionary) -> void:
+	var lines := PackedStringArray()
+	lines.append("Дней на острове: %d" % int(st.get("days", 1)))
+	lines.append("Мертвецов упокоено: %d · бандитов: %d · зверей: %d" % [int(st.get("zombies", 0)), int(st.get("bandits", 0)), int(st.get("animals", 0))])
+	if int(st.get("rescued", 0)) > 0:
+		lines.append("Спасено пленников: %d" % int(st["rescued"]))
+	if int(st.get("ng", 0)) > 0:
+		lines.append("Новая игра+ · круг %d" % (int(st["ng"]) + 1))
+	credits_stats.text = "\n".join(lines)
+	(credits_btns["ng"] as Control).visible = game.net.mode == ""
+	open_panel("credits")
 
 ## Экран смерти: в сетевой игре — возрождение вместо загрузки
 func refresh_death() -> void:
