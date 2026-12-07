@@ -234,7 +234,14 @@ func generate() -> void:
 			dom[k] = best + 1
 			h[k] = base_height(x, z, w)
 			if not islets.is_empty() and absf(x) + absf(z) > 680.0:
-				h[k] = maxf(h[k], islet_h(x, z))
+				var ih := islet_h(x, z)
+				if ih > h[k]:
+					h[k] = ih
+					# островки — тропические (пальмы, песок), а не продолжение ближайшего биома (снега, пустыни)
+					if ih > -4.0:
+						for b in 6:
+							bw[k * 6 + b] = 1.0 if b == B_JUNGLE - 1 else 0.0
+						dom[k] = B_JUNGLE
 
 func flatten(cx: float, cz: float, radius: float, target: float, blend: float = 14.0) -> void:
 	var r2 := radius + blend

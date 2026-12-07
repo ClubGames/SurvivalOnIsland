@@ -112,6 +112,15 @@ func _book(p: Vector3) -> Node3D:
 	return n
 
 ## Где встанет катер: вода глубиной 1.6–3 м ближе всего к обломкам
+## Над водой ничего нет (корпус обломков, скалы монумента) — в радиусе катера
+func _open_water(q: Vector3) -> bool:
+	for o in [Vector3.ZERO, Vector3(3, 0, 0), Vector3(-3, 0, 0), Vector3(0, 0, 3), Vector3(0, 0, -3)]:
+		var p: Vector3 = q + o
+		var hit: Dictionary = game._ray(p + Vector3(0, 20, 0), p - Vector3(0, 6, 0), 1)
+		if not hit.is_empty() and (hit["position"] as Vector3).y > 0.0:
+			return false
+	return true
+
 func _rescue_spot(wr: Dictionary) -> Vector3:
 	var W = game.world
 	var c := Vector3(float(wr["x"]), 0, float(wr["z"]))
@@ -122,7 +131,7 @@ func _rescue_spot(wr: Dictionary) -> Vector3:
 			var a := float(i) / n * TAU
 			var q := c + Vector3(cos(a), 0, sin(a)) * r
 			var hh: float = W.h(q.x, q.z)
-			if hh < -1.6 and hh > -3.5:
+			if hh < -1.6 and hh > -3.5 and _open_water(q):
 				return Vector3(q.x, 0.05, q.z)
 		r += 4.0
 	return c + Vector3(30, 0.05, 0)

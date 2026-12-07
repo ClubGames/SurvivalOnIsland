@@ -5751,6 +5751,7 @@ func _v20_shots() -> void:
 		return
 	player.alive = true
 	player.hp = 100000.0
+	player.wet = 0.0
 	hour = 11.0
 	var keep := player.position
 	# вода у берега: та же, что в автотесте
@@ -5837,12 +5838,16 @@ func _v20_shots() -> void:
 		var rp: Vector3 = story.spots["rescue"]
 		var wr: Dictionary = world.monuments_of("wreck")[0]
 		var to_w := (Vector3(float(wr["x"]), 0, float(wr["z"])) - rp).normalized()
-		player.position = Vector3(rp.x, 0, rp.z) + to_w * 14.0
-		player.position.y = maxf(world.h(player.position.x, player.position.z), Player.WATER_Y) + 0.4
+		# с моря: катер на переднем плане, за ним обломки корабля (со стороны обломков камера попадала в корпус)
+		player.position = Vector3(rp.x, 0, rp.z) - to_w * 13.0 + Vector3(to_w.z, 0, -to_w.x) * 5.0
+		player.position.y = maxf(world.h(player.position.x, player.position.z), 0.0) + 1.2
+		player.velocity = Vector3.ZERO
+		player.set_physics_process(false)
 		await _frames(3)
 		_look_at(rp + Vector3(0, 1.0, 0))
 		await _frames(10)
 		await _shot("65_rescue_boat")
+		player.set_physics_process(true)
 		hud.open_credits({"days": day, "zombies": int(stats.get("zombies", 0)), "bandits": int(stats.get("bandits", 0)), "animals": int(stats.get("animals", 0)), "rescued": 1, "ng": 0})
 		await _frames(6)
 		await _shot("66_credits")
