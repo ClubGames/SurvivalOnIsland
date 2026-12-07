@@ -5131,6 +5131,7 @@ func _test_v17() -> bool:
 	else:
 		# климат (0.18) считается по ощущаемой температуре: сразу выставляем её равной окружающей
 		climate_off = false
+		player.wet = 0.0      # 0.20: мокрый мёрзнет на 7 °C — после заплыва в сценариях до этого игрок ещё не обсох
 		var keep_wear: Array = player.wear.duplicate(true)
 		for wi in player.wear.size():
 			player.wear[wi] = null
