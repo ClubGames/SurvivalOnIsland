@@ -7672,7 +7672,20 @@ func _test_animals() -> bool:
 	await _sim(0.3)
 	var pp := player.position
 	# олень убегает от игрока
-	var deer := spawn_animal("deer", pp + Vector3(9, 0, 0))
+	# олень — с той стороны, куда ему есть куда бежать: суша и ни ствола, ни камня на 25 м (иначе упрётся и «не убежит»)
+	var ddir := Vector3(1, 0, 0)
+	for dv: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(0.7, 0, 0.7), Vector3(-0.7, 0, -0.7)]:
+		var ok_dir := true
+		for r in [9.0, 13.0, 17.0, 21.0, 25.0]:
+			var q: Vector3 = pp + dv * float(r)
+			if world.h(q.x, q.z) < 1.0 or absf(world.h(q.x, q.z) - pp.y) > 4.0:
+				ok_dir = false
+		var a9: Vector3 = pp + dv * 9.0
+		var a25: Vector3 = pp + dv * 25.0
+		if ok_dir and line_of_sight(Vector3(a9.x, world.h(a9.x, a9.z) + 0.8, a9.z), Vector3(a25.x, world.h(a25.x, a25.z) + 0.8, a25.z)):
+			ddir = dv
+			break
+	var deer := spawn_animal("deer", pp + ddir * 9.0)
 	var d0 := deer.dist_to(pp)
 	# олень сначала замечает игрока и разворачивается — на это может уйти пара секунд; ждём до 6 с
 	var d1 := d0
