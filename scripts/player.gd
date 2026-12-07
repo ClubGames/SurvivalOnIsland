@@ -69,6 +69,9 @@ var cold := false      # холодно: ощущаемая температур
 # --- температура и состояния (0.18) ---
 var temp := 22.0               # ощущаемая температура, °C (тянется к окружающей)
 var temp_env := 22.0           # температура окружения с учётом одежды и огня
+var wet := 0.0                 # промок (0.20): 0..1 — под дождём и в воде; мокрому холоднее, сохнет у огня и под крышей
+var _roof_t := 0.0
+var _roofed := false
 var poison := 0                # стадии отравления (1–2); третья превращается в тошноту
 var poison_t := 0.0            # сколько ещё длится отравление
 var nausea_t := 0.0            # сколько ещё длится тошнота
@@ -117,6 +120,9 @@ const TEMP_HOT_BADGE := 30.0
 ## Температура биомов, °C: [днём, ночью]
 const BIOME_TEMP := {Terrain.B_BEACH: [27.0, 19.0], Terrain.B_JUNGLE: [31.0, 23.0], Terrain.B_FOREST: [17.0, 8.0],
 	Terrain.B_PLAINS: [22.0, 11.0], Terrain.B_MOUNT: [9.0, 0.0], Terrain.B_DESERT: [40.0, 8.0], Terrain.B_SNOW: [-5.0, -15.0]}
+const WET_COLD := 7.0          # промокший до нитки мёрзнет на столько °C сильнее (0.20)
+const WET_SOAK := 40.0         # секунд под сильным ливнем, чтобы промокнуть до нитки
+const WET_DRY := 150.0         # секунд, чтобы обсохнуть (у огня — вчетверо быстрее)
 const FIRE_HEAT := 24.0       # вплотную к костру или печи — настолько теплее
 const POISON_TIME := 70.0     # отравление длится (новая порция сырого продлевает)
 const POISON_MAX := 3         # на третьей стадии отравление сменяется тошнотой
@@ -126,6 +132,22 @@ var shore_d := 0.0           # примерное расстояние до су
 var shore_t := 0.0
 var sea_warn_t := 0.0
 var last_shore := Vector3.ZERO   # последняя точка на суше — сюда выбросит вещи утонувшего
+# лодка (0.20): на чём плывём, скорость, покачивание
+var boat: Dictionary = {}
+var boat_speed := 0.0
+var boat_t := 0.0
+var motor_on := false
+var _boat_send_t := 0.0
+var _fuel_msg_t := 0.0
+var _boat_hit_t := 0.0
+const RAFT_SPEED := 3.6        # плот на вёслах, м/с
+const RAFT_TURN := 0.8
+const BOAT_SPEED := 11.0       # моторка с работающим мотором
+const BOAT_PADDLE := 2.0       # моторка без топлива — на вёслах
+const BOAT_TURN := 1.25
+const BOAT_LIM := 860.0        # дальше от центра острова — открытый океан, течение не пускает
+## топливо мотора: секунд работы на полном ходу от одной порции
+const FUEL := {"lamp_oil": 70.0, "turpentine": 40.0}
 var death_cause := ""
 var sea_death := false     # утащили акулы: тело и вещи выбросит на берег
 # ранение: вместо гибели игрок падает и истекает кровью — его может поднять товарищ,
@@ -446,8 +468,14 @@ func env_temp() -> float:
 	t -= maxf(0.0, position.y - 25.0) * 0.15
 	if swimming:
 		t -= 6.0
+	# погода (0.20): тучи и ветер холодят, мокрая одежда греет хуже, а сам мокрый мёрзнет
+	var wth = g.get("weather")
+	if wth != null and not bool(g.get("climate_off")):
+		t -= float(wth.overcast) * 2.5 * dl + float(wth.wind_k) * 4.0 + float(wth.snow_k) * 3.0
+		t += float(wth.sand_k) * 3.0 * dl
+	t -= wet * WET_COLD
 	# одежда греет в холоде и немного перегревает в жару
-	var w := clothing_warmth()
+	var w := clothing_warmth() * (1.0 - 0.5 * wet)
 	t += w if t < 22.0 else w * 0.3
 	# костёр и печь: чем ближе, тем теплее
 	var heat := 0.0
@@ -481,6 +509,34 @@ func _climate() -> Vector2:
 	elif temp >= TEMP_HOT_BADGE:
 		k.y = CLIMATE_DESERT_THIRST
 	return k
+
+## Намокание (0.20): дождь под открытым небом (и снегопад — слабее), вода; сохнет у огня, под крышей и на солнце
+func _tick_wet(dt: float) -> void:
+	var wth = game.get("weather")
+	if swimming or position.y < WATER_Y - 0.6:
+		wet = 1.0
+		return
+	var rain := 0.0
+	if wth != null:
+		rain = float(wth.rain_k) + float(wth.snow_k) * 0.35
+	if rain > 0.05:
+		_roof_t -= dt
+		if _roof_t <= 0.0:
+			_roof_t = 0.5
+			_roofed = not wth.open_sky(position)
+	else:
+		_roofed = false
+	if rain > 0.05 and not _roofed:
+		wet = minf(1.0, wet + dt * rain / WET_SOAK)
+	else:
+		var dry := 1.0 / WET_DRY
+		if warm():
+			dry *= 4.0
+		elif _roofed:
+			dry *= 1.5
+		if temp_env > 25.0:
+			dry *= 2.0
+		wet = maxf(0.0, wet - dt * dry)
 
 ## Урон от холода и жары. true — игрок погиб
 func _tick_temp(dt: float) -> bool:
@@ -839,6 +895,8 @@ func _die() -> void:
 	downed = false
 	hold_t = 0.0
 	game.sfx.play("death", 1.0, 0.03)
+	if riding():
+		dismount(false)
 	fishing.cancel()
 	flashlight.visible = false
 	_update_laser(false)
@@ -887,6 +945,214 @@ func _sea_check(dt: float, ground: float) -> bool:
 		game.hud.flash_near_miss()
 	return false
 
+# ---------------- лодки (0.20) ----------------
+func riding() -> bool:
+	return not boat.is_empty()
+
+## Место в лодке (в координатах лодки): на плоту — посередине, в моторке — у мотора
+static func seat_of(kind: String) -> Vector3:
+	return Vector3(0, 0.2, 1.15) if kind == "motor_boat" else Vector3(0, 0.22, 0.35)
+
+## Сесть в лодку. false — занято или нельзя
+func mount(d: Dictionary) -> bool:
+	if riding() or downed or not alive:
+		return false
+	var rider := String(d.get("rider", ""))
+	var me: String = String(game.net.my_name)
+	if rider != "" and rider != me:
+		game.hud.message("Лодкой уже правит %s" % rider, "warn")
+		return false
+	boat = d
+	d["rider"] = me
+	boat_speed = 0.0
+	motor_on = false
+	velocity = Vector3.ZERO
+	swimming = false
+	_place_on_boat()
+	game.net.send_boat(d, true)
+	var motor := String(d["kind"]) == "motor_boat"
+	game.hud.message("%s: W/S — %s, A/D — поворот, E — сойти, Tab — груз%s" % [
+		String(d["name"]), "газ и задний ход" if motor else "грести вперёд и назад",
+		" (мотор берёт ламповое масло или скипидар из вашего инвентаря)" if motor else ""], "info")
+	return true
+
+## Сойти: на берег рядом, если он есть, иначе — в воду у борта
+func dismount(to_land: bool = true) -> void:
+	if not riding():
+		return
+	var d := boat
+	boat = {}
+	motor_on = false
+	game.sfx.set_motor(0.0, 1.0)
+	d["rider"] = ""
+	boat_speed = 0.0
+	var base: Vector3 = d["base"]
+	var spot := Vector3.INF
+	if to_land:
+		var best := INF
+		for r in [2.4, 3.2, 4.2, 5.5]:
+			for i in 16:
+				var a := float(i) * TAU / 16.0
+				var q := base + Vector3(cos(a), 0, sin(a)) * float(r)
+				var hh: float = game.world.h(q.x, q.z)
+				if hh < 0.15 or game.world.terrain.slope(q.x, q.z) > 0.35:
+					continue
+				var score := q.distance_to(position) + absf(hh) * 0.3
+				if score < best:
+					best = score
+					spot = Vector3(q.x, hh + 0.15, q.z)
+			if spot != Vector3.INF:
+				break
+	if spot == Vector3.INF:
+		var side := Basis(Vector3.UP, float(d["rot"])) * Vector3(1.6, 0, 0)
+		spot = Vector3(base.x + side.x, WATER_Y, base.z + side.z)
+	position = spot
+	velocity = Vector3.ZERO
+	was_on_floor = false
+	fall_vy = 0.0
+	game.net.send_boat(d, true)
+	game.world.mark(d)
+
+func _place_on_boat() -> void:
+	var d := boat
+	var base: Vector3 = d["base"]
+	position = base + Basis(Vector3.UP, float(d["rot"])) * seat_of(String(d["kind"]))
+	velocity = Vector3.ZERO
+
+## Взять порцию топлива для мотора из инвентаря (масло лучше скипидара)
+func _refuel(d: Dictionary) -> bool:
+	for id in ["lamp_oil", "turpentine"]:
+		if count(id) > 0 and take(id, 1):
+			d["fuel"] = float(d.get("fuel", 0.0)) + float(FUEL[id])
+			game.hud.message("Мотор заправлен: %s (−1)" % Items.item_name(id), "info")
+			game.hud.inventory_changed()
+			return true
+	return false
+
+## Движение в лодке: W/S — ход, A/D — поворот. Лодка упирается в мель и берег, в шторм её качает и сносит.
+## Возвращает высоту дна под лодкой
+func _ride(dt: float, walk: bool, fx: float, fz: float) -> float:
+	var g = game
+	var d := boat
+	if d.get("removed", false) or d.get("node") == null or not is_instance_valid(d.get("node")):
+		boat = {}
+		motor_on = false
+		g.sfx.set_motor(0.0, 1.0)
+		position.y = WATER_Y
+		return float(g.world.h(position.x, position.z))
+	crouching = true
+	var kind := String(d["kind"])
+	var motor := kind == "motor_boat"
+	var throttle := fz if walk else 0.0
+	var turn_in := fx if walk else 0.0
+	var vmax := RAFT_SPEED
+	motor_on = false
+	if motor:
+		vmax = BOAT_PADDLE
+		if absf(throttle) > 0.05:
+			if float(d.get("fuel", 0.0)) <= 0.0:
+				if not _refuel(d) and _fuel_msg_t <= 0.0:
+					_fuel_msg_t = 8.0
+					g.hud.message("Мотор заглох: нет топлива. Нужно ламповое масло или скипидар — пока что на вёслах", "warn")
+			if float(d.get("fuel", 0.0)) > 0.0:
+				motor_on = true
+				vmax = BOAT_SPEED
+				d["fuel"] = maxf(0.0, float(d["fuel"]) - dt * absf(throttle))
+	_fuel_msg_t -= dt
+	var wth = g.get("weather")
+	var storm: float = float(wth.sea_k) if wth != null else 0.0
+	vmax *= 1.0 - 0.3 * storm
+	var target := throttle * vmax * (0.45 if throttle < 0.0 else 1.0)
+	var acc := 3.0 if motor_on else 1.4
+	boat_speed = move_toward(boat_speed, target, dt * (acc if absf(target) > absf(boat_speed) else acc * 0.8))
+	var turn_k := (BOAT_TURN if motor else RAFT_TURN) * clampf(0.35 + absf(boat_speed) / 4.0, 0.0, 1.0)
+	var turn := -turn_in * turn_k * dt * (1.0 if boat_speed >= -0.1 else -1.0)
+	var rot := float(d["rot"]) + turn
+	yaw += turn                       # взгляд поворачивает вместе с лодкой
+	var fwd := Vector3(-sin(rot), 0, -cos(rot))
+	var base: Vector3 = d["base"]
+	var np := base + fwd * boat_speed * dt
+	np += Vector3(1.0, 0.0, 0.35).normalized() * storm * 0.5 * dt      # снос по ветру
+	# мель и берег: проверяем нос (или корму на заднем ходу) и середину
+	var half_len := 1.6 if kind == "raft" else 2.3
+	var probe := np + fwd * half_len * (1.0 if boat_speed >= 0.0 else -1.0)
+	var hp_bow: float = g.world.h(probe.x, probe.z)
+	var hp_mid: float = g.world.h(np.x, np.z)
+	if hp_bow > -0.45 or hp_mid > -0.55:
+		if absf(boat_speed) > 4.5 and _boat_hit_t <= 0.0:
+			_boat_hit_t = 1.0
+			g.boat_damage(d, (absf(boat_speed) - 4.5) * 8.0, "Лодка с размаху налетела на берег")
+			g.sfx.play("hit_wood", 0.8, 0.05)
+		boat_speed = -boat_speed * 0.15
+		np = base
+	_boat_hit_t -= dt
+	var dc := Vector2(np.x, np.z).length()
+	if dc > BOAT_LIM:
+		np.x *= BOAT_LIM / dc
+		np.z *= BOAT_LIM / dc
+		boat_speed *= 0.5
+		if randf() < dt * 0.5:
+			g.hud.message("Дальше открытый океан: течение разворачивает лодку", "warn")
+	# покачивание на волнах (в шторм — сильнее)
+	boat_t += dt
+	var amp := 0.035 + storm * 0.3
+	np.y = 0.02 + sin(boat_t * (1.6 + storm)) * amp
+	var tilt := Vector2(sin(boat_t * 1.3) * (0.02 + storm * 0.12) + boat_speed * 0.006, sin(boat_t * 1.1 + 1.0) * (0.03 + storm * 0.16))
+	Deploy.move_boat(d, np, rot, tilt)
+	# шторм вдали от берега бьёт лодку (плот — сильнее)
+	if storm > 0.4 and hp_mid < -6.0:
+		g.boat_damage(d, dt * storm * (1.6 if kind == "raft" else 0.5), "Волны разбили %s" % ("плот" if kind == "raft" else "лодку"))
+		if not riding():
+			return float(g.world.h(position.x, position.z))
+	_place_on_boat()
+	position.y = np.y + seat_of(kind).y
+	# звук мотора
+	if motor_on:
+		g.sfx.set_motor(0.35 + absf(throttle) * 0.45, 0.8 + absf(boat_speed) / BOAT_SPEED * 0.7)
+	else:
+		g.sfx.set_motor(0.0, 1.0)
+	# по сети — 10 раз в секунду
+	_boat_send_t -= dt
+	if _boat_send_t <= 0.0:
+		_boat_send_t = 0.1
+		g.net.send_boat(d, false)
+	last_shore = position if hp_mid > -0.6 else last_shore
+	shore_d = 0.0
+	return hp_mid
+
+## Плашка лодки: топливо и прочность ("" — не в лодке)
+func boat_status() -> String:
+	if not riding():
+		return ""
+	var hp := float(boat.get("hp", 0.0))
+	var mx := float(Deploy.BOAT_HP.get(String(boat["kind"]), 100.0))
+	if String(boat["kind"]) == "motor_boat":
+		return "Лодка %d%% · топливо %d с%s" % [roundi(hp / mx * 100.0), ceili(float(boat.get("fuel", 0.0))), " · мотор" if motor_on else ""]
+	return "Плот %d%%" % roundi(hp / mx * 100.0)
+
+## Где спустить лодку на воду: точка на воде перед игроком, достаточно глубоко под всем корпусом
+func _boat_spot(kind: String, rot: float) -> Dictionary:
+	var o := eye_pos()
+	var fwd := forward()
+	var flat := Vector3(fwd.x, 0, fwd.z).normalized()
+	var pos := o + flat * 4.0
+	if fwd.y < -0.05:
+		var t := -o.y / fwd.y
+		if t > 1.5 and t < 9.0:
+			pos = o + fwd * t
+	pos.y = 0.0
+	var r: Dictionary = game._ray(o, pos + Vector3(0, 0.2, 0), 1)
+	if not r.is_empty() and float((r["position"] as Vector3).y) > 0.0:
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Спускайте на воду, а не на берег"}
+	var half := Deploy.half_size(kind)
+	for c in Deploy.corners(pos, kind, rot) + [Vector2(pos.x, pos.z)]:
+		if float(game.world.h((c as Vector2).x, (c as Vector2).y)) > -0.7:
+			return {"pos": pos, "rot": rot, "ok": false, "why": "Слишком мелко — нужна вода поглубже"}
+	if Vector2(pos.x, pos.z).distance_to(Vector2(position.x, position.z)) > 9.0 + half.y:
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Слишком далеко"}
+	var why: String = game.deploy_block_reason(pos, kind, false, rot)
+	return {"pos": pos, "rot": rot, "ok": why == "", "why": why}
+
 ## Где оставить вещи погибшего: утонувших выбрасывает на берег
 func drop_pos() -> Vector3:
 	if sea_death and last_shore != Vector3.ZERO:
@@ -928,6 +1194,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if not alive:
 		return
 	var g = game
+	_tick_wet(dt)
 	var ck := _climate()
 	food = maxf(0.0, food - dt * 100.0 / 1300.0 * ck.x)
 	water = maxf(0.0, water - dt * 100.0 / 950.0 * ck.y)
@@ -997,118 +1264,125 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		wish = Vector3(l.x * cs - l.y * sn, 0, -l.x * sn - l.y * cs) * speed * dir_k
 	rotation.y = yaw
 
-	var ground: float = g.world.h(position.x, position.z)
-	swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
-	if _sea_check(dt, ground):
-		return
-	var on_ladder := not swimming and not downed and _climb(dt, fz, wish, walk)
-	# опора под ногами (по итогу прошлого шага физики)
-	var floor_now := is_on_floor()
-	if step_hold > 0.0:
-		step_hold -= dt
-	if floor_now or swimming or on_ladder or step_hold > 0.0:
-		air_t = 0.0
+	var ground := 0.0
+	var grounded := false
+	if riding():
+		# в лодке или на плоту (0.20): движение ведёт лодка, ногами не ходим
+		swimming = false
+		ground = _ride(dt, walk, fx, fz)
 	else:
-		air_t += dt
-	var grounded := air_t < COYOTE
-	# склон: в гору тем медленнее, чем круче; под гору — чуть быстрее
-	if floor_now and not swimming and not on_ladder and wish.length() > 0.1:
-		wish *= Actor.slope_k(get_floor_normal(), wish, 0.5)
-	speed_now = wish.length() if moving else 0.0
-	var vy := velocity.y
-	sliding = false
-	if on_ladder:
-		pass
-	elif swimming:
-		vy = (WATER_Y - position.y) * 4.0
-		if stamina <= 0.0:
-			hp -= dt * 4.0
-			if hp <= 0.0:
-				_die()
-				return
-	else:
-		if floor_now:
-			vy = minf(vy, 0.0)
-		elif step_hold > 0.0:
-			vy = 0.0
+		ground = g.world.h(position.x, position.z)
+		swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
+		if _sea_check(dt, ground):
+			return
+		var on_ladder := not swimming and not downed and _climb(dt, fz, wish, walk)
+		# опора под ногами (по итогу прошлого шага физики)
+		var floor_now := is_on_floor()
+		if step_hold > 0.0:
+			step_hold -= dt
+		if floor_now or swimming or on_ladder or step_hold > 0.0:
+			air_t = 0.0
 		else:
-			vy -= GRAV * dt
-			# слишком крутой склон (для физики это «стена», но не отвесная): съезжаем вдоль него с трением, а не падаем камнем
-			# (не в первые мгновения без опоры: это может быть просто край ступеньки, через который перекатываемся)
-			if not grounded and is_on_wall() and get_wall_normal().y > 0.08:
-				sliding = true
-				var wn := get_wall_normal()
-				var down := (Vector3.DOWN - wn * wn.dot(Vector3.DOWN)).normalized()
-				var s_now := clampf(velocity.dot(down) + GRAV * -down.y * dt, 0.0, SLIDE_MAX)
-				slide_vel = down * s_now - wn * 0.3
-		# прыжок: с земли или сразу после того, как сошли с края (койот-время); со склона, по которому съезжаем, — нельзя
-		if grounded and not sliding and walk and Input.is_action_just_pressed("jump") and stamina > 5.0 and not downed:
-			vy = 6.2
-			stamina -= 5.0
-			air_t = COYOTE
-	var pre_vy := velocity.y
-	var y0 := position.y
-	var hv_pre := Vector2.ZERO
-	if on_ladder:
-		pre_vy = 0.0
-	else:
-		# инерция: разгон и торможение не мгновенные, в воздухе почти не управляем
-		var cur := Vector3(velocity.x, 0, velocity.z)
-		var acc := AIR_ACCEL
-		if swimming:
-			acc = 6.0
-		elif downed:
-			acc = 12.0
-		elif grounded and not sliding:
-			acc = ACCEL if wish.length() >= cur.length() - 0.05 else DECEL
-		var hv := cur.move_toward(wish, acc * dt)
-		velocity = Vector3(hv.x, vy, hv.z)
-		if sliding:
-			velocity = slide_vel
-		pre_vy = velocity.y
-		hv_pre = Vector2(velocity.x, velocity.z)
-		move_and_slide()
-	# ступенька: отвесный край не выше STEP_H, наверху ровно — встаём точно на неё (и не теряем скорость об её край)
-	if moving and grounded and not swimming and not on_ladder and not downed and is_on_wall():
-		if _try_step(wish, dt):
-			velocity.x = hv_pre.x
-			velocity.z = hv_pre.y
-	# вниз по ступенькам: сошли с края — сразу встаём на следующую ступеньку (не летим), камера опускается плавно
-	# (каждый шаг, пока опора потеряна лишь на миг: капсула катится через край, а не перелетает ступеньки)
-	if grounded and step_hold <= 0.0 and not is_on_floor() and not on_ladder and not swimming and not sliding and not downed and pre_vy <= 0.0:
-		var cd := KinematicCollision3D.new()
-		if test_move(global_transform, Vector3(0, -STEP_H - 0.05, 0), cd) and cd.get_normal().y > 0.5:
-			var tr := cd.get_travel()
-			global_position += tr
-			velocity.y = minf(velocity.y, 0.0)
-			cam_off -= tr.y
-	var dy := position.y - y0
-	if not on_ladder and not swimming and floor_now and is_on_floor():
-		var hmove := Vector2(velocity.x, velocity.z).length() * dt
-		if dy < -(0.04 + hmove * 1.1):
-			cam_off -= dy
-	# приземление: качнуть руки и камеру — только после настоящего полёта, а не на каждой кочке или ступеньке
-	if is_on_floor() and air_t > COYOTE and fall_vy < -4.0:
-		vm.landed(-fall_vy)
-		land_dip = maxf(land_dip, clampf((-fall_vy - 3.0) * 0.025, 0.0, 0.22))
-		landings += 1
-	# урон от падения
-	if is_on_floor() and not was_on_floor and fall_vy < -13.0:
-		damage((-fall_vy - 13.0) * 6.0, Vector3.ZERO)
-		stumble_t = 0.8
-	was_on_floor = is_on_floor() or swimming or on_ladder
-	fall_vy = pre_vy
-	# граница мира
-	var dc := Vector2(position.x, position.z).length()
-	var lim := Terrain.ISLAND_RADIUS * 1.25
-	if dc > lim:
-		position.x *= lim / dc
-		position.z *= lim / dc
-		if randf() < dt:
-			g.hud.message("Слишком далеко в открытом море — течение не пускает", "warn")
-	if position.y < -30.0:
-		position.y = ground + 2.0
-		velocity = Vector3.ZERO
+			air_t += dt
+		grounded = air_t < COYOTE
+		# склон: в гору тем медленнее, чем круче; под гору — чуть быстрее
+		if floor_now and not swimming and not on_ladder and wish.length() > 0.1:
+			wish *= Actor.slope_k(get_floor_normal(), wish, 0.5)
+		speed_now = wish.length() if moving else 0.0
+		var vy := velocity.y
+		sliding = false
+		if on_ladder:
+			pass
+		elif swimming:
+			vy = (WATER_Y - position.y) * 4.0
+			if stamina <= 0.0:
+				hp -= dt * 4.0
+				if hp <= 0.0:
+					_die()
+					return
+		else:
+			if floor_now:
+				vy = minf(vy, 0.0)
+			elif step_hold > 0.0:
+				vy = 0.0
+			else:
+				vy -= GRAV * dt
+				# слишком крутой склон (для физики это «стена», но не отвесная): съезжаем вдоль него с трением, а не падаем камнем
+				# (не в первые мгновения без опоры: это может быть просто край ступеньки, через который перекатываемся)
+				if not grounded and is_on_wall() and get_wall_normal().y > 0.08:
+					sliding = true
+					var wn := get_wall_normal()
+					var down := (Vector3.DOWN - wn * wn.dot(Vector3.DOWN)).normalized()
+					var s_now := clampf(velocity.dot(down) + GRAV * -down.y * dt, 0.0, SLIDE_MAX)
+					slide_vel = down * s_now - wn * 0.3
+			# прыжок: с земли или сразу после того, как сошли с края (койот-время); со склона, по которому съезжаем, — нельзя
+			if grounded and not sliding and walk and Input.is_action_just_pressed("jump") and stamina > 5.0 and not downed:
+				vy = 6.2
+				stamina -= 5.0
+				air_t = COYOTE
+		var pre_vy := velocity.y
+		var y0 := position.y
+		var hv_pre := Vector2.ZERO
+		if on_ladder:
+			pre_vy = 0.0
+		else:
+			# инерция: разгон и торможение не мгновенные, в воздухе почти не управляем
+			var cur := Vector3(velocity.x, 0, velocity.z)
+			var acc := AIR_ACCEL
+			if swimming:
+				acc = 6.0
+			elif downed:
+				acc = 12.0
+			elif grounded and not sliding:
+				acc = ACCEL if wish.length() >= cur.length() - 0.05 else DECEL
+			var hv := cur.move_toward(wish, acc * dt)
+			velocity = Vector3(hv.x, vy, hv.z)
+			if sliding:
+				velocity = slide_vel
+			pre_vy = velocity.y
+			hv_pre = Vector2(velocity.x, velocity.z)
+			move_and_slide()
+		# ступенька: отвесный край не выше STEP_H, наверху ровно — встаём точно на неё (и не теряем скорость об её край)
+		if moving and grounded and not swimming and not on_ladder and not downed and is_on_wall():
+			if _try_step(wish, dt):
+				velocity.x = hv_pre.x
+				velocity.z = hv_pre.y
+		# вниз по ступенькам: сошли с края — сразу встаём на следующую ступеньку (не летим), камера опускается плавно
+		# (каждый шаг, пока опора потеряна лишь на миг: капсула катится через край, а не перелетает ступеньки)
+		if grounded and step_hold <= 0.0 and not is_on_floor() and not on_ladder and not swimming and not sliding and not downed and pre_vy <= 0.0:
+			var cd := KinematicCollision3D.new()
+			if test_move(global_transform, Vector3(0, -STEP_H - 0.05, 0), cd) and cd.get_normal().y > 0.5:
+				var tr := cd.get_travel()
+				global_position += tr
+				velocity.y = minf(velocity.y, 0.0)
+				cam_off -= tr.y
+		var dy := position.y - y0
+		if not on_ladder and not swimming and floor_now and is_on_floor():
+			var hmove := Vector2(velocity.x, velocity.z).length() * dt
+			if dy < -(0.04 + hmove * 1.1):
+				cam_off -= dy
+		# приземление: качнуть руки и камеру — только после настоящего полёта, а не на каждой кочке или ступеньке
+		if is_on_floor() and air_t > COYOTE and fall_vy < -4.0:
+			vm.landed(-fall_vy)
+			land_dip = maxf(land_dip, clampf((-fall_vy - 3.0) * 0.025, 0.0, 0.22))
+			landings += 1
+		# урон от падения
+		if is_on_floor() and not was_on_floor and fall_vy < -13.0:
+			damage((-fall_vy - 13.0) * 6.0, Vector3.ZERO)
+			stumble_t = 0.8
+		was_on_floor = is_on_floor() or swimming or on_ladder
+		fall_vy = pre_vy
+		# граница мира
+		var dc := Vector2(position.x, position.z).length()
+		var lim := Terrain.ISLAND_RADIUS * 1.25
+		if dc > lim:
+			position.x *= lim / dc
+			position.z *= lim / dc
+			if randf() < dt:
+				g.hud.message("Слишком далеко в открытом море — течение не пускает", "warn")
+		if position.y < -30.0:
+			position.y = ground + 2.0
+			velocity = Vector3.ZERO
 
 	# шаги: покачивание и звук по фазе шага (шаг — в нижней точке покачивания); частота растёт со скоростью
 	var walking := moving and ((grounded and not sliding) or swimming)
@@ -1157,7 +1431,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	use_cool = maxf(0.0, use_cool - dt)
 	var h = held()
 	var hit_: Dictionary = Items.ITEMS.get(held_id, {}) if h != null else {}
-	_update_ghost(active and hit_.has("deploy"), String(hit_.get("deploy", "")))
+	_update_ghost(active and hit_.has("deploy") and not riding(), String(hit_.get("deploy", "")))
 	Building.update_ghost(self, active and hit_.has("build"))
 	if reloading > 0.0:
 		reloading -= dt
@@ -1450,6 +1724,8 @@ func deploy_spot(kind: String) -> Dictionary:
 	var o := eye_pos()
 	var fwd := forward()
 	var rot := yaw + PI + place_rot
+	if Deploy.is_boat(kind):
+		return _boat_spot(kind, yaw + place_rot)
 	var r: Dictionary = game._ray(o, o + fwd * 5.0, 1)
 	if r.is_empty():
 		return {"pos": o + fwd * 3.0, "rot": rot, "ok": false, "why": "Слишком далеко"}

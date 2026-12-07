@@ -201,7 +201,8 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 	var deps: Array = []
 	for dp in g.deploys:
 		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
-			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1)), "owner": String(dp.get("owner", ""))})
+			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1)), "owner": String(dp.get("owner", "")),
+			"hp": float(dp.get("hp", 0.0)), "fuel": float(dp.get("fuel", 0.0))})
 	d["deploys"] = deps
 	var blds: Array = []
 	for b in g.builds:
@@ -232,6 +233,7 @@ static func collect(g) -> Dictionary:
 		"stats": (g.stats as Dictionary).duplicate(),
 		"cage_used": (g.cage_used as Array).duplicate(),
 		"events": g.events.save_state() if g.events != null else {},
+		"weather": g.weather.save_state() if g.weather != null else {},
 		"saved_str": Time.get_datetime_string_from_system(false, true),
 		"saved_unix": Time.get_unix_time_from_system(),
 		"name": String(g.save_name),
@@ -390,6 +392,9 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 			dp["t"] = float(dd.get("t", 0.0))
 		if dd.get("lit", false):
 			Deploy.set_lit(g, dp, true, true)
+		if Deploy.is_boat(String(dd["kind"])):
+			dp["hp"] = float(dd.get("hp", dp["hp"]))
+			dp["fuel"] = float(dd.get("fuel", 0.0))
 	# дома
 	for bd in d.get("builds", []):
 		var bdata: Dictionary = (bd as Dictionary).duplicate()
@@ -461,6 +466,8 @@ static func apply(g, d: Dictionary) -> void:
 	g.cage_used = (d["cage_used"] as Array).duplicate()
 	if g.events != null:
 		g.events.load_state(d.get("events", {}))
+	if g.weather != null:
+		g.weather.load_state(d.get("weather", {}))
 
 	var pd: Dictionary = d["player"]
 	var p: Player = g.player

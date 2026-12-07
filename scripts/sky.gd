@@ -18,6 +18,12 @@ var daylight := 1.0
 var sun_dir := Vector3.UP
 var horizon := Color.WHITE
 var blood := 0.0          # кровавая луна (0..1): красная луна, багровое небо и свет
+# погода (0.20, задаёт Weather): тучи, туман, вспышка молнии, песчаная мгла, снежная пелена
+var overcast := 0.0
+var fog_k := 0.0
+var flash := 0.0
+var haze := 0.0
+var snow := 0.0
 
 func _init(parent: Node, quality: String) -> void:
 	sky_mat = ShaderMaterial.new()
@@ -95,6 +101,23 @@ func update(hour: float) -> void:
 		var bk := blood * (1.0 - day * 0.7)
 		top = top.lerp(Color("1a0306"), bk * 0.8)
 		horizon = horizon.lerp(Color("4a0a08"), bk * 0.75)
+	# тучи: небо серее и темнее, в песчаную бурю — рыжая мгла, в метель — белёсая
+	if overcast > 0.0:
+		var grey := Color("8d969f").lerp(Color("0a0d12"), 1.0 - day) * lerpf(1.0, 0.7, overcast)
+		top = top.lerp(grey * 0.85, overcast * 0.85)
+		horizon = horizon.lerp(grey, overcast * 0.75)
+	if haze > 0.0:
+		var dust := Color("c48a52").lerp(Color("2a1a10"), 1.0 - day)
+		top = top.lerp(dust, haze * 0.8)
+		horizon = horizon.lerp(dust, haze * 0.9)
+	if snow > 0.0:
+		var wh := Color("d9e0e8").lerp(Color("1a1e26"), 1.0 - day)
+		top = top.lerp(wh, snow * 0.6)
+		horizon = horizon.lerp(wh, snow * 0.8)
+	if flash > 0.0:
+		top = top.lerp(Color("c9d4ff"), flash * 0.7)
+		horizon = horizon.lerp(Color("dfe6ff"), flash * 0.6)
+	sky_mat.set_shader_parameter("cloud_cover", lerpf(0.45, 0.97, overcast))
 	sky_mat.set_shader_parameter("moon_color", Color(0.85, 0.9, 1.0).lerp(Color(1.0, 0.22, 0.12), blood))
 	sky_mat.set_shader_parameter("top_color", top)
 	sky_mat.set_shader_parameter("horizon_color", horizon)
@@ -102,8 +125,8 @@ func update(hour: float) -> void:
 	sky_mat.set_shader_parameter("sun_color", Color(1, lerpf(0.5, 0.92, day), lerpf(0.25, 0.75, day)))
 	sky_mat.set_shader_parameter("stars", 1.0 - sstep(-0.15, 0.1, elev))
 	env.fog_light_color = horizon
-	env.fog_depth_begin = lerpf(15.0, 70.0, day)
-	env.fog_depth_end = lerpf(170.0, 560.0, day)
+	env.fog_depth_begin = lerpf(lerpf(15.0, 70.0, day), 1.0, fog_k)
+	env.fog_depth_end = lerpf(lerpf(170.0, 560.0, day), 38.0 if haze > 0.5 or snow > 0.5 else 55.0, fog_k)
 	# свет: днём солнце, ночью луна
 	var ld := sun_dir if elev > -0.05 else -sun_dir
 	if ld.y < 0.15:
@@ -116,13 +139,23 @@ func update(hour: float) -> void:
 	else:
 		sun.light_energy = 0.28 + blood * 0.08
 		sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(0.95, 0.35, 0.28), blood)
+	# за тучами солнце слабее; молния на миг заливает всё холодным светом
+	sun.light_energy *= 1.0 - 0.7 * overcast - 0.3 * fog_k * (1.0 - overcast)
+	if flash > 0.0:
+		sun.light_energy += flash * 2.2
+		sun.light_color = sun.light_color.lerp(Color(0.8, 0.86, 1.0), flash)
 	env.ambient_light_color = Color(lerpf(0.3, 0.7, day), lerpf(0.36, 0.78, day), lerpf(0.6, 0.92, day))
 	# свет неба ярче ровного цвета — при нём окружающий свет слабее, чтобы трава не «выгорала»
 	var sky_amb := env.ambient_light_source == Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = lerpf(0.42, 0.7, day) if sky_amb else lerpf(0.45, 0.85, day)
 	env.ambient_light_sky_contribution = 0.5
+	env.ambient_light_energy *= 1.0 - 0.25 * overcast
+	env.ambient_light_energy += flash * 0.8
 	# облака: днём белые с серо-голубой тенью, на закате розово-оранжевые, ночью тёмные
 	var cl := Color(0.09, 0.1, 0.14).lerp(Color(1.0, 0.98, 0.95), day).lerp(Color(1.0, 0.62, 0.4), dusk * 0.7)
 	var cs := Color(0.03, 0.035, 0.05).lerp(Color(0.55, 0.6, 0.68), day).lerp(Color(0.42, 0.3, 0.36), dusk * 0.6)
+	# грозовые тучи — тяжёлые, серо-свинцовые
+	cl = cl.lerp(Color(0.32, 0.34, 0.38) * lerpf(0.25, 1.0, day), overcast * 0.8).lerp(Color(0.9, 0.92, 1.0), flash * 0.8)
+	cs = cs.lerp(Color(0.1, 0.11, 0.13) * lerpf(0.3, 1.0, day), overcast * 0.85)
 	sky_mat.set_shader_parameter("cloud_light", cl)
 	sky_mat.set_shader_parameter("cloud_shade", cs)

@@ -51,8 +51,11 @@ var npc_doors: Array = []     # двери, открытые NPC: [запись,
 var next_nid := 1000000       # номера сумок и построек (совпадают у всех игроков сетевой игры)
 var client_world := false     # мир получен от хозяина (NPC — марионетки), даже если связь уже закрыта
 var net_test := ""            # автотест сети: "host" или "client"
+var weather_test := false     # автотест погоды: смена погоды включена
 var climate_off := false      # автотест: старые сценарии идут при ровных 22 °C (холод и жара проверяются отдельно)
 var events: WorldEvents       # сброс груза, кровавая луна, налёт на базу
+var weather: Weather          # погода (0.20): дождь, гроза, туман, бури
+var weather_sync_t := 0.0
 var downed_ok := true         # можно упасть раненым вместо гибели (автотесты старых версий выключают)
 var revive_t := 0.0           # сколько уже держим E над раненым товарищем
 var revive_pid := -1
@@ -265,7 +268,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.open_panel("pause")
 	elif event.is_action("interact"):
 		# рядом раненый товарищ — E держат, чтобы поднять его, а не открыть что-то за ним
-		if not player.downed and revive_target() == null:
+		if player.riding():
+			player.dismount()
+		elif not player.downed and revive_target() == null:
 			interact()
 	elif player.downed and (event.is_action("inventory") or event.is_action("craft") or event.is_action("heal") or event.is_action("eat") or event.is_action("drink")):
 		hud.message("Вы ранены: можно только ползти и стрелять. Удерживайте [E], чтобы %s" % ("подняться с аптечкой" if player.count("medkit") > 0 else "сдаться"), "warn")
@@ -292,7 +297,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action("drink"):
 		player.quick_drink()
 	elif event.is_action("inventory"):
-		hud.open_inventory()
+		if player.riding() and player.boat.has("items"):
+			hud.open_loot(player.boat)     # в лодке Tab открывает её груз рядом с рюкзаком
+		else:
+			hud.open_inventory()
 	elif event.is_action("craft"):
 		hud.open_craft()
 	elif event.is_action("map"):
@@ -574,6 +582,10 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	after_list.clear()
 	cage_used = [false, false, false, false]
 	events = WorldEvents.new(self)
+	weather = Weather.new()
+	game3d.add_child(weather)
+	weather.setup(self)
+	weather.enabled = not (autotest or shots_dir != "") or weather_test
 	quests = Quests.new(self)
 	revive_t = 0.0
 	revive_pid = -1
@@ -1771,6 +1783,15 @@ func prompt_for(it) -> String:
 					if Deploy.cup_has_res(it):
 						return "[E] Шкаф строителя — чинит дом в радиусе %d м" % int(Deploy.CUP_R)
 					return "[E] Шкаф строителя — пуст: положите дерево, камень или металл"
+				"raft", "motor_boat":
+					var rd := String(it.get("rider", ""))
+					if rd != "":
+						return "%s — правит %s" % [it["name"], rd]
+					var bhp := roundi(float(it.get("hp", 0.0)) / float(Deploy.BOAT_HP[String(it["kind"])]) * 100.0)
+					return "[E] Сесть: %s (%d%%%s)" % [String(it["name"]).to_lower(), bhp,
+						(", топливо %d с" % ceili(float(it.get("fuel", 0.0)))) if String(it["kind"]) == "motor_boat" else ""]
+				"rain_barrel":
+					return "[E] Бочка для дождя — воды: %d" % Inv.count(it["items"], "water")
 				"sleeping_bag", "bed":
 					if not owns_spawn(it):
 						return "%s игрока %s" % [it["name"], it["owner"]]
@@ -1857,7 +1878,9 @@ func interact_with(it) -> void:
 		"door":
 			build_op(it, "toggle", "")
 		"deploy":
-			if String(it["kind"]).begins_with("workbench"):
+			if Deploy.is_boat(String(it["kind"])):
+				player.mount(it)
+			elif String(it["kind"]).begins_with("workbench"):
 				hud.open_craft(it)
 			elif Deploy.is_spawn(String(it["kind"])):
 				if owns_spawn(it):
@@ -2439,6 +2462,16 @@ func _right_click() -> void:
 			hud.build_ui.open_hammer(b)
 
 func pickup_deploy(d: Dictionary) -> void:
+	if Deploy.is_boat(String(d["kind"])):
+		if is_same(player.boat, d):
+			hud.message("Сначала сойдите на берег, потом забирайте лодку", "warn")
+			return
+		if String(d.get("rider", "")) != "":
+			hud.message("В лодке сидит %s" % String(d["rider"]), "warn")
+			return
+		if player.position.distance_to(d["base"]) > 6.0:
+			hud.message("Подойдите к лодке ближе", "warn")
+			return
 	if d.has("items") and not Inv.is_empty(d["items"]):
 		hud.message("Сначала освободите %s" % String(d["name"]).to_lower(), "warn")
 		return
@@ -2452,8 +2485,67 @@ func pickup_deploy(d: Dictionary) -> void:
 func remove_deploy(d: Dictionary) -> void:
 	if d.get("lit", false):
 		Deploy.set_lit(self, d, false)
+	if player != null and is_same(player.boat, d):
+		player.dismount(false)
 	deploys.erase(d)
 	remove_interactable(d)
+
+## Лодка (0.20): есть ли рядом берег, куда сойти
+func _boat_near_land(d: Dictionary) -> bool:
+	var base: Vector3 = d["base"]
+	for r in [2.4, 4.2, 5.5]:
+		for i in 12:
+			var a := float(i) * TAU / 12.0
+			if world.h(base.x + cos(a) * float(r), base.z + sin(a) * float(r)) >= 0.15:
+				return true
+	return false
+
+## Урон лодке: о берег, от волн в шторм, от акул. Правит сам игрок — считает он, иначе хозяин
+func boat_damage(d: Dictionary, amount: float, why: String = "") -> void:
+	if d.is_empty() or d.get("removed", false):
+		return
+	var rider := String(d.get("rider", ""))
+	if net.mode == "host" and rider != "" and rider != net.my_name and not is_same(player.boat, d):
+		net.send_boat_hit(d, amount, why)
+		return
+	d["hp"] = maxf(0.0, float(d.get("hp", 0.0)) - amount)
+	if float(d["hp"]) > 0.0:
+		if amount >= 5.0 and is_same(player.boat, d):
+			hud.message("%s: прочность %d%%" % [String(d["name"]), roundi(float(d["hp"]) / float(Deploy.BOAT_HP[String(d["kind"])]) * 100.0)], "warn")
+		return
+	# лодка разбита: седок — в воду, груз — в мешок на ближайшем берегу
+	var mine := is_same(player.boat, d)
+	if mine:
+		player.dismount(false)
+		hud.message("%s! Плывите к берегу" % (why if why != "" else "Лодка разбита"), "warn")
+		sfx.play("break_wood")
+	if net.mode == "client":
+		net.send_boat(d, true)        # хозяин увидит прочность 0 и уберёт лодку
+		return
+	boat_wreck_host(d)
+
+## Хозяин: лодка разбита — убрать её, груз выбросить на берег
+func boat_wreck_host(d: Dictionary) -> void:
+	if d.get("removed", false) or not deploys.has(d):
+		return
+	var base: Vector3 = d["base"]
+	if d.has("items") and not Inv.is_empty(d["items"]):
+		var shore := _nearest_shore(base)
+		drop_bag(shore, Inv.copy(d["items"]), "Обломки: %s" % String(d["name"]).to_lower())
+	remove_deploy(d)
+
+## Ближайшая к точке суша (кольцами до 120 м); нет — сама точка
+func _nearest_shore(p: Vector3) -> Vector3:
+	var r := 4.0
+	while r <= 120.0:
+		for i in 24:
+			var a := float(i) * TAU / 24.0
+			var q := p + Vector3(cos(a), 0, sin(a)) * r
+			var hh := world.h(q.x, q.z)
+			if hh > 0.3:
+				return Vector3(q.x, hh, q.z)
+		r += 6.0
+	return p
 
 ## Зажечь или потушить печь (в сетевой игре печь горит у хозяина)
 func set_furnace_lit(d: Dictionary, on: bool) -> void:
@@ -2502,6 +2594,12 @@ func _tick_crafting(dt: float) -> void:
 			var lamp: Node3D = (d["model"] as Node3D).get_node_or_null("Glow")
 			if lamp != null:
 				lamp.visible = Deploy.cup_has_res(d)
+		elif String(d["kind"]) == "rain_barrel":
+			var wtr: Node3D = (d["model"] as Node3D).get_node_or_null("Water")
+			if wtr != null:
+				var nw := Inv.count(d["items"], "water")
+				wtr.visible = nw > 0
+				wtr.position.y = 0.3 + 0.16 * nw
 	if player.alive:
 		var done := Crafting.tick(player, dt)
 		if done != "":
@@ -2790,6 +2888,11 @@ func director(dt: float) -> void:
 			zombie_timer = maxf(1.5, 5.0 - day * 0.4) * randf_range(0.6, 1.4) / sqrt(float(np)) * (0.5 if bm else 1.0)
 			spawn_zombie()
 	events.tick(dt)
+	weather_sync_t -= dt
+	if weather.tick_host(dt) or weather_sync_t <= 0.0:
+		weather_sync_t = 30.0
+		net.send_weather()
+	weather.tick_world(dt)
 	_tick_after()
 	gangs = gangs.filter(func(g): return g.is_alive())
 	if gangs.size() < 4:
@@ -2931,6 +3034,7 @@ func update(dt: float, input_active: bool) -> void:
 	player.tick(dt, input_active, can_walk and not autotest)
 	_biome_tick(dt)
 	_tick_crafting(dt)
+	weather.tick_local(dt, player.camera, player.position)
 	sky.update(hour)
 	world.player_pos = player.position
 	world.update(dt, elapsed, sky.daylight, not client)
@@ -2938,6 +3042,7 @@ func update(dt: float, input_active: bool) -> void:
 	_world_events()
 	world.water_mat.set_shader_parameter("sky_color", sky.horizon)
 	world.water_mat.set_shader_parameter("light_k", lerpf(0.25, 1.0, sky.daylight))
+	world.water_mat.set_shader_parameter("storm", weather.sea_k)
 	var pp := player.position
 	net.tick(dt)
 	if client:
@@ -2960,6 +3065,8 @@ func update(dt: float, input_active: bool) -> void:
 	events.tick_visual(dt)
 	if hud.panel == "":
 		var hp_txt := hold_prompt()
+		if player.riding():
+			hp_txt = "[E] Сойти %s · [Tab] Груз" % ("на берег" if _boat_near_land(player.boat) else "в воду")
 		hud.set_prompt(hp_txt if hp_txt != "" else ("" if player.downed else prompt_for(find_interact())))
 		_update_look_target()
 	else:

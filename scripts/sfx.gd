@@ -14,9 +14,9 @@ const NAMES := [
 	"eat", "groan", "rise", "burn", "fire_loop", "torch_on", "step", "step_wood", "step_stone", "step_dirt",
 	"step_water", "splash", "surf", "forest_day", "forest_night", "mine", "chop", "timber", "thud", "place",
 	"hit_wood", "hit_stone", "crack", "break_wood", "break_stone", "repair", "grunt", "growl", "howl", "bell",
-	"reel", "tick",
+	"reel", "tick", "rain_loop", "wind_loop", "thunder", "motor_loop",
 ]
-const LOOPS := ["surf", "forest_day", "forest_night", "fire_loop"]
+const LOOPS := ["surf", "forest_day", "forest_night", "fire_loop", "rain_loop", "wind_loop", "motor_loop"]
 var streams := {}
 var from_file := {}
 var pool: Array[AudioStreamPlayer] = []
@@ -26,6 +26,14 @@ var amb_target := 0.05
 var forest_day: AudioStreamPlayer
 var forest_night: AudioStreamPlayer
 var fire: AudioStreamPlayer
+# погода и лодка (0.20): шум дождя, ветер, мотор
+var rain: AudioStreamPlayer
+var wind: AudioStreamPlayer
+var motor: AudioStreamPlayer
+var rain_target := 0.0
+var wind_target := 0.0
+var motor_target := 0.0
+var motor_pitch := 1.0
 var daylight := 1.0
 var fire_target := 0.0
 var volume := 0.6
@@ -41,6 +49,9 @@ func _ready() -> void:
 	forest_day = _loop_player("forest_day")
 	forest_night = _loop_player("forest_night")
 	fire = _loop_player("fire_loop")
+	rain = _loop_player("rain_loop")
+	wind = _loop_player("wind_loop")
+	motor = _loop_player("motor_loop")
 
 func _loop_player(nm: String) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
@@ -77,7 +88,7 @@ func file_count() -> int:
 	return from_file.size()
 
 func start_ambient() -> void:
-	for p in [ambient, forest_day, forest_night, fire]:
+	for p in [ambient, forest_day, forest_night, fire, rain, wind, motor]:
 		if p != null and p.stream != null and not p.playing:
 			p.play()
 
@@ -130,6 +141,16 @@ func set_daylight(d: float) -> void:
 func set_fire(prox: float) -> void:
 	fire_target = clampf(prox, 0.0, 1.0)
 
+## Погода у игрока: сила дождя и ветра (0..1)
+func set_weather(rain_k: float, wind_k: float) -> void:
+	rain_target = clampf(rain_k, 0.0, 1.0)
+	wind_target = clampf(wind_k, 0.0, 1.0)
+
+## Мотор лодки: громкость (0 — заглушен) и обороты
+func set_motor(gain: float, pitch: float) -> void:
+	motor_target = clampf(gain, 0.0, 1.0)
+	motor_pitch = clampf(pitch, 0.5, 2.0)
+
 func _fade(p: AudioStreamPlayer, g: float, delta: float, rate: float = 2.0) -> void:
 	if p == null or not p.playing:
 		return
@@ -145,6 +166,11 @@ func _process(delta: float) -> void:
 	_fade(forest_day, forest * daylight, delta, 1.0)
 	_fade(forest_night, forest * (1.0 - daylight) * 1.1, delta, 1.0)
 	_fade(fire, fire_target * 0.5, delta, 4.0)
+	_fade(rain, rain_target * 0.55, delta, 1.5)
+	_fade(wind, wind_target * 0.45 * (0.8 + 0.2 * sin(t * 0.37) * sin(t * 0.13)), delta, 1.0)
+	_fade(motor, motor_target * 0.5, delta, 4.0)
+	if motor != null:
+		motor.pitch_scale = lerpf(motor.pitch_scale, motor_pitch, clampf(delta * 3.0, 0.0, 1.0))
 
 # ---------------- синтез ----------------
 func _to_wav(buf: PackedFloat32Array, loop: bool = false) -> AudioStreamWAV:
@@ -303,6 +329,80 @@ func _crackle() -> PackedFloat32Array:
 		out[i] = out[i] * k + out[n - fade + i] * (1.0 - k)
 	return out
 
+## Шум дождя: широкий шелест + стук отдельных капель
+func _rain() -> PackedFloat32Array:
+	var n := RATE * 4
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var f := Biquad.new("bp", 2600.0, 0.5, RATE)
+	var lo := Biquad.new("lp", 900.0, 0.7, RATE)
+	var drop := 0.0
+	var dk := Biquad.new("bp", 3800.0, 3.0, RATE)
+	for i in n:
+		if randf() < 0.004:
+			drop = randf_range(0.3, 1.0)
+		drop *= 0.93
+		var w := randf() * 2.0 - 1.0
+		out[i] = f.step(w) * 0.9 + lo.step(w) * 0.35 + dk.step((randf() * 2.0 - 1.0) * drop) * 0.8
+	var fade := 3000
+	for i in fade:
+		var kk := float(i) / fade
+		out[i] = out[i] * kk + out[n - fade + i] * (1.0 - kk)
+	return out
+
+## Ветер: низкий шум с медленными порывами (петля 6 с)
+func _wind() -> PackedFloat32Array:
+	var n := RATE * 6
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var f := Biquad.new("bp", 420.0, 0.9, RATE)
+	var f2 := Biquad.new("lp", 260.0, 0.8, RATE)
+	for i in n:
+		var t := float(i) / RATE
+		var gust := 0.55 + 0.45 * sin(t * TAU / 6.0) * sin(t * TAU / 3.0 + 0.7)
+		var w := randf() * 2.0 - 1.0
+		out[i] = (f.step(w) * 1.4 + f2.step(w) * 0.9) * gust
+	var fade := 4000
+	for i in fade:
+		var kk := float(i) / fade
+		out[i] = out[i] * kk + out[n - fade + i] * (1.0 - kk)
+	return out
+
+## Гром: треск разряда и долгие низкие раскаты
+func _thunder() -> PackedFloat32Array:
+	var dur := 4.5
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var lo := Biquad.new("lp", 140.0, 0.7, RATE)
+	var mid := Biquad.new("lp", 700.0, 0.7, RATE)
+	var roll := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		if randf() < 0.0006:
+			roll = randf_range(0.5, 1.0)
+		roll *= 0.9997
+		var env := minf(1.0, t / 0.04) * pow(0.02, t / dur)
+		var crack := pow(0.0005, t / 0.35)
+		var w := randf() * 2.0 - 1.0
+		out[i] = (lo.step(w) * 3.2 * (0.5 + roll) + mid.step(w) * 1.4 * crack) * env
+	return out
+
+## Лодочный мотор: пилообразный гул с «тарахтением» цилиндра (петля 1 с, обороты — pitch_scale)
+func _motor() -> PackedFloat32Array:
+	var n := RATE
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var f := Biquad.new("lp", 900.0, 1.2, RATE)
+	var ph := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		ph += 62.0 / RATE
+		var saw := fmod(ph, 1.0) * 2.0 - 1.0
+		var chug := 0.7 + 0.3 * sin(t * TAU * 31.0)
+		out[i] = f.step(saw * 0.7 * chug + (randf() * 2.0 - 1.0) * 0.18) * 0.9
+	return out
+
 func _build_all() -> void:
 	var w := func(buf: PackedFloat32Array) -> AudioStreamWAV: return _to_wav(buf)
 	streams["pistol"] = w.call(_mix(_noise(0.25, "lp", 2800, 0.7), _tone("sine", 200, 60, 0.15, 0.4)))
@@ -343,4 +443,8 @@ func _build_all() -> void:
 	# события: гул самолёта, стук сердца раненого
 	streams["plane"] = w.call(_plane())
 	streams["heart"] = w.call(_mix(_tone("sine", 70, 42, 0.16, 0.8), _tone("sine", 62, 38, 0.16, 0.55), 0.24))
+	streams["rain_loop"] = _to_wav(_rain(), true)
+	streams["wind_loop"] = _to_wav(_wind(), true)
+	streams["motor_loop"] = _to_wav(_motor(), true)
+	streams["thunder"] = [w.call(_thunder()), w.call(_thunder())]
 	streams["place"] = w.call(_mix(_noise(0.22, "lp", 500, 0.8, 0.005, 2.0), _tone("sine", 110, 70, 0.18, 0.4)))

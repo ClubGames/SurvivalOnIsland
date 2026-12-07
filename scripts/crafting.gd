@@ -64,6 +64,10 @@ const RECIPES := {
 	"lamp_oil": {"cat": "resources", "out": 3, "time": 4.0, "wb": 0, "bp": 0, "cost": {"fat": 2, "turpentine": 1}},
 	"oil_lamp": {"cat": "tools", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"metal_frag": 30, "cloth": 4, "lamp_oil": 1}},
 	"wall_lamp": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"metal_frag": 25, "wood": 30, "cloth": 2}},
+	# 0.20: бочка для дождя, плот, моторная лодка
+	"rain_barrel": {"cat": "deploy", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"wood": 120, "metal_frag": 15, "cloth": 5}},
+	"raft": {"cat": "deploy", "out": 1, "time": 20.0, "wb": 0, "bp": 0, "cost": {"wood": 400, "rope": 6, "cloth": 10}},
+	"motor_boat": {"cat": "deploy", "out": 1, "time": 40.0, "wb": 2, "bp": 120, "cost": {"metal_frag": 300, "wood": 150, "gears": 4, "pipe": 2, "rope": 4}},
 	"gunpowder": {"cat": "resources", "out": 10, "time": 5.0, "wb": 1, "bp": 25, "cost": {"charcoal": 10, "sulfur": 10}},
 	"gears": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 40, "cost": {"metal_frag": 30, "scrap": 5}},
 	"spring": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 50, "cost": {"metal_frag": 45}},
@@ -86,7 +90,7 @@ const TECH := {
 		["att_flashlight", 35, [], 1, 5], ["att_extmag", 65, ["att_flashlight"], 2, 5],
 	],
 	2: [
-		["gears", 50, [], 1, 0], ["spring", 65, ["gears"], 2, 0], ["pipe", 80, ["spring"], 3, 0],
+		["gears", 50, [], 1, 0], ["spring", 65, ["gears"], 2, 0], ["pipe", 80, ["spring"], 3, 0], ["motor_boat", 150, ["pipe"], 4, 0],
 		["ammo_rifle", 125, [], 1, 2], ["rifle", 320, ["ammo_rifle", "spring"], 3, 2],
 		["att_laser", 90, [], 1, 4], ["att_holo", 130, ["att_laser"], 2, 4], ["att_silencer", 160, ["att_holo"], 3, 4],
 	],

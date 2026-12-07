@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 15   # 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 16   # 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -372,6 +372,7 @@ func c_loaded() -> void:
 	data["hour"] = float(game.hour)
 	data["day"] = int(game.day)
 	data["elapsed"] = float(game.elapsed)
+	data["weather"] = game.weather.save_state() if game.weather != null else {}
 	data["you"] = stash.get(nm, {})
 	var roster := {}
 	for pid in players:
@@ -397,6 +398,8 @@ func h_world(data: Dictionary) -> void:
 	game.day = int(data["day"])
 	game.elapsed = float(data["elapsed"])
 	game.was_night = game.is_night()
+	if game.weather != null:
+		game.weather.load_state(data.get("weather", {}))
 	players = {my_id(): {"name": my_name, "ready": true}}
 	var roster: Dictionary = data["players"]
 	for pid in roster:
@@ -728,6 +731,16 @@ func send_event_fx(kind: String, args: Array) -> void:
 	if mode == "host":
 		_to_ready("h_event_fx", [kind, args])
 
+## Погода (0.20): хозяин рассылает при смене и раз в 30 секунд (поправка хода времени)
+func send_weather() -> void:
+	if mode == "host" and game.weather != null:
+		_to_ready("h_weather", [game.weather.kind, float(game.weather.t_left), float(game.weather.t_total)])
+
+@rpc("authority", "call_remote", "reliable")
+func h_weather(kd: String, left: float, total: float) -> void:
+	if game.weather != null:
+		game.weather.set_state(kd, left, total)
+
 @rpc("authority", "call_remote", "reliable")
 func h_event_fx(kind: String, args: Array) -> void:
 	if game.events != null:
@@ -929,7 +942,8 @@ func on_new_deploy(dp: Dictionary) -> void:
 	if mode != "host":
 		return
 	_to_ready("h_deploy", [{"nid": int(dp["nid"]), "kind": String(dp["kind"]), "pos": dp["base"], "rot": float(dp["rot"]),
-		"items": Inv.copy(dp["items"]) if dp.has("items") else [], "lit": bool(dp.get("lit", false)), "owner": String(dp.get("owner", ""))}])
+		"items": Inv.copy(dp["items"]) if dp.has("items") else [], "lit": bool(dp.get("lit", false)), "owner": String(dp.get("owner", "")),
+		"hp": float(dp.get("hp", 0.0)), "fuel": float(dp.get("fuel", 0.0))}])
 
 @rpc("authority", "call_remote", "reliable")
 func h_deploy(d: Dictionary) -> void:
@@ -941,6 +955,75 @@ func h_deploy(d: Dictionary) -> void:
 		dp["items"] = Inv.copy(d["items"])
 	if bool(d.get("lit", false)):
 		Deploy.set_lit(game, dp, true, true)
+	if Deploy.is_boat(String(d["kind"])):
+		dp["hp"] = float(d.get("hp", dp["hp"]))
+		dp["fuel"] = float(d.get("fuel", 0.0))
+
+## Лодки (0.20): кто правит, тот и двигает лодку; хозяин запоминает положение и пересылает остальным
+func send_boat(d: Dictionary, reliable: bool) -> void:
+	if mode == "":
+		return
+	var args := [key_of(d), d["base"], float(d["rot"]), String(d.get("rider", "")), float(d.get("fuel", 0.0)), float(d.get("hp", 0.0))]
+	if mode == "host":
+		_to_ready("h_boat" if reliable else "h_boat_u", args)
+	elif reliable:
+		rpc_id(1, "c_boat", args[0], args[1], args[2], args[3], args[4], args[5])
+	else:
+		rpc_id(1, "c_boat_u", args[0], args[1], args[2], args[3], args[4], args[5])
+
+func _apply_boat(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> Dictionary:
+	var d := find_it(key)
+	if d.is_empty() or not Deploy.is_boat(String(d.get("kind", ""))):
+		return {}
+	# своей лодкой правлю я сам — чужие сообщения о ней не применяем
+	if game.player != null and is_same(game.player.boat, d):
+		return d
+	Deploy.move_boat(d, pos, rot)
+	d["rider"] = rider
+	d["fuel"] = fuel
+	d["hp"] = hp
+	return d
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_boat(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> void:
+	if mode != "host":
+		return
+	var d := _apply_boat(key, pos, rot, rider.left(40), fuel, hp)
+	if not d.is_empty():
+		game.world.mark(d)
+		_to_ready("h_boat", [key, pos, rot, rider.left(40), fuel, hp], multiplayer.get_remote_sender_id())
+		if hp <= 0.0:
+			game.boat_wreck_host(d)
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func c_boat_u(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> void:
+	if mode != "host":
+		return
+	var d := _apply_boat(key, pos, rot, rider.left(40), fuel, hp)
+	if not d.is_empty():
+		_to_ready("h_boat_u", [key, pos, rot, rider.left(40), fuel, hp], multiplayer.get_remote_sender_id())
+
+## Хозяин: по лодке гостя ударила акула — прочность считает тот, кто правит
+func send_boat_hit(d: Dictionary, amount: float, why: String) -> void:
+	var rider := String(d.get("rider", ""))
+	for pid in players:
+		if pid != 1 and String(players[pid]["name"]) == rider:
+			rpc_id(int(pid), "h_boat_hit", key_of(d), amount, why)
+			return
+
+@rpc("authority", "call_remote", "reliable")
+func h_boat_hit(key: int, amount: float, why: String) -> void:
+	var d := find_it(key)
+	if not d.is_empty() and game.player != null and is_same(game.player.boat, d):
+		game.boat_damage(d, amount, why)
+
+@rpc("authority", "call_remote", "reliable")
+func h_boat(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> void:
+	_apply_boat(key, pos, rot, rider, fuel, hp)
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func h_boat_u(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> void:
+	_apply_boat(key, pos, rot, rider, fuel, hp)
 
 # --- постройки (Building): хозяин рассылает изменения ---
 func on_build_add(b: Dictionary) -> void:
@@ -1178,6 +1261,15 @@ func msg_to(pid: int, text: String, kind: String) -> void:
 		game.hud.message(text, kind)
 	elif mode == "host":
 		rpc_id(pid, "h_msg", text, kind)
+
+## Хозяин: сообщение гостям, которые рядом с точкой (0.20: «дождь залил костёр»)
+func announce_near(pos: Vector3, r: float, text: String, kind: String = "warn") -> void:
+	if mode != "host":
+		return
+	for pid in puppets:
+		var p = puppets[pid]
+		if is_instance_valid(p) and (p as Node3D).global_position.distance_to(pos) < r:
+			rpc_id(int(pid), "h_msg", text, kind)
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_announce(text: String, kind: String) -> void:

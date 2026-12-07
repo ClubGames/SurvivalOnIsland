@@ -3,16 +3,25 @@ extends RefCounted
 ## Размещаемые постройки: ящик, печь, верстаки, спальник, кровать и шкаф строителя. Модели, коллизия, работа печи и шкафа.
 
 const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
-	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник"}
+	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник",
+	"raft": "Плот", "motor_boat": "Моторная лодка", "rain_barrel": "Бочка для дождя"}
 const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
 	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1),
-	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4)}
+	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4),
+	"raft": Vector3(2.0, 0.5, 3.0), "motor_boat": Vector3(1.7, 0.85, 4.4), "rain_barrel": Vector3(0.8, 1.0, 0.8)}
 ## Спальные места: на них можно возродиться после смерти; число — перезарядка в секундах после возрождения
 const SPAWN_COOL := {"sleeping_bag": 120.0, "bed": 60.0}
 
 static func is_spawn(kind: String) -> bool:
 	return SPAWN_COOL.has(kind)
-const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12, "wall_lamp": 1}
+const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12, "wall_lamp": 1, "raft": 4, "motor_boat": 8, "rain_barrel": 4}
+
+## Лодки (0.20): плот на вёслах и моторная лодка (мотор на ламповом масле или скипидаре).
+## Спускаются на воду, начало координат — у ватерлинии, нос смотрит в −Z
+const BOAT_HP := {"raft": 120.0, "motor_boat": 320.0}
+
+static func is_boat(kind: String) -> bool:
+	return BOAT_HP.has(kind)
 
 ## Шкаф строителя (0.15.2): пока в нём есть дерево, камень или металл, все детали дома в радиусе
 ## CUP_R понемногу чинятся сами — за счёт ресурса своего материала (как ремонт киянкой).
@@ -174,6 +183,54 @@ static func model(kind: String) -> Node3D:
 			lt.omni_attenuation = 1.1
 			lt.shadow_enabled = false
 			gl.add_child(lt)
+		"raft":
+			# брёвна, связанные верёвкой, настил из досок, весло
+			var logs := Tex.mat("bark", Color(0.6, 0.46, 0.32), false, 1.5)
+			var rope := Tex.color_mat(Color(0.72, 0.62, 0.42), {"roughness": 1.0})
+			for i in 6:
+				var x := -0.85 + i * 0.34
+				_mi(Models.cyl(0.17, 0.17, 3.0, 8), logs, Vector3(x, 0.0, 0), g, Vector3(PI / 2.0, 0, 0))
+			for z in [-1.15, 0.0, 1.15]:
+				_mi(Models.box(Vector3(2.1, 0.05, 0.08)), rope, Vector3(0, 0.15, z), g)
+			for z2 in [-0.5, -0.2, 0.1, 0.4, 0.7]:
+				_mi(Models.box(Vector3(1.2, 0.04, 0.26)), planks, Vector3(0, 0.19, z2), g)
+			_mi(Models.cyl(0.03, 0.03, 2.2, 6), dark_wood, Vector3(0.75, 0.3, 0.3), g, Vector3(0.15, 0, PI / 2.0 - 0.15))
+			_mi(Models.box(Vector3(0.05, 0.03, 0.4)), dark_wood, Vector3(1.8, 0.14, 0.3), g)
+			# мачта с тряпичным парусом-флажком
+			_mi(Models.cyl(0.04, 0.05, 1.6, 6), dark_wood, Vector3(0, 0.95, -0.6), g)
+			_mi(Models.box(Vector3(0.7, 0.5, 0.02)), Tex.mat("cloth", Color(0.85, 0.82, 0.72), false, 2.0, {"roughness": 1.0}), Vector3(0.36, 1.45, -0.6), g)
+		"motor_boat":
+			# корпус: днище, борта, клиновидный нос, банки, мотор на корме
+			var hull := Tex.mat("metal", Color(0.85, 0.87, 0.9), false, 1.5, {"metallic": 0.5, "roughness": 0.4})
+			var stripe := Tex.color_mat(Color(0.75, 0.2, 0.15), {"roughness": 0.6})
+			var dark := Tex.color_mat(Color(0.12, 0.12, 0.13), {"roughness": 0.5, "metallic": 0.4})
+			_mi(Models.box(Vector3(1.5, 0.12, 3.4)), hull, Vector3(0, -0.28, 0.35), g)
+			for sx in [-1.0, 1.0]:
+				_mi(Models.box(Vector3(0.08, 0.7, 3.4)), hull, Vector3(sx * 0.75, 0.05, 0.35), g)
+				_mi(Models.box(Vector3(0.09, 0.1, 3.4)), stripe, Vector3(sx * 0.76, 0.32, 0.35), g)
+				# нос: борта сходятся к форштевню
+				_mi(Models.box(Vector3(0.08, 0.7, 1.15)), hull, Vector3(sx * 0.38, 0.05, -1.82), g, Vector3(0, -sx * 0.58, 0))
+			_mi(Models.box(Vector3(0.9, 0.12, 1.0)), hull, Vector3(0, -0.22, -1.75), g)
+			_mi(Models.box(Vector3(1.5, 0.7, 0.08)), hull, Vector3(0, 0.05, 2.04), g)
+			for z3 in [-0.6, 0.6]:
+				_mi(Models.box(Vector3(1.42, 0.06, 0.34)), planks, Vector3(0, 0.12, z3), g)
+			_mi(Models.box(Vector3(1.0, 0.3, 0.6)), planks, Vector3(0, -0.05, 1.55), g)
+			# подвесной мотор
+			_mi(Models.box(Vector3(0.36, 0.42, 0.42)), dark, Vector3(0, 0.55, 2.25), g)
+			_mi(Models.box(Vector3(0.32, 0.05, 0.38)), stripe, Vector3(0, 0.78, 2.25), g)
+			_mi(Models.box(Vector3(0.12, 0.9, 0.14)), dark, Vector3(0, -0.05, 2.32), g)
+			_mi(Models.cyl(0.03, 0.03, 0.55, 6), metal, Vector3(0, 0.55, 1.85), g, Vector3(PI / 2.0, 0, 0))
+			var prop := _mi(Models.box(Vector3(0.36, 0.06, 0.03)), metal, Vector3(0, -0.45, 2.42), g)
+			prop.name = "Prop"
+		"rain_barrel":
+			# бочка из досок с обручами и воронкой из ткани сверху
+			var staves := Tex.mat("planks", Color(0.7, 0.52, 0.34), false, 1.2)
+			_mi(Models.cyl(0.36, 0.33, 0.95, 12), staves, Vector3(0, 0.475, 0), g)
+			for y6 in [0.15, 0.5, 0.85]:
+				_mi(Models.cyl(0.375, 0.375, 0.05, 12), rust, Vector3(0, y6, 0), g)
+			_mi(Models.cyl(0.5, 0.2, 0.18, 12), Tex.mat("canvas", Color(0.72, 0.68, 0.56), false, 2.0), Vector3(0, 1.02, 0), g)
+			var wtr := _mi(Models.cyl(0.3, 0.3, 0.02, 12), Tex.color_mat(Color(0.25, 0.45, 0.6), {"roughness": 0.05}), Vector3(0, 0.6, 0), g)
+			wtr.name = "Water"
 		"box":
 			_mi(Models.box(Vector3(1.0, 0.62, 0.62)), planks, Vector3(0, 0.31, 0), g)
 			_mi(Models.box(Vector3(1.04, 0.08, 0.66)), dark_wood, Vector3(0, 0.64, 0), g)
@@ -302,6 +359,8 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 	cs.position.y = sz.y / 2.0
 	if is_lamp(kind):
 		cs.position = Vector3(0, -0.1, 0.22)
+	elif is_boat(kind):
+		cs.position.y = sz.y / 2.0 - 0.3
 	body.add_child(cs)
 	var m := model(kind)
 	body.add_child(m)
@@ -323,7 +382,24 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 		d["burn"] = 0
 	if is_cupboard(kind):
 		d["t"] = 0.0
+	if is_boat(kind):
+		d["hp"] = float(BOAT_HP[kind])
+		d["fuel"] = 0.0
+		d["rider"] = ""
+		d["pos"] = pos + Vector3(0, 0.3, 0)
+	if kind == "rain_barrel":
+		d["t"] = 0.0
 	return d
+
+## Лодка: поставить на новое место (движение, покачивание на волнах)
+static func move_boat(d: Dictionary, pos: Vector3, rot: float, tilt: Vector2 = Vector2.ZERO) -> void:
+	d["base"] = pos
+	d["rot"] = rot
+	d["pos"] = pos + Vector3(0, 0.3, 0)
+	var nd = d.get("node")
+	if nd != null and is_instance_valid(nd):
+		(nd as Node3D).position = pos
+		(nd as Node3D).rotation = Vector3(tilt.x, rot, tilt.y)
 
 ## Половина размера предмета в плане (x — ширина, y — глубина)
 static func half_size(kind: String) -> Vector2:

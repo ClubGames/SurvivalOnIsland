@@ -624,11 +624,11 @@ void fragment(){
 	effects_box = HBoxContainer.new()
 	effects_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	effects_box.position = Vector2(20, -186)
-	effects_box.size = Vector2(420, 28)
+	effects_box.size = Vector2(760, 28)
 	effects_box.add_theme_constant_override("separation", 6)
 	effects_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_root.add_child(effects_box)
-	for e in [["temp", Color(0.55, 0.8, 1.0)], ["poison", Color(0.6, 0.85, 0.3)], ["nausea", Color(0.75, 0.9, 0.35)]]:
+	for e in [["temp", Color(0.55, 0.8, 1.0)], ["poison", Color(0.6, 0.85, 0.3)], ["nausea", Color(0.75, 0.9, 0.35)], ["wet", Color(0.45, 0.7, 1.0)], ["weather", Color(0.8, 0.85, 0.95)], ["boat", Color(0.95, 0.8, 0.45)]]:
 		var pc := PanelContainer.new()
 		var sb := _sb(Color(0, 0, 0, 0.55), 6, (e[1] as Color) * Color(1, 1, 1, 0.7), 1, 0)
 		sb.content_margin_left = 8
@@ -1150,6 +1150,23 @@ func _update_effects(p) -> void:
 	if (nz["panel"] as Control).visible:
 		(nz["label"] as Label).text = "Тошнота · %d с" % ceili(float(p.nausea_t))
 		(nz["panel"] as Control).modulate.a = 0.7 + 0.3 * absf(sin(pulse * 2.0))
+	# 0.20: промок, погода вокруг, лодка (топливо и прочность)
+	var wz: Dictionary = _eff_badges["wet"]
+	var wt: float = float(p.wet)
+	(wz["panel"] as Control).visible = alive and wt > 0.15
+	if (wz["panel"] as Control).visible:
+		(wz["label"] as Label).text = "Промок до нитки" if wt > 0.8 else ("Промок %d%%" % roundi(wt * 100.0))
+	var wthz: Dictionary = _eff_badges["weather"]
+	var wth = game.get("weather") if game != null else null
+	var wshow: bool = alive and wth != null and String(wth.kind) != "clear" and float(wth.k) > 0.3
+	(wthz["panel"] as Control).visible = wshow
+	if wshow:
+		(wthz["label"] as Label).text = String(wth.local_name)
+	var bz: Dictionary = _eff_badges["boat"]
+	var btxt: String = String(p.boat_status()) if alive else ""
+	(bz["panel"] as Control).visible = btxt != ""
+	if btxt != "":
+		(bz["label"] as Label).text = btxt
 
 ## Текст плашки эффекта (для тестов): "" — не показана
 func effect_text(id: String) -> String:
