@@ -33,6 +33,9 @@ if diag:
     print(f"::warning title={title} диагностика::" + esc("\n".join(diag[:150]))[:60000])
 if info:
     print(f"::warning title={title} лог::" + esc("\n".join(info[-80:]))[:60000])
+fails = [l for l in lines if "ОШИБКА" in l or " ERR" in l or "FAIL" in l]
+if fails:
+    print(f"::error title={title} сбои проверок::" + esc("\n".join(fails[:60]))[:8000])
 tail = "\n".join(lines[-25:])
 print(f"::notice title={title} код {code}, хвост лога::" + esc(tail)[:30000])
 if code != 0 or any("parse error" in e.lower() or "script error" in e.lower() for e in errors):
