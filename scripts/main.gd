@@ -5355,8 +5355,10 @@ func _test_v18() -> bool:
 	var aim := z.chest_pos()
 	var st0 := arrows.stuck.size()
 	arrows.shoot(eye, Arrows.aim_vel(eye, aim, Arrows.SPEED), {"src": player, "dmg": 45.0, "player": true, "auth": true, "wid": "bow"})
-	arrows.shoot(z.chest_pos() + Vector3(0, 0, 4.0), Vector3(0, 0, -Arrows.NPC_SPEED), {"player": false, "auth": false})
 	await _sim(0.6)
+	# стрела NPC — с метра и после первой: идущий мертвец не успевает уйти с её пути
+	arrows.shoot(z.chest_pos() + Vector3(0, 0, 1.0), Vector3(0, 0, -Arrows.NPC_SPEED), {"player": false, "auth": false})
+	await _sim(0.25)
 	var mine: Array = arrows.stuck.filter(func(x): return x["actor"] == z and bool(x["player"]))
 	var npcs: Array = arrows.stuck.filter(func(x): return x["actor"] == z and not bool(x["player"]))
 	_log("зомби: здоровье %.0f → %.0f, стрел в нём %d, торчит стрел игрока %d, NPC %d" % [zhp, z.hp, z.arrows_in, mine.size(), npcs.size()])
