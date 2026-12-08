@@ -6199,6 +6199,16 @@ func _test_v190(errs: Array) -> void:
 		errs.append("не съехал по крутому склону: %.2f" % (player.position.y - B.y))
 	player.hp = 100000.0
 	# 5. NPC: уворот, стрельба с колена, укрытие
+	# стражники игрока (с проверок 0.16) остаются на месте подальше — иначе встают на линию огня и дерутся с бандитом
+	var parked: Array = []
+	for a in actors:
+		if is_instance_valid(a) and a is Companion and a.alive:
+			parked.append([a, a.mode])
+			a.mode = "stay"
+			a.target = null
+			a.stay_pos = B + Vector3(0, 0, -160)
+			a.stay_pos.y = world.h(a.stay_pos.x, a.stay_pos.z) + 0.1
+			a.position = a.stay_pos
 	player.position = B + Vector3(0, 0.05, 8)
 	player.velocity = Vector3.ZERO
 	for i in 10:
@@ -6284,6 +6294,9 @@ func _test_v190(errs: Array) -> void:
 	root.queue_free()
 	player.position = keep_pos
 	player.velocity = Vector3.ZERO
+	for pk: Array in parked:
+		if is_instance_valid(pk[0]):
+			pk[0].mode = String(pk[1])
 	await get_tree().physics_frame
 
 ## Автотест 0.19: идём вперёд (yaw) с точки p, пока stop() не скажет хватит; собираем, как вела себя камера и опора
