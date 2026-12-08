@@ -62,8 +62,11 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 	var r90 := Vector3(PI / 2.0, 0, 0)
 	match id:
 		"rock":
-			var r := _mi(sphere(0.062, 9, 6), stone, Vector3(0, 0.035, -0.012), Vector3(0.3, 0.5, 0.2), g)
-			r.scale = Vector3(1.15, 0.85, 1.0)
+			# камень с кулак (0.21: раньше был вдвое меньше и терялся в руке), неровный — из двух глыб
+			var r := _mi(sphere(0.092, 10, 7), stone, Vector3(0, 0.05, -0.02), Vector3(0.3, 0.5, 0.2), g)
+			r.scale = Vector3(1.18, 0.86, 1.0)
+			var r2 := _mi(sphere(0.06, 8, 6), stone, Vector3(0.045, 0.085, -0.05), Vector3(-0.4, 0.9, 0.3), g)
+			r2.scale = Vector3(1.1, 0.75, 1.05)
 		"hammer":
 			# киянка: деревянная рукоять, металлическая голова с бойком (−Z) и гвоздодёром (+Z)
 			_mi(cyl(0.017, 0.021, 0.5, 8), wood, Vector3(0, 0.16, 0), Vector3.ZERO, g)

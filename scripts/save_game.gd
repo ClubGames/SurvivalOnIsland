@@ -224,6 +224,7 @@ static func collect(g) -> Dictionary:
 	var d := {
 		"version": VERSION,
 		"seed": int(g.seed_v),
+		"tgen": int(g.world.terrain.gen),
 		"hour": float(g.hour),
 		"day": int(g.day),
 		"elapsed": float(g.elapsed),

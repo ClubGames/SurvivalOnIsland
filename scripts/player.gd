@@ -50,6 +50,7 @@ var place_rot := 0.0
 var ghost: Node3D
 var ghost_kind := ""
 var ghost_ok := false
+var ghost_rot := 0.0              # поворот призрака вокруг вертикали (сам призрак может лежать по склону)
 var ghost_why := ""             # почему предмет нельзя поставить (подсказка)
 var build_piece := "foundation"   # что ставит план строительства
 var bghost: Node3D                # призрак детали дома
@@ -1484,7 +1485,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		if cool <= 0.0:
 			cool = 0.4
 			if ghost_ok and ghost != null:
-				if g.place_deploy(String(hit_["deploy"]), ghost.global_position, ghost.rotation.y):
+				if g.place_deploy(String(hit_["deploy"]), ghost.global_position, ghost_rot):
 					s_take_held()
 			else:
 				g.hud.message("Здесь нельзя поставить: %s" % (ghost_why.to_lower() if ghost_why != "" else "нужно ровное свободное место"), "warn")
@@ -1733,7 +1734,8 @@ func _update_ghost(show: bool, kind: String) -> void:
 			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var place := deploy_spot(kind)
 	ghost.global_position = place["pos"]
-	ghost.rotation.y = float(place["rot"])
+	ghost_rot = float(place["rot"])
+	ghost.basis = Deploy.ground_basis(game, kind, place["pos"], ghost_rot)
 	ghost_ok = bool(place["ok"])
 	ghost_why = String(place["why"])
 	var ok := ghost_ok

@@ -475,12 +475,12 @@ func join_game(ip: String) -> void:
 	net.join(ip)
 
 ## Клиент: хозяин прислал сид — генерируем тот же остров
-func client_start(sd: int) -> void:
+func client_start(sd: int, tgen: int = Terrain.GEN) -> void:
 	_menu_loading = true
 	hud.loading_lbl.text = "Генерация острова..."
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_init_game(sd)
+	_init_game(sd, {}, tgen)
 	client_world = true
 	save_slot = ""
 	save_name = ""
@@ -529,13 +529,16 @@ func restart_random() -> void:
 	hud.open_panel("menu")
 	start_game()
 
-func _init_game(sd: int, save: Dictionary = {}) -> void:
+func _init_game(sd: int, save: Dictionary = {}, tgen: int = -1) -> void:
 	# сохранение с прежнего маленького острова: остров создаётся заново, переносится только прогресс игрока
 	var legacy := {}
 	if SaveGame.legacy_world(save):
 		legacy = save
 		save = {}
 	var loading := not save.is_empty()
+	# рельеф: сохранения до 0.21 остаются на прежнем (иначе постройки повиснут в воздухе), новые миры — на новом
+	if tgen < 0:
+		tgen = int(save.get("tgen", 1)) if loading else Terrain.GEN
 	var t0 := Time.get_ticks_msec()
 	print("Старт генерации, сид %d" % sd)
 	_clear_game()
@@ -552,7 +555,8 @@ func _init_game(sd: int, save: Dictionary = {}) -> void:
 	sky = DayNight.new(game3d, settings["quality"])
 	print("Небо: %d мс" % (Time.get_ticks_msec() - t0))
 	_mon_objs = null
-	world = World.new(game3d, sd)
+	world = World.new(game3d, sd, tgen)
+	print("Рельеф версии %d" % tgen)
 	print("Мир: %d мс" % (Time.get_ticks_msec() - t0))
 	hud.map_tex = ImageTexture.create_from_image(world.map_image)
 	fx = Fx.new()
@@ -3385,7 +3389,7 @@ func _vm_shots() -> void:
 		["rock", "smash", 0.46], ["fists", "punch", 0.42], ["pistol", "", 0.0], ["shotgun", "", 0.0], ["rifle", "reload", 0.5], ["water", "", 0.0], ["medkit", "use", 0.5], ["furnace", "", 0.0],
 		["sword", "", 0.0], ["sword", "swing", 0.45], ["bow", "", 0.0], ["arrow", "", 0.0],
 		["fishing_rod", "", 0.0], ["raw_meat", "", 0.0], ["quiver", "", 0.0], ["campfire", "", 0.0],
-		["torch", "", 0.0], ["torch", "swing", 0.45], ["wristwatch", "", 0.0], ["hatchet", "", 0.0]]
+		["torch", "", 0.0], ["torch", "swing", 0.45], ["wristwatch", "", 0.0], ["hatchet", "", 0.0], ["rock", "", 0.0]]
 	var n := 11
 	for sp in specs:
 		var id: String = sp[0]
@@ -5859,6 +5863,157 @@ func _v20_shots() -> void:
 	player.position = keep
 	player.velocity = Vector3.ZERO
 	await _frames(3)
+
+## v0.21: рельеф второй версии (горный массив с гребнями и обрывами, снег на вершинах, столовые горы, скальные берега),
+## версия рельефа в сохранении; предметы ложатся по склону (и призрак тоже); новые текстуры
+func _test_v210() -> bool:
+	var errs: Array = []
+	var keep := player.position
+	var keep_climate := climate_off
+	climate_off = true
+	var T: Terrain = world.terrain
+	if T.gen != Terrain.GEN:
+		errs.append("новый мир на рельефе версии %d" % T.gen)
+	if int(SaveGame.collect(self).get("tgen", 0)) != T.gen:
+		errs.append("версия рельефа не попадает в сохранение")
+	# 1. статистика рельефа по сетке
+	var land := 0
+	var steep := 0
+	var cliff := 0
+	var mount_max := 0.0
+	var peak := Vector3.ZERO
+	var snow_cap := 0
+	var mesa := Vector3.INF
+	var mesa_s := 0.0
+	for j in range(1, Terrain.GRID, 2):
+		for i in range(1, Terrain.GRID, 2):
+			var k := j * Terrain.N + i
+			var hh: float = T.h[k]
+			if hh < 0.5:
+				continue
+			land += 1
+			var sl := 1.0 - T._grid_normal(i, j).y
+			if sl > 0.3:
+				steep += 1
+			if sl > 0.5:
+				cliff += 1
+			var x := -Terrain.WORLD_SIZE / 2.0 + i * Terrain.CELL
+			var z := -Terrain.WORLD_SIZE / 2.0 + j * Terrain.CELL
+			if int(T.dom[k]) == Terrain.B_MOUNT:
+				if hh > mount_max:
+					mount_max = hh
+					peak = Vector3(x, hh, z)
+				T.color_at(k, x, z, hh, sl)
+				if T._snow > 0.5:
+					snow_cap += 1
+			elif int(T.dom[k]) == Terrain.B_DESERT and T.wt(x, z, Terrain.B_DESERT) > 0.9 and sl > 0.35 and sl > mesa_s and world.near_monument(x, z, 30.0).is_empty():
+				mesa_s = sl
+				mesa = Vector3(x, hh, z)
+	_log("v0.21 рельеф: суша %d, круче 45° %.1f%%, обрывов %.1f%%, высшая точка гор %.1f, снежных вершин %d, обрыв в пустыне %.2f" % [land,
+		100.0 * steep / maxf(1.0, land), 100.0 * cliff / maxf(1.0, land), mount_max, snow_cap, mesa_s])
+	if mount_max < 55.0:
+		errs.append("горы низкие: %.1f" % mount_max)
+	if float(steep) / maxf(1.0, land) < 0.025:
+		errs.append("мало крутых склонов: %.1f%%" % (100.0 * steep / maxf(1.0, land)))
+	if snow_cap < 3:
+		errs.append("на вершинах нет снега")
+	# 2. радиостанция по-прежнему встаёт на высоте, монументы на ровном
+	var radio := world.monuments_of("radio")
+	if radio.is_empty() or float(radio[0]["target"]) < 8.0:
+		errs.append("радиостанция не на высоте")
+	# 3. спальник на склоне ложится по рельефу; печь — вполовину; на полу — ровно
+	var spot := Vector3.INF
+	for r in range(20, 260, 6):
+		for a in 24:
+			var x := keep.x + cos(a * TAU / 24.0) * r
+			var z := keep.z + sin(a * TAU / 24.0) * r
+			var nn := T.normal(x, z)
+			if nn.y > 0.8 and nn.y < 0.93 and T.height(x, z) > 2.0 and world.near_monument(x, z, 8.0).is_empty() \
+					and absf(T.normal(x + 1.2, z).y - nn.y) < 0.03 and absf(T.normal(x, z + 1.2).y - nn.y) < 0.03:
+				spot = Vector3(x, T.height(x, z), z)
+				break
+		if spot != Vector3.INF:
+			break
+	if spot == Vector3.INF:
+		errs.append("не нашлось склона для спальника")
+	else:
+		var nrm := T.normal(spot.x, spot.z)
+		var bag := spawn_deploy_local("sleeping_bag", spot, 0.7)
+		var up: Vector3 = (bag["node"] as Node3D).global_transform.basis.y.normalized()
+		var fur := spawn_deploy_local("furnace", spot + Vector3(3.5, 0, 0).rotated(Vector3.UP, 0.7), 0.7)
+		(fur["node"] as Node3D).position.y = T.height((fur["node"] as Node3D).position.x, (fur["node"] as Node3D).position.z)
+		var fb := Deploy.ground_basis(self, "furnace", (fur["node"] as Node3D).position, 0.7)
+		_log("  склон %.0f°: спальник наклонён на %.0f°, расхождение с рельефом %.1f°, печь %.0f°, поворот сохранён %s" % [rad_to_deg(Vector3.UP.angle_to(nrm)),
+			rad_to_deg(Vector3.UP.angle_to(up)), rad_to_deg(up.angle_to(nrm)), rad_to_deg(Vector3.UP.angle_to(fb.y)), str(absf(float(bag["rot"]) - 0.7) < 0.001)])
+		if rad_to_deg(Vector3.UP.angle_to(up)) < 8.0 or rad_to_deg(up.angle_to(nrm)) > 7.0:
+			errs.append("спальник не лёг по склону")
+		if Vector3.UP.angle_to(fb.y) > Vector3.UP.angle_to(up) * 0.8:
+			errs.append("печь наклонена как плоский предмет")
+		# призрак в руках тоже лежит по склону
+		player.position = spot + Vector3(0, 0.2, 0) - Vector3(sin(0.7), 0, cos(0.7)) * 4.5
+		player.position.y = T.height(player.position.x, player.position.z) + 0.2
+		player.velocity = Vector3.ZERO
+		player.set_physics_process(false)
+		hour = 12.0
+		await _frames(3)
+		_look_at(spot + Vector3(0, 0.3, 0))
+		await _frames(8)
+		await _shot("67_bag_slope")
+		var gb := Deploy.ground_basis(self, "sleeping_bag", spot, 0.7)
+		if gb.y.angle_to(up) > 0.01:
+			errs.append("призрак и предмет наклонены по-разному")
+		remove_deploy(bag)
+		remove_deploy(fur)
+		# на полу — ровно (над землёй)
+		var flat := Deploy.ground_basis(self, "sleeping_bag", spot + Vector3(0, 0.8, 0), 0.7)
+		if flat.y.angle_to(Vector3.UP) > 0.01:
+			errs.append("над землёй (на полу) предмет наклонился")
+		player.set_physics_process(true)
+	# 4. текстуры
+	for tn in ["snow", "crate", "military", "logwall", "sandbag", "leaves"]:
+		if not Tex.get_tex(tn).has("file"):
+			errs.append("нет текстуры " + tn)
+	# 5. виды: горный массив и пустыня
+	if mount_max > 0.0:
+		var best := Vector3.INF
+		for r in [260.0, 220.0, 180.0, 300.0]:
+			for a in 12:
+				var dv := Vector2(cos(a * TAU / 12.0), sin(a * TAU / 12.0))
+				var p := Vector2(peak.x, peak.z) + dv * r
+				var hp := world.h(p.x, p.y)
+				if hp > 3.0 and hp < 30.0:
+					best = Vector3(p.x, hp, p.y)
+					break
+			if best != Vector3.INF:
+				break
+		if best != Vector3.INF:
+			player.position = best + Vector3(0, 6.0, 0)
+			player.velocity = Vector3.ZERO
+			player.set_physics_process(false)
+			await _frames(3)
+			_look_at(peak * Vector3(1, 0.75, 1))
+			await _frames(10)
+			await _shot("68_mountains")
+			player.set_physics_process(true)
+	if mesa != Vector3.INF:
+		var dm := Vector2(mesa.x, mesa.z).normalized()
+		var p2 := Vector3(mesa.x + dm.x * 45.0, 0, mesa.z + dm.y * 45.0)
+		player.position = Vector3(p2.x, maxf(world.h(p2.x, p2.z), 0.0) + 4.0, p2.z)
+		player.velocity = Vector3.ZERO
+		player.set_physics_process(false)
+		await _frames(3)
+		_look_at(mesa)
+		await _frames(10)
+		await _shot("69_desert_mesa")
+		player.set_physics_process(true)
+	player.position = keep
+	player.velocity = Vector3.ZERO
+	climate_off = keep_climate
+	await _frames(3)
+	for e in errs:
+		_log("ОШИБКА v0.21: " + str(e))
+	_log("v0.21 проверка: %s" % ("OK" if errs.is_empty() else "FAIL"))
+	return errs.is_empty()
 
 ## v0.19: ходьба по ступенькам и склонам — без подскоков, «приземлений» и скачков камеры; крутой склон не взбежать,
 ## по нему съезжают без урона; разгон и торможение. NPC: уворот от прицела, стрельба с колена, укрытие за стеной
@@ -8770,6 +8925,12 @@ func _run_autotest() -> void:
 		_log("V20 FAIL")
 		await _frames(2)
 		get_tree().quit(21)
+		return
+	var v21_ok: bool = await _test_v210()
+	if not v21_ok:
+		_log("V21 FAIL")
+		await _frames(2)
+		get_tree().quit(22)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

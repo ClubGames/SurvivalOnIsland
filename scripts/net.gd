@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 16   # 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 17   # 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -334,7 +334,7 @@ func c_hello(nm: String, proto: int, ver: String) -> void:
 		return
 	players[id] = {"name": nm, "ready": false}
 	print("[net] %s (%d) загружает остров" % [nm, id])
-	rpc_id(id, "h_welcome", int(game.seed_v), my_name, int(game.world.uid_sig), int(game.world.harvest_sig))
+	rpc_id(id, "h_welcome", int(game.seed_v), my_name, int(game.world.uid_sig), int(game.world.harvest_sig), int(game.world.terrain.gen))
 
 @rpc("authority", "call_remote", "reliable")
 func h_reject(reason: String) -> void:
@@ -344,13 +344,13 @@ func h_reject(reason: String) -> void:
 	game.net_lost(reason)
 
 @rpc("authority", "call_remote", "reliable")
-func h_welcome(sd: int, hname: String, uid_sig: int, harvest_sig: int) -> void:
+func h_welcome(sd: int, hname: String, uid_sig: int, harvest_sig: int, tgen: int) -> void:
 	host_name = hname
 	_set_status("Генерация острова...")
-	_client_generate(sd, uid_sig, harvest_sig)
+	_client_generate(sd, uid_sig, harvest_sig, tgen)
 
-func _client_generate(sd: int, uid_sig: int, harvest_sig: int) -> void:
-	await game.client_start(sd)
+func _client_generate(sd: int, uid_sig: int, harvest_sig: int, tgen: int) -> void:
+	await game.client_start(sd, tgen)
 	if mode != "client":
 		return
 	if int(game.world.uid_sig) != uid_sig or int(game.world.harvest_sig) != harvest_sig:

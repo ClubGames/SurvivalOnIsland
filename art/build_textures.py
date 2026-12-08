@@ -37,6 +37,14 @@ SPEC = {
     "thatch": {"mean": (0.56, 0.45, 0.25), "normal": 3.0, "band": 0.14},
     "leather": {"mean": (0.43, 0.29, 0.18), "normal": 2.2, "band": 0.2},
     "cactus": {"mean": (0.33, 0.5, 0.26), "normal": 3.0, "band": 0.12},
+    # 0.21: снег для рельефа (снега, вершины гор) и замена последних процедурных: ящики, бревенчатый частокол,
+    # мешки с песком, листва. Ящики — целая грань (не бесшовная): обрезается по краю ящика
+    "snow": {"mean": (0.9, 0.92, 0.95), "normal": 1.4, "band": 0.22},
+    "crate": {"mean": (0.48, 0.34, 0.19), "normal": 2.5, "band": 0.0, "face": True},
+    "military": {"mean": (0.33, 0.34, 0.23), "normal": 2.0, "band": 0.0, "face": True},
+    "logwall": {"mean": (0.31, 0.21, 0.13), "normal": 4.0, "band": 0.1},
+    "sandbag": {"mean": (0.47, 0.42, 0.3), "normal": 3.5, "band": 0.1},
+    "leaves": {"mean": (0.27, 0.47, 0.17), "normal": 2.5, "band": 0.2},
 }
 
 
@@ -85,9 +93,15 @@ def build(name: str) -> None:
         # широкие картинки обрезаем по центру до квадрата, чтобы узор не растянулся
         m = min(im.size)
         im = im.crop(((im.width - m) // 2, (im.height - m) // 2, (im.width - m) // 2 + m, (im.height - m) // 2 + m))
+    if spec.get("face"):
+        # грань ящика на белом фоне: обрезаем по самому ящику
+        g = np.asarray(im.convert("L")).astype(np.float32)
+        ys, xs = np.where(g < 225)
+        im = im.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
     im = im.resize((SIZE, SIZE), Image.LANCZOS)
     a = np.asarray(im).astype(np.float32) / 255.0
-    a = seamless(a, spec["band"])
+    if not spec.get("face"):
+        a = seamless(a, spec["band"])
     mean = a.reshape(-1, 3).mean(axis=0)
     a = np.clip(a * (np.array(spec["mean"]) / np.maximum(mean, 1e-3)), 0.0, 1.0)
     os.makedirs(OUT, exist_ok=True)

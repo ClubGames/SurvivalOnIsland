@@ -346,6 +346,32 @@ static func model(kind: String) -> Node3D:
 			_mi(Models.box(Vector3(0.36, 0.12, 0.6)), pillow2, Vector3(-0.72, 0.54, 0), g)
 	return g
 
+## Наклон по склону (0.21): предмет, стоящий на земле, ложится по рельефу под своим основанием.
+## Считается из положения и рельефа, поэтому одинаков у хозяина и гостей и после загрузки — хранить не нужно.
+## На полу, фундаменте и площадках монументов (земля под ними ниже) — стоит ровно. Высокие вещи
+## (печь, шкаф) наклоняются вполовину, светильники и лодки — никогда
+static func ground_basis(game, kind: String, pos: Vector3, rot: float) -> Basis:
+	var b := Basis(Vector3.UP, rot)
+	if is_lamp(kind) or is_boat(kind) or game == null or game.world == null:
+		return b
+	var t: Terrain = game.world.terrain
+	if absf(pos.y - t.height(pos.x, pos.z)) > 0.15 or not Building.cell_at(game, pos, 0.75).is_empty():
+		return b
+	var sz: Vector3 = SIZES[kind]
+	var hx := maxf(sz.x * 0.5, 0.3)
+	var hz := maxf(sz.z * 0.5, 0.3)
+	var ax := b.x
+	var az := b.z
+	var sx := (t.height(pos.x + ax.x * hx, pos.z + ax.z * hx) - t.height(pos.x - ax.x * hx, pos.z - ax.z * hx)) / (2.0 * hx)
+	var sz2 := (t.height(pos.x + az.x * hz, pos.z + az.z * hz) - t.height(pos.x - az.x * hz, pos.z - az.z * hz)) / (2.0 * hz)
+	var k := 1.0 if sz.y <= 1.05 else 0.5
+	var n := (Vector3.UP - ax * sx * k - az * sz2 * k).normalized()
+	if n.y < 0.6:
+		n = n.lerp(Vector3.UP, 0.5).normalized()
+	if n.is_equal_approx(Vector3.UP):
+		return b
+	return Basis(Quaternion(Vector3.UP, n)) * b
+
 ## Создаёт постройку в мире; возвращает запись для world.interactables
 static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 	var body := StaticBody3D.new()
@@ -365,7 +391,7 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 	var m := model(kind)
 	body.add_child(m)
 	body.position = pos
-	body.rotation.y = rot
+	body.basis = ground_basis(game, kind, pos, rot)
 	body.set_meta("deploy", true)
 	game.game3d.add_child(body)
 	var d := {

@@ -72,7 +72,7 @@ var islets: Array = []
 var story_spots := {}
 var n_uid_019 := 0        # сколько объектов мира было в 0.19: объекты островков и сюжета идут после них
 
-func _init(parent: Node3D, s: int) -> void:
+func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
 	seed_v = s
 	rng.seed = s
 	seed(s)
@@ -80,7 +80,7 @@ func _init(parent: Node3D, s: int) -> void:
 	root.name = "World"
 	parent.add_child(root)
 	var t0 := Time.get_ticks_msec()
-	terrain = Terrain.new(s)
+	terrain = Terrain.new(s, tgen)
 	print("  рельеф: %d мс" % (Time.get_ticks_msec() - t0))
 	plan_monuments()
 	print("  план монументов: %d мс" % (Time.get_ticks_msec() - t0))
