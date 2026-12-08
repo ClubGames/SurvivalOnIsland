@@ -5923,8 +5923,8 @@ func _test_v210() -> bool:
 		errs.append("радиостанция не на высоте")
 	# 3. спальник на склоне ложится по рельефу; печь — вполовину; на полу — ровно
 	var spot := Vector3.INF
-	for r in range(20, 260, 6):
-		for a in 24:
+	for r: int in range(20, 260, 6):
+		for a: int in 24:
 			var x := keep.x + cos(a * TAU / 24.0) * r
 			var z := keep.z + sin(a * TAU / 24.0) * r
 			var nn := T.normal(x, z)
@@ -5976,8 +5976,8 @@ func _test_v210() -> bool:
 	# 5. виды: горный массив и пустыня
 	if mount_max > 0.0:
 		var best := Vector3.INF
-		for r in [260.0, 220.0, 180.0, 300.0]:
-			for a in 12:
+		for r: float in [260.0, 220.0, 180.0, 300.0]:
+			for a: int in 12:
 				var dv := Vector2(cos(a * TAU / 12.0), sin(a * TAU / 12.0))
 				var p := Vector2(peak.x, peak.z) + dv * r
 				var hp := world.h(p.x, p.y)
