@@ -162,6 +162,15 @@ static func flatten(g: Node3D) -> void:
 	g.add_child(one)
 	g.move_child(one, 0)
 
+## Оружие для NPC: модель собирается и сливается в один меш один раз на вид оружия, дальше — копия с общими мешами
+static var _npc_weapons := {}
+static func npc_weapon(id: String) -> Node3D:
+	if not _npc_weapons.has(id):
+		var t := weapon(id)
+		flatten(t)
+		_npc_weapons[id] = t
+	return (_npc_weapons[id] as Node3D).duplicate()
+
 ## Модель оружия/инструмента. Хват — в (0,0,0).
 ## Холодное: рукоять вдоль +Y, лезвие/боёк смотрит в -Z. Огнестрел: ствол в -Z, рукоятка под хватом.
 ## У огнестрела есть узлы "Muzzle" (дуло) и "LeftGrip" (куда кладётся левая рука).
