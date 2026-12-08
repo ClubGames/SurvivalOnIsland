@@ -7668,7 +7668,13 @@ func _test_npc_v7() -> bool:
 			elif a is Villager:
 				a.scare_t = 0.0
 		player.position = Vector3(c0.x + 2.0, world.h(c0.x + 2.0, c0.z + 3.0) + 0.5, c0.z + 3.0)
-		await _sim(40.0)
+		# по 10 с: забредшие за это время зомби и бандиты тоже убираются (иначе жители законно сидят в домах)
+		for _k in 4:
+			await _sim(10.0)
+			for a in actors.duplicate():
+				if is_instance_valid(a) and a.alive and (a is Zombie or a is Bandit) and Vector2(a.position.x - c0.x, a.position.z - c0.z).length() < 70.0:
+					damage_actor(a, 99999.0, null, Vector3.ZERO)
+			v0["alarm_until"] = -1.0
 		var hid2 := actors.filter(func(a): return a is Villager and a.alive and is_same(a.village, v0) and a.state == "hidden").size()
 		_log("утром спрятавшихся: %d" % hid2)
 		if hid > 0 and hid2 >= hid:
