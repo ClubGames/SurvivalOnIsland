@@ -3389,7 +3389,8 @@ func _vm_shots() -> void:
 		["rock", "smash", 0.46], ["fists", "punch", 0.42], ["pistol", "", 0.0], ["shotgun", "", 0.0], ["rifle", "reload", 0.5], ["water", "", 0.0], ["medkit", "use", 0.5], ["furnace", "", 0.0],
 		["sword", "", 0.0], ["sword", "swing", 0.45], ["bow", "", 0.0], ["arrow", "", 0.0],
 		["fishing_rod", "", 0.0], ["raw_meat", "", 0.0], ["quiver", "", 0.0], ["campfire", "", 0.0],
-		["torch", "", 0.0], ["torch", "swing", 0.45], ["wristwatch", "", 0.0], ["hatchet", "", 0.0], ["rock", "", 0.0]]
+		["torch", "", 0.0], ["torch", "swing", 0.45], ["wristwatch", "", 0.0], ["hatchet", "", 0.0], ["rock", "", 0.0],
+		["hammer", "", 0.0], ["stone_pickaxe", "", 0.0], ["oil_lamp", "", 0.0], ["flashlight", "", 0.0], ["bandage", "", 0.0], ["building_plan", "", 0.0]]
 	var n := 11
 	for sp in specs:
 		var id: String = sp[0]
@@ -6010,6 +6011,24 @@ func _test_v210() -> bool:
 	player.velocity = Vector3.ZERO
 	climate_off = keep_climate
 	await _frames(3)
+	# 0.21.1: модели в руках подробные, у NPC сливаются в один меш, а узлы-маркеры остаются
+	for wid: String in ["hammer", "club", "machete", "sword", "bow", "stone_hatchet", "hatchet", "stone_pickaxe", "pickaxe", "pistol", "shotgun", "rifle", "torch", "oil_lamp", "flashlight"]:
+		var wm := Models.weapon(wid)
+		var parts := wm.find_children("*", "MeshInstance3D", true, false).size()
+		if parts < 8:
+			errs.append("у «%s» мало деталей в руке: %d" % [wid, parts])
+		Models.flatten(wm)
+		var left := 0
+		for c in wm.get_children():
+			if c is MeshInstance3D:
+				left += 1
+		if left > 3:
+			errs.append("«%s» у NPC не слился в один меш: %d" % [wid, left])
+		if Items.WEAPONS.has(wid) and not bool(Items.WEAPONS[wid].get("melee", true)) and wm.get_node_or_null("Muzzle") == null:
+			errs.append("у «%s» после слияния пропало дуло" % wid)
+		if wid in ["torch", "oil_lamp"] and (wm.get_node_or_null("Flame") == null or wm.get_node_or_null("Light") == null):
+			errs.append("у «%s» после слияния пропали огонь или свет" % wid)
+		wm.free()
 	for e in errs:
 		_log("ОШИБКА v0.21: " + str(e))
 	_log("v0.21 проверка: %s" % ("OK" if errs.is_empty() else "FAIL"))

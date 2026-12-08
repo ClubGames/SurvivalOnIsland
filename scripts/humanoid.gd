@@ -133,6 +133,8 @@ func set_weapon(weapon_id: String) -> void:
 	if weapon_id == "":
 		return
 	weapon = Models.weapon(weapon_id)
+	# 0.21.1: модели в руках стали подробнее — у NPC их детали сливаются в один меш
+	Models.flatten(weapon)
 	weapon.position = Vector3(0, -0.62, 0.05)
 	weapon.rotation.x = PI / 2.0 if Models.is_upright(weapon_id) else -PI / 2.0
 	arm_r.add_child(weapon)
