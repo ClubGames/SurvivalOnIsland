@@ -170,9 +170,8 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 	var wood := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
 	var light_wood := Tex.mat("planks", Color(0.95, 0.76, 0.54), false, 3.0)
 	var dark_wood := Tex.mat("bark", Color(0.62, 0.47, 0.34), false, 3.0)
-	var metal := Tex.mat("metal", Color(0.72, 0.74, 0.77), false, 2.5, {"metallic": 0.35, "roughness": 0.45})
-	var iron := Tex.mat("metal", Color(0.52, 0.54, 0.58), false, 3.0, {"metallic": 0.45, "roughness": 0.4})
-	var steel := Tex.color_mat(Color(0.86, 0.88, 0.9), {"metallic": 0.4, "roughness": 0.3})
+	var iron := Tex.mat("metal", Color(0.52, 0.53, 0.55), false, 3.0, {"metallic": 0.25, "roughness": 0.45})
+	var steel := Tex.color_mat(Color(0.88, 0.88, 0.86), {"metallic": 0.15, "roughness": 0.35})
 	var dark := Tex.color_mat(Color(0.2, 0.2, 0.21), {"roughness": 0.5, "metallic": 0.3})
 	var rust := Tex.mat("rust", Color.WHITE, false, 2.5, {"metallic": 0.3, "roughness": 0.7})
 	var stone := Tex.mat("rock", Color(0.8, 0.78, 0.74), false, 4.0)
@@ -180,6 +179,9 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 	var wrap := Tex.mat("cloth", Color(0.33, 0.25, 0.19), false, 4.0)
 	var leather := Tex.mat("leather", Color.WHITE, false, 4.0, {"roughness": 0.75})
 	var brass := Tex.color_mat(Color(0.8, 0.62, 0.3), {"metallic": 0.8, "roughness": 0.35})
+	# лезвия — без текстуры и почти без металлического блеска, иначе отражают небо и выглядят синими
+	var blade_m := Tex.color_mat(Color(0.6, 0.6, 0.58), {"metallic": 0.15, "roughness": 0.5})
+	var dark_blade := Tex.color_mat(Color(0.36, 0.37, 0.39), {"metallic": 0.15, "roughness": 0.45})
 	var r90 := Vector3(PI / 2.0, 0, 0)
 	match id:
 		"rock":
@@ -278,7 +280,7 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 				Vector2(-0.05, 0.565), Vector2(-0.074, 0.53), Vector2(-0.072, 0.43), Vector2(-0.058, 0.26), Vector2(-0.038, 0.11), Vector2(-0.024, 0.095)])
 			var blade := MeshInstance3D.new()
 			blade.mesh = slab(bp, 0.007, 0.016, 0.085, 0.22)
-			blade.material_override = metal
+			blade.material_override = blade_m
 			g.add_child(blade)
 			var rp := PackedVector2Array([Vector2(0.012, 0.16), Vector2(0.013, 0.3), Vector2(-0.01, 0.34), Vector2(-0.03, 0.27), Vector2(-0.02, 0.18)])
 			var rpatch := MeshInstance3D.new()
@@ -304,7 +306,7 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 			var sp := PackedVector2Array([Vector2(0.03, 0.11), Vector2(0.027, 0.6), Vector2(0.0, 0.76), Vector2(-0.027, 0.6), Vector2(-0.03, 0.11)])
 			var sblade := MeshInstance3D.new()
 			sblade.mesh = slab(sp, 0.01, 0.0, 0.03, 0.3)
-			sblade.material_override = iron
+			sblade.material_override = dark_blade
 			g.add_child(sblade)
 			var fp := PackedVector2Array([Vector2(0.0065, 0.13), Vector2(0.005, 0.55), Vector2(0.0, 0.59), Vector2(-0.005, 0.55), Vector2(-0.0065, 0.13)])
 			var fuller := MeshInstance3D.new()
@@ -364,7 +366,7 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 				Vector2(-0.135, top + 0.06), Vector2(-0.142, top - 0.01), Vector2(-0.125, top - 0.07), Vector2(-0.1, top - 0.08), Vector2(-0.04, top - 0.05)])
 			var head := MeshInstance3D.new()
 			head.mesh = slab(hp, 0.04 if is_stone else 0.03, 0.03, 0.17, 0.25)
-			head.material_override = stone if is_stone else iron
+			head.material_override = stone if is_stone else blade_m
 			g.add_child(head)
 			if not is_stone:
 				# светлая заточенная кромка
@@ -385,7 +387,7 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 			_seg(g, dark_wood, Vector3(0, -0.1, 0), Vector3(0, 0.27, 0.006), 0.024, 0.021, 8)
 			_seg(g, dark_wood, Vector3(0, 0.27, 0.006), Vector3(0, 0.55, 0), 0.021, 0.022, 8)
 			_wrap(g, leather if not is_stone else rope, -0.085, 0.06, 0.026, 6)
-			var hm: Material = stone if is_stone else iron
+			var hm: Material = stone if is_stone else blade_m
 			var tipm: Material = stone if is_stone else steel
 			for s: float in [-1.0, 1.0]:
 				var a := Vector3(0, pt, 0)
@@ -452,9 +454,11 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 			for zz: float in [-0.2, -0.24, -0.28, -0.32]:
 				_mi(box(Vector3(0.052, 0.003, 0.012)), dark_wood, Vector3(0, 0.017, zz), Vector3.ZERO, g)
 			# шейка, приклад, затыльник
-			_mi(box(Vector3(0.038, 0.08, 0.07)), wood, Vector3(0, 0.012, 0.055), Vector3(-0.35, 0, 0), g)
-			_mi(box(Vector3(0.044, 0.09, 0.27)), wood, Vector3(0, -0.012, 0.21), Vector3(-0.1, 0, 0), g)
-			_mi(box(Vector3(0.046, 0.1, 0.014)), Tex.color_mat(Color(0.12, 0.1, 0.09), {"roughness": 0.8}), Vector3(0, -0.026, 0.348), Vector3(-0.1, 0, 0), g)
+			var sgs := MeshInstance3D.new()
+			sgs.mesh = slab(PackedVector2Array([Vector2(-0.01, 0.05), Vector2(0.1, 0.036), Vector2(0.345, 0.032), Vector2(0.355, -0.086), Vector2(0.3, -0.086), Vector2(0.1, -0.026), Vector2(0.02, -0.032), Vector2(-0.01, 0.0)]), 0.044, 0.0, 1.0, 1.0, 2.0)
+			sgs.material_override = wood
+			g.add_child(sgs)
+			_mi(box(Vector3(0.046, 0.122, 0.012)), Tex.color_mat(Color(0.12, 0.1, 0.09), {"roughness": 0.8}), Vector3(0, -0.027, 0.356), Vector3(-0.04, 0, 0), g)
 			# скоба и спуск
 			_mi(box(Vector3(0.007, 0.006, 0.07)), iron, Vector3(0, -0.006, -0.03), Vector3.ZERO, g)
 			_mi(box(Vector3(0.007, 0.03, 0.006)), iron, Vector3(0, 0.008, -0.066), Vector3.ZERO, g)
@@ -485,9 +489,11 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 			_mi(cyl(0.02, 0.02, 0.002, 10), Tex.color_mat(Color(0.3, 0.55, 0.75), {"metallic": 0.9, "roughness": 0.05}), Vector3(0, 0.135, -0.196), r90, g)
 			for z in [-0.1, 0.0]:
 				_mi(box(Vector3(0.014, 0.03, 0.014)), dark, Vector3(0, 0.11, z), Vector3.ZERO, g)
-			_mi(box(Vector3(0.04, 0.09, 0.06)), wood, Vector3(0, 0.0, 0.06), Vector3(-0.35, 0, 0), g)
-			_mi(box(Vector3(0.046, 0.095, 0.27)), wood, Vector3(0, 0.0, 0.24), Vector3(-0.08, 0, 0), g)
-			_mi(box(Vector3(0.048, 0.104, 0.014)), Tex.color_mat(Color(0.12, 0.1, 0.09), {"roughness": 0.8}), Vector3(0, -0.012, 0.378), Vector3(-0.08, 0, 0), g)
+			var rfs := MeshInstance3D.new()
+			rfs.mesh = slab(PackedVector2Array([Vector2(0.0, 0.06), Vector2(0.13, 0.046), Vector2(0.375, 0.046), Vector2(0.385, -0.072), Vector2(0.33, -0.072), Vector2(0.13, -0.02), Vector2(0.075, -0.05), Vector2(0.035, -0.05), Vector2(0.03, 0.0), Vector2(0.0, 0.02)]), 0.046, 0.0, 1.0, 1.0, 2.0)
+			rfs.material_override = wood
+			g.add_child(rfs)
+			_mi(box(Vector3(0.048, 0.12, 0.012)), Tex.color_mat(Color(0.12, 0.1, 0.09), {"roughness": 0.8}), Vector3(0, -0.013, 0.386), Vector3(-0.04, 0, 0), g)
 			_mi(box(Vector3(0.008, 0.008, 0.06)), dark, Vector3(0, 0.012, -0.02), Vector3.ZERO, g)
 			_mi(box(Vector3(0.007, 0.006, 0.07)), iron, Vector3(0, -0.006, -0.03), Vector3.ZERO, g)
 			# ремень: от антабки под стволом к прикладу, провисает
