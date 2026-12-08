@@ -6212,10 +6212,11 @@ func _test_v190(errs: Array) -> void:
 	b.alert_t = 60.0
 	player.weapon = "rifle"
 	player.ads_k = 1.0
+	b.dodge_cd = 0.0
 	var dodged_at := Vector3.INF
 	var shift := 0.0
 	var k := 0
-	for i in 100:
+	for i in 200:
 		_look_at(b.chest_pos())
 		var dg := b.dodges
 		b.tick(0.05, 0.05 * Engine.physics_ticks_per_second)

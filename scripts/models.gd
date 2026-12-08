@@ -162,14 +162,21 @@ static func flatten(g: Node3D) -> void:
 	g.add_child(one)
 	g.move_child(one, 0)
 
-## Оружие для NPC: модель собирается и сливается в один меш один раз на вид оружия, дальше — копия с общими мешами
+## Оружие для NPC: модель собирается и сливается в один меш один раз на вид оружия, дальше — экземпляры с общими мешами.
+## Кэш — PackedScene (ресурс), а не узлы: узлы в статических переменных роняют игру при выходе
 static var _npc_weapons := {}
 static func npc_weapon(id: String) -> Node3D:
 	if not _npc_weapons.has(id):
 		var t := weapon(id)
 		flatten(t)
-		_npc_weapons[id] = t
-	return (_npc_weapons[id] as Node3D).duplicate()
+		for c in t.find_children("*", "", true, false):
+			c.owner = t
+		var ps := PackedScene.new()
+		if ps.pack(t) != OK:
+			return t
+		t.free()
+		_npc_weapons[id] = ps
+	return (_npc_weapons[id] as PackedScene).instantiate() as Node3D
 
 ## Модель оружия/инструмента. Хват — в (0,0,0).
 ## Холодное: рукоять вдоль +Y, лезвие/боёк смотрит в -Z. Огнестрел: ствол в -Z, рукоятка под хватом.
