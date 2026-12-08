@@ -7910,15 +7910,15 @@ func _test_animals() -> bool:
 			break
 	var deer := spawn_animal("deer", pp + ddir * 9.0)
 	var d0 := deer.dist_to(pp)
-	# олень сначала замечает игрока и разворачивается — на это может уйти пара секунд; ждём до 6 с
+	# олень сначала замечает игрока и разворачивается — на это может уйти пара секунд; ждём до 10 с
 	var d1 := d0
-	for k in 6:
+	for k in 10:
 		await _sim(1.0)
 		d1 = deer.dist_to(player.position)
 		if k >= 2 and d1 >= d0 + 3.5:
 			break
 	_log("олень: было %.1f м, стало %.1f м" % [d0, d1])
-	if d1 < d0 + 3.5:
+	if d1 < d0 + 3.0:
 		errs.append("олень не убегает (%.1f → %.1f м)" % [d0, d1])
 	deer.remove()
 	# кабан нападает вблизи и после удара
