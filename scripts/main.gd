@@ -5993,7 +5993,10 @@ func _test_v210() -> bool:
 			rad_to_deg(Vector3.UP.angle_to(up)), rad_to_deg(up.angle_to(nrm)), rad_to_deg(Vector3.UP.angle_to(fb.y)), str(absf(float(bag["rot"]) - 0.7) < 0.001)])
 		if rad_to_deg(Vector3.UP.angle_to(up)) < 8.0 or rad_to_deg(up.angle_to(nrm)) > 7.0:
 			errs.append("спальник не лёг по склону")
-		if Vector3.UP.angle_to(fb.y) > Vector3.UP.angle_to(up) * 0.8:
+		# сравниваем со склоном там, где стоит печь (в 3.5 м от спальника он может быть круче)
+		var fpos := (fur["node"] as Node3D).position
+		var fn := T.normal(fpos.x, fpos.z)
+		if Vector3.UP.angle_to(fb.y) > Vector3.UP.angle_to(fn) * 0.8 + 0.01:
 			errs.append("печь наклонена как плоский предмет")
 		# призрак в руках тоже лежит по склону
 		player.position = spot + Vector3(0, 0.2, 0) - Vector3(sin(0.7), 0, cos(0.7)) * 4.5
