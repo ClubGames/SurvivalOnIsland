@@ -7987,7 +7987,16 @@ func _test_animals() -> bool:
 		player.position = (fire["base"] as Vector3) + Vector3(1.6, 0.3, 0)
 		player.velocity = Vector3.ZERO
 		player.hp = 100000.0
-		var pack := spawn_wolf_pack(player.position + Vector3(13, 0, 3), 3)
+		# стая — там, откуда видно игрока (на изрезанном рельефе 0.21 за гребнем её не видно)
+		var wspot := player.position + Vector3(13, 0, 3)
+		for wi in 16:
+			var wa := float(wi) * TAU / 16.0 + 0.23
+			var wq := player.position + Vector3(cos(wa), 0, sin(wa)) * 13.3
+			wq.y = world.h(wq.x, wq.z)
+			if wq.y > 0.3 and absf(wq.y - player.position.y) < 3.0 and line_of_sight(wq + Vector3(0, 0.9, 0), player.eye_pos()):
+				wspot = wq
+				break
+		var pack := spawn_wolf_pack(wspot, 3)
 		await _sim(4.0)
 		var closest := INF
 		for w in pack:
