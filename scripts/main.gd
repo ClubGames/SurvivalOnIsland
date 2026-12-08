@@ -6670,7 +6670,20 @@ func _test_v16() -> bool:
 		damage_actor(comp, 50.0, player, Vector3.ZERO)
 		if comp.hp != hp0:
 			errs.append("игрок ранит своего стражника")
-		comp.position = far + Vector3(18, 0.3, 0)
+		# сторона, где между стражником и игроком ровная суша и прямая видимость (иначе он обходит препятствие и «уходит»)
+		var gdir := Vector3(1, 0, 0)
+		var pe := player.position + Vector3(0, 0.8, 0)
+		for dv: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(0.7, 0, 0.7), Vector3(-0.7, 0, -0.7), Vector3(0.7, 0, -0.7), Vector3(-0.7, 0, 0.7)]:
+			var ok_g := true
+			for r: float in [6.0, 12.0, 18.0]:
+				var q: Vector3 = player.position + dv * r
+				if world.h(q.x, q.z) < 1.0 or absf(world.h(q.x, q.z) - player.position.y) > 3.0:
+					ok_g = false
+			var g18: Vector3 = player.position + dv * 18.0
+			if ok_g and line_of_sight(pe, Vector3(g18.x, world.h(g18.x, g18.z) + 0.8, g18.z)):
+				gdir = dv
+				break
+		comp.position = player.position + gdir * 18.0
 		comp.position.y = world.h(comp.position.x, comp.position.z) + 0.1
 		comp.target = null
 		comp.alert_t = 0.0
