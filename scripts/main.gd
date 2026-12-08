@@ -3389,8 +3389,7 @@ func _vm_shots() -> void:
 		["rock", "smash", 0.46], ["fists", "punch", 0.42], ["pistol", "", 0.0], ["shotgun", "", 0.0], ["rifle", "reload", 0.5], ["water", "", 0.0], ["medkit", "use", 0.5], ["furnace", "", 0.0],
 		["sword", "", 0.0], ["sword", "swing", 0.45], ["bow", "", 0.0], ["arrow", "", 0.0],
 		["fishing_rod", "", 0.0], ["raw_meat", "", 0.0], ["quiver", "", 0.0], ["campfire", "", 0.0],
-		["torch", "", 0.0], ["torch", "swing", 0.45], ["wristwatch", "", 0.0], ["hatchet", "", 0.0], ["rock", "", 0.0],
-		["hammer", "", 0.0], ["stone_pickaxe", "", 0.0], ["oil_lamp", "", 0.0], ["flashlight", "", 0.0], ["bandage", "", 0.0], ["building_plan", "", 0.0]]
+		["torch", "", 0.0], ["torch", "swing", 0.45], ["wristwatch", "", 0.0], ["hatchet", "", 0.0], ["rock", "", 0.0], ["bandage", "", 0.0]]
 	var n := 11
 	for sp in specs:
 		var id: String = sp[0]
@@ -3412,7 +3411,50 @@ func _vm_shots() -> void:
 		player.vm.anim = ""
 		player.reloading = 0.0
 		n += 1
+	# 0.21.1: витрина моделей в руках — целиком и сбоку (в руке от первого лица видна только рукоять)
+	await _gallery_shot("37_held_melee", ["hammer", "club", "machete", "sword", "stone_hatchet", "hatchet", "stone_pickaxe", "pickaxe"], false)
+	await _gallery_shot("38_held_guns", ["pistol", "shotgun", "rifle", "bow"], true)
+	await _gallery_shot("39_held_light", ["torch", "oil_lamp", "flashlight", "rock", "fishing_rod"], true)
+	await _gallery_shot("40_held_items", ["water", "medkit", "bandage", "wristwatch", "building_plan"], false)
 	player.hp = 100.0
+
+## Витрина: модели в ряд перед камерой, повёрнуты боком. merged — слить детали, как у NPC (проверка Models.flatten)
+func _gallery_shot(name: String, ids: Array, merged: bool) -> void:
+	var cam: Camera3D = player.camera
+	var row := Node3D.new()
+	cam.add_child(row)
+	player.vm.visible = false
+	var guns := name.ends_with("guns")
+	var d := 1.25 if guns else 1.0
+	for i in ids.size():
+		var id: String = ids[i]
+		var m: Node3D
+		if Items.WEAPONS.has(id) or id == "torch":
+			m = Models.weapon(id)
+			if merged:
+				Models.flatten(m)
+		else:
+			m = Models.held_item(id)
+			m.scale = Vector3.ONE * 2.5
+		row.add_child(m)
+		if guns:
+			# огнестрел — столбиком, стволом влево
+			m.position = Vector3(0.1 if id != "bow" else -0.6, 0.36 - i * 0.3, -d)
+			m.rotation = Vector3(0, PI / 2.0 - 0.3, 0) if id != "bow" else Vector3(0, PI / 2.0 - 0.3, 0)
+		else:
+			var span := 2.1 if ids.size() > 5 else 1.6
+			var x := -span * 0.5 + span * (float(i) + 0.5) / float(ids.size())
+			var low := id in ["oil_lamp"]
+			m.position = Vector3(x, 0.1 if low else (-0.3 if Items.WEAPONS.has(id) or id == "torch" else -0.15), -d)
+			m.rotation = Vector3(0, PI / 2.0 - 0.45, 0) if Items.WEAPONS.has(id) or id == "torch" else Vector3(0.25, 0.4, 0)
+			if id == "fishing_rod":
+				m.scale = Vector3.ONE * 0.6
+				m.position.y = -0.45
+	await _frames(4)
+	await _shot(name, 800)
+	row.queue_free()
+	player.vm.visible = true
+	await _frames(1)
 
 ## v0.9: факел и часы, звуки из файлов, дуло там, где его видно, осада, стены не пропускают удары и подбор
 func _test_v9() -> bool:
