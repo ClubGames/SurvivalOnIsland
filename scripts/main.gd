@@ -6066,7 +6066,7 @@ func _test_v210() -> bool:
 			if c is MeshInstance3D and (c as MeshInstance3D).mesh != null:
 				var mm: Mesh = (c as MeshInstance3D).mesh
 				for si in mm.get_surface_count():
-					verts0 += mm.surface_get_array_len(si)
+					verts0 += (mm.surface_get_arrays(si)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 		Models.flatten(wm)
 		var left := 0
 		var verts1 := 0
@@ -6075,7 +6075,7 @@ func _test_v210() -> bool:
 				left += 1
 				var mm2: Mesh = (c as MeshInstance3D).mesh
 				for si in mm2.get_surface_count():
-					verts1 += mm2.surface_get_array_len(si)
+					verts1 += (mm2.surface_get_arrays(si)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 		if verts1 < verts0:
 			errs.append("«%s»: при слиянии потерялись детали (вершин %d → %d)" % [wid, verts0, verts1])
 		if left > 3:
