@@ -127,6 +127,8 @@ static func slab(poly: PackedVector2Array, thick: float, spine_u: float = 0.0, s
 		var l := e.length() * uv_k
 		_tri(st, p0, p1, p2, Vector2(0, 0), Vector2(l, 0), Vector2(l, 0.05), out)
 		_tri(st, p0, p2, p3, Vector2(0, 0), Vector2(l, 0.05), Vector2(0, 0.05), out)
+	# с индексами: Models.merge (SurfaceTool.append_from) теряет неиндексированные меши, если в той же поверхности уже есть индексированные
+	st.index()
 	st.generate_tangents()
 	return st.commit()
 
@@ -180,7 +182,7 @@ static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 	var leather := Tex.mat("leather", Color.WHITE, false, 4.0, {"roughness": 0.75})
 	var brass := Tex.color_mat(Color(0.8, 0.62, 0.3), {"metallic": 0.8, "roughness": 0.35})
 	# лезвия — без текстуры и почти без металлического блеска, иначе отражают небо и выглядят синими
-	var blade_m := Tex.color_mat(Color(0.6, 0.6, 0.58), {"metallic": 0.15, "roughness": 0.5})
+	var blade_m := Tex.color_mat(Color(0.5, 0.5, 0.49), {"metallic": 0.15, "roughness": 0.5})
 	var dark_blade := Tex.color_mat(Color(0.36, 0.37, 0.39), {"metallic": 0.15, "roughness": 0.45})
 	var r90 := Vector3(PI / 2.0, 0, 0)
 	match id:

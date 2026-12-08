@@ -6061,11 +6061,23 @@ func _test_v210() -> bool:
 		var parts := wm.find_children("*", "MeshInstance3D", true, false).size()
 		if parts < 8:
 			errs.append("у «%s» мало деталей в руке: %d" % [wid, parts])
+		var verts0 := 0
+		for c in wm.get_children():
+			if c is MeshInstance3D and (c as MeshInstance3D).mesh != null:
+				var mm: Mesh = (c as MeshInstance3D).mesh
+				for si in mm.get_surface_count():
+					verts0 += mm.surface_get_array_len(si)
 		Models.flatten(wm)
 		var left := 0
+		var verts1 := 0
 		for c in wm.get_children():
 			if c is MeshInstance3D:
 				left += 1
+				var mm2: Mesh = (c as MeshInstance3D).mesh
+				for si in mm2.get_surface_count():
+					verts1 += mm2.surface_get_array_len(si)
+		if verts1 < verts0:
+			errs.append("«%s»: при слиянии потерялись детали (вершин %d → %d)" % [wid, verts0, verts1])
 		if left > 3:
 			errs.append("«%s» у NPC не слился в один меш: %d" % [wid, left])
 		if Items.WEAPONS.has(wid) and not bool(Items.WEAPONS[wid].get("melee", true)) and wm.get_node_or_null("Muzzle") == null:
