@@ -6676,8 +6676,8 @@ func _test_v16() -> bool:
 		for dv: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(0.7, 0, 0.7), Vector3(-0.7, 0, -0.7), Vector3(0.7, 0, -0.7), Vector3(-0.7, 0, 0.7)]:
 			var ok_g := true
 			for r: float in [6.0, 12.0, 18.0]:
-				var q: Vector3 = player.position + dv * r
-				if world.h(q.x, q.z) < 1.0 or absf(world.h(q.x, q.z) - player.position.y) > 3.0:
+				var gq: Vector3 = player.position + dv * r
+				if world.h(gq.x, gq.z) < 1.0 or absf(world.h(gq.x, gq.z) - player.position.y) > 3.0:
 					ok_g = false
 			var g18: Vector3 = player.position + dv * 18.0
 			if ok_g and line_of_sight(pe, Vector3(g18.x, world.h(g18.x, g18.z) + 0.8, g18.z)):
