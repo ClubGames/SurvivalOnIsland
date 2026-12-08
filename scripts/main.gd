@@ -6684,19 +6684,39 @@ func _test_v16() -> bool:
 		damage_actor(comp, 50.0, player, Vector3.ZERO)
 		if comp.hp != hp0:
 			errs.append("игрок ранит своего стражника")
-		# сторона, где между стражником и игроком ровная суша и прямая видимость (иначе он обходит препятствие и «уходит»)
-		var gdir := Vector3(1, 0, 0)
-		var pe := player.position + Vector3(0, 0.8, 0)
-		for dv: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(0.7, 0, 0.7), Vector3(-0.7, 0, -0.7), Vector3(0.7, 0, -0.7), Vector3(-0.7, 0, 0.7)]:
-			var ok_g := true
-			for r: float in [6.0, 12.0, 18.0]:
-				var gq: Vector3 = player.position + dv * r
-				if world.h(gq.x, gq.z) < 1.0 or absf(world.h(gq.x, gq.z) - player.position.y) > 3.0:
-					ok_g = false
-			var g18: Vector3 = player.position + dv * 18.0
-			if ok_g and line_of_sight(pe, Vector3(g18.x, world.h(g18.x, g18.z) + 0.8, g18.z)):
-				gdir = dv
+		# ровное открытое место: между стражником и игроком суша и прямая видимость (иначе он обходит препятствие и «уходит»).
+		# Ищем точку вокруг деревни и переносим туда игрока
+		var gdir := Vector3.ZERO
+		var gc := player.position
+		for ring: float in [0.0, 30.0, 60.0, 90.0]:
+			for ai2 in (1 if ring == 0.0 else 8):
+				var ang := float(ai2) * TAU / 8.0
+				var gc0 := player.position + Vector3(cos(ang), 0, sin(ang)) * ring
+				var ghc := world.h(gc0.x, gc0.z)
+				if ghc < 1.5:
+					continue
+				var gpe := Vector3(gc0.x, ghc + 0.8, gc0.z)
+				for dv: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(0.7, 0, 0.7), Vector3(-0.7, 0, -0.7), Vector3(0.7, 0, -0.7), Vector3(-0.7, 0, 0.7)]:
+					var ok_g := true
+					for r: float in [3.0, 6.0, 9.0, 12.0, 15.0, 18.0]:
+						var gq: Vector3 = gc0 + dv * r
+						if world.h(gq.x, gq.z) < 1.0 or absf(world.h(gq.x, gq.z) - ghc) > 2.5:
+							ok_g = false
+					var g18: Vector3 = gc0 + dv * 18.0
+					if ok_g and line_of_sight(gpe, Vector3(g18.x, world.h(g18.x, g18.z) + 0.8, g18.z)) and line_of_sight(gpe + Vector3(0, -0.5, 0), Vector3(g18.x, world.h(g18.x, g18.z) + 0.3, g18.z)):
+						gdir = dv
+						gc = Vector3(gc0.x, ghc, gc0.z)
+						break
+				if gdir != Vector3.ZERO:
+					break
+			if gdir != Vector3.ZERO:
 				break
+		if gdir == Vector3.ZERO:
+			gdir = Vector3(1, 0, 0)
+		player.position = gc + Vector3(0, 0.3, 0)
+		player.velocity = Vector3.ZERO
+		await _sim(0.2)
+		_log("  стражник: проверка на месте %s, сторона %s" % [str(gc), str(gdir)])
 		comp.position = player.position + gdir * 18.0
 		comp.position.y = world.h(comp.position.x, comp.position.z) + 0.1
 		comp.target = null
