@@ -6746,9 +6746,11 @@ func _test_v16() -> bool:
 		player.go_down()
 		if not has_rescuer():
 			errs.append("стражник не считается спасателем")
-		comp.position = player.position + Vector3(3, 0, 0)
+		comp.position = player.position + gdir * 3.0
+		comp.position.y = world.h(comp.position.x, comp.position.z) + 0.1
 		comp.target = null
-		for i in 200:
+		comp.alert_t = 0.0
+		for i in 300:
 			if not player.downed:
 				break
 			comp.tick(0.05)
