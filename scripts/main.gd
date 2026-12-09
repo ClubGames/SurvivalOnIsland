@@ -6124,6 +6124,8 @@ func _test_v220() -> bool:
 			"flax_fiber", "heal_berry", "sweet_corn", "baked_potato", "grilled_corn", "baked_pumpkin", "veg_stew", "pumpkin_soup", "corn_bread", "berry_mors"]:
 		if not Items.ITEMS.has(fid):
 			errs.append("нет предмета %s" % fid)
+		elif not Icons.has(fid):
+			errs.append("нет иконки %s" % fid)
 	for c in Farm.CROPS:
 		var sid := String(Farm.CROPS[c]["seed"])
 		if not Items.ITEMS.has(sid) or Farm.crop_of_seed(sid) != c:
