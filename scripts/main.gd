@@ -7359,7 +7359,11 @@ func _test_v16() -> bool:
 			damage_actor(zt, 99999.0, null, Vector3.ZERO)
 		if not zok:
 			actors = actors.filter(func(x): return is_instance_valid(x))
-		# раненый хозяин
+		# раненый хозяин; забредшие враги рядом отвлекают стражника в бой (живой мир) — убираем их, проверяем именно подъём
+		for a in actors:
+			if is_instance_valid(a) and a != comp and not a.removed and a.alive and String(a.faction) in ["zombie", "bandit", "animal"] and a.dist_to(player.position) < 60.0:
+				a.remove()
+		actors = actors.filter(func(x): return is_instance_valid(x) and not x.removed)
 		player.hp = 100.0
 		player.go_down()
 		if not has_rescuer():
@@ -7377,7 +7381,8 @@ func _test_v16() -> bool:
 			comp.tick(0.05)
 			await get_tree().physics_frame
 		if player.downed:
-			errs.append("стражник не поднял раненого хозяина")
+			errs.append("стражник не поднял раненого хозяина (до него %.1f м, по высоте %.1f, цель %s, подъём %.1f с)" % [comp.dist_to(player.position), comp.position.y - player.position.y,
+				str(comp.target.kind) if Actor.ok(comp.target) else "нет", float(comp.revive_t)])
 			player.get_up(Player.DOWN_HP, "")
 		player.hp = 100000.0
 		player.downs = 0
