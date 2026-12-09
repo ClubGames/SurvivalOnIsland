@@ -122,8 +122,9 @@ func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
 	n_uid_019 = interactables.size()
 	scatter_islets()
 	# 0.23: новые ящики монументов — тоже в конце (старым сохранениям номера прежних объектов не сбиваются)
-	for f in late_spawns:
-		(f as Callable).call()
+	for ls in late_spawns:
+		var lsa: Array = ls
+		lsa[0].crate_at(lsa[1], lsa[2], lsa[3])
 	late_spawns.clear()
 	for i in range(n_uid_019, interactables.size()):
 		interactables[i]["uid"] = i

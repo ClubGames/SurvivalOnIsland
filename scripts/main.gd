@@ -6435,7 +6435,39 @@ func _v230_walk(m: Dictionary, a: Vector3, b: Vector3, limit: float = 8.0) -> bo
 	await _v190_walk(wa, atan2(-dir.x, -dir.z), limit, reached)
 	var ok: bool = (player.position - wb).dot(dir) > -0.4
 	_log("  проход %s: %s, осталось %.1f м" % [String(m.get("name", m["type"])), "OK" if ok else "НЕТ", maxf(0.0, -(player.position - wb).dot(dir))])
+	_v230_last = ""
+	if not ok:
+		# что мешает: коллизии капсулы игрока чуть впереди (координаты монумента)
+		var inv := func(wp: Vector3) -> Vector3: return (wp - Vector3(float(m["x"]), float(m["baseY"]), float(m["z"]))).rotated(Vector3.UP, -float(m["rot"]))
+		var lp: Vector3 = inv.call(player.position)
+		_v230_last = " [стоп в (%.2f, %.2f, %.2f), осталось %.1f м" % [lp.x, lp.y, lp.z, -(player.position - wb).dot(dir)]
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.35
+		cap.height = 1.8
+		var cq := PhysicsShapeQueryParameters3D.new()
+		cq.shape = cap
+		cq.collision_mask = 1
+		cq.transform = Transform3D(Basis.IDENTITY, player.position + dir * 0.25 + Vector3(0, 0.95, 0))
+		var hits := game3d.get_world_3d().direct_space_state.intersect_shape(cq, 6)
+		for hh in hits:
+			var co: Object = hh.get("collider")
+			var desc := str(co.get_class()) if co != null else "?"
+			if co is CollisionObject3D:
+				var owner_id: int = (co as CollisionObject3D).shape_find_owner(int(hh.get("shape", 0)))
+				var sn := (co as CollisionObject3D).shape_owner_get_owner(owner_id)
+				if sn is CollisionShape3D:
+					var cs3 := sn as CollisionShape3D
+					var sz := ""
+					if cs3.shape is BoxShape3D:
+						sz = " box %s" % str((cs3.shape as BoxShape3D).size)
+					elif cs3.shape is CylinderShape3D:
+						sz = " cyl r%.2f h%.2f" % [(cs3.shape as CylinderShape3D).radius, (cs3.shape as CylinderShape3D).height]
+					var cl: Vector3 = inv.call(cs3.global_position)
+					desc += " %s @(%.2f, %.2f, %.2f)%s" % [(co as Node).name, cl.x, cl.y, cl.z, sz]
+			_v230_last += "; " + desc
+		_v230_last += "]"
 	return ok
+var _v230_last := ""
 
 ## v0.23: проёмы монументов (игрок проходит в полный рост), новые помещения — колокольня, усадьба, штаб, салон самолёта;
 ## новые ящики идут после старых номеров объектов мира
@@ -6455,29 +6487,29 @@ func _test_v230() -> bool:
 		if tp == "ruins":
 			var w_ok1: bool = await _v230_walk(m, Vector3(0, 0, -8.6), Vector3(0, 0, -16.0))
 			if not w_ok1:
-				errs.append("%s: не войти в часовню через колокольню" % String(m["name"]))
+				errs.append("%s: не войти в часовню через колокольню" % String(m["name"]) + _v230_last)
 			var w_ok2: bool = await _v230_walk(m, Vector3(2.0, 0, 9.8), Vector3(2.0, 0, 13.6))
 			if not w_ok2:
-				errs.append("%s: не войти в усадьбу" % String(m["name"]))
+				errs.append("%s: не войти в усадьбу" % String(m["name"]) + _v230_last)
 		elif tp == "plane":
 			var w_ok3: bool = await _v230_walk(m, Vector3(1.5, 0, 0), Vector3(-7.6, 0, 0))
 			if not w_ok3:
-				errs.append("%s: не пройти по салону" % String(m["name"]))
+				errs.append("%s: не пройти по салону" % String(m["name"]) + _v230_last)
 		elif tp == "military":
 			var w_ok4: bool = await _v230_walk(m, Vector3(0.1, 0, -0.6), Vector3(0.1, 0, -4.2))
 			if not w_ok4:
-				errs.append("не войти в штаб блокпоста")
+				errs.append("не войти в штаб блокпоста" + _v230_last)
 			var w_ok5: bool = await _v230_walk(m, Vector3(-1.8, 0, 13.8), Vector3(-4.4, 0, 13.8))
 			if not w_ok5:
-				errs.append("не войти в будку КПП")
+				errs.append("не войти в будку КПП" + _v230_last)
 		elif tp == "bandit_base":
 			var w_ok6: bool = await _v230_walk(m, Vector3(16.0, 0, 9.5), Vector3(18.6, 0, 9.5))
 			if not w_ok6:
-				errs.append("не войти в нужник базы разбойников")
+				errs.append("не войти в нужник базы разбойников" + _v230_last)
 		elif tp == "village" and m.get("fishing", false):
 			var w_ok7: bool = await _v230_walk(m, Vector3(-12, 0.6, 26.0), Vector3(-12, 0.7, 30.6))
 			if not w_ok7:
-				errs.append("не войти в хижину на сваях")
+				errs.append("не войти в хижину на сваях" + _v230_last)
 	# 3. колокольня: игрок по наружной лестнице забирается в звонницу
 	var bell: Dictionary = {}
 	for L in world.climbs:

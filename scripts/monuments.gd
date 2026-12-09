@@ -269,7 +269,7 @@ func crate(kind: String, lx: float, lz: float, ly: float = 0.0, ry: float = 0.0,
 		return {}
 	# ящики, добавленные в 0.23, создаются после всех старых объектов мира: номера и отпечаток мира для старых сохранений прежние
 	if opts.get("late", false) and world.get("late_spawns") != null:
-		(world.late_spawns as Array).append(crate_at.bind(kind, t, opts))
+		(world.late_spawns as Array).append([self, kind, t, opts])  # массив держит строителя живым (Callable — нет)
 		return {}
 	return crate_at(kind, t, opts)
 
@@ -1486,8 +1486,10 @@ func _ruins() -> void:
 	var tt := 0.35
 	var zf := TW / 2.0 - tt / 2.0
 	var bell_win := [0.0, 0.9, 6.9, 8.0]
-	wall_open(TW, 8.5, tt, 0, 0, zf, br, [[0.0, 1.5, 0.0, 2.8], bell_win], fr)
-	wall_open(TW, 8.5, tt, 0, 0, -zf, br, [[0.0, 1.5, 0.0, 2.8], bell_win], fr)
+	# дверь и окно звонницы над ней — двумя ярусами: проёмы с общим центром в одной стене дали бы сплошной подоконник через дверь
+	for zs: float in [zf, -zf]:
+		wall_open(TW, 6.9, tt, 0, 0, zs, br, [[0.0, 1.5, 0.0, 2.8]], fr)
+		wall_open(TW, 1.6, tt, 0, 6.9, zs, br, [[0.0, 0.9, 0.0, 1.1]], fr)
 	wall_open_z(TW - tt * 2.0, 8.5, tt, -zf, 0, 0, br, [bell_win], fr)
 	wall_open_z(TW - tt * 2.0, 8.5, tt, zf, 0, 0, br, [[0.0, 1.0, 6.1, 8.0]], fr)
 	# каменные карнизы ярусов
