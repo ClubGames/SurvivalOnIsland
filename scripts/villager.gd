@@ -104,11 +104,9 @@ func ai(dt: float) -> void:
 			pose = "crouch"     # работает на огороде: пропалывает, сажает, собирает урожай
 		if wait_t <= 0.0:
 			at_field = false
-			var plots: Array = village.get("plots", [])
-			if not plots.is_empty() and randf() < 0.4:
-				var pl: Array = plots[randi() % plots.size()]
-				var pp: Vector3 = pl[0]
-				goal = pp + Vector3(randf_range(-0.5, 0.5), 0, 0.55)
+			var spots: Array = village.get("field_spots", [])
+			if not spots.is_empty() and randf() < 0.4:
+				goal = spots[randi() % spots.size()]
 				field_goal = true
 			else:
 				var hp_list: Array = village["homePoints"]
@@ -165,6 +163,14 @@ func _house_ai(dt: float) -> bool:
 			goal = null
 			return true
 		"hiding":
+			# опасность миновала (утро, угроз нет), а до двери ещё не дошли — домой больше не нужно
+			if not want_hide and path.size() > 1:
+				state = "wander"
+				house_i = -1
+				path.clear()
+				goal = null
+				wait_t = randf_range(1.0, 4.0)
+				return false
 			# угроза вплотную и дверь ещё далеко — сначала уворачиваемся
 			if Actor.ok(threat) and threat.dist_to(position) < 4.0 and path.size() > 2:
 				return false

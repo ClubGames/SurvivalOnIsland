@@ -1895,6 +1895,11 @@ func _field(g: Vector2, gi: int) -> void:
 			var lp := Vector3(g.x - 2.0 + k * 1.0, 0.0, g.y - 1.5 + r * 1.0)
 			box(0.5, 0.06, 0.5, lp.x, 0.0, lp.z, M("soil"), {"collide": false})
 			(mon["plots"] as Array).append([wpos(lp.x, 0.0, lp.z), crop, fposmod(ph + float(k) * 0.006, 1.0)])
+		# места работы жителей — у открытых торцов огорода (вдоль рядов забор, через него не пройти)
+		if not mon.has("field_spots"):
+			mon["field_spots"] = []
+		for sx: float in [-2.9, 2.9]:
+			(mon["field_spots"] as Array).append(wpos(g.x + sx, 0.0, g.y - 1.5 + r * 1.0))
 
 func _village() -> void:
 	label(mon.get("villageName", "Деревня"))
