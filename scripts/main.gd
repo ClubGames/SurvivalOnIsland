@@ -6292,7 +6292,7 @@ func _test_v220() -> bool:
 	var cmp := spawn_deploy_local("composter", (d["base"] as Vector3) + Vector3(2.4, 0, 0), 0.0)
 	Inv.add(cmp["items"], "berries", 8)
 	for k in 3:
-		Farm.tick_composter(cmp, 1.0)
+		Farm.tick_composter(cmp, Farm.COMPOST_T / 2.5)
 	if Inv.count(cmp["items"], "compost") < 1 or Inv.count(cmp["items"], "berries") > 4:
 		errs.append("компостер не сделал компост: компоста %d, ягод %d" % [Inv.count(cmp["items"], "compost"), Inv.count(cmp["items"], "berries")])
 	# 9. вещи в руках
