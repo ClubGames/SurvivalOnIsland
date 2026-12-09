@@ -1167,7 +1167,7 @@ func _wreck() -> void:
 	# 0.25: борт как у настоящего судна — красное днище до ватерлинии, белая полоса, швы листов,
 	# ржавые потёки из иллюминаторов, планширь; на корме — название и порт приписки
 	var antif := Tex.mat("rust", Color(0.62, 0.24, 0.2), true, 0.3, {"roughness": 0.85})
-	var streak := Tex.mat("rust", Color(0.8, 0.5, 0.32), true, 0.6, {"roughness": 0.9})
+	var streak := Tex.mat("rust", Color(0.5, 0.32, 0.24), true, 0.6, {"roughness": 0.9})
 	for sd: float in [-1.0, 1.0]:
 		box(14.05, 1.15, 0.03, -8, 0.0, sd * 4.215, antif, {"collide": false})
 		box(14.05, 0.16, 0.04, -8, 1.15, sd * 4.215, M("white"), {"collide": false})
@@ -1177,7 +1177,7 @@ func _wreck() -> void:
 		for i in 6:
 			box(0.04, 3.1, 0.02, -14.2 + i * 2.6 + 1.3, 1.31, sd * 4.225, M("dark"), {"collide": false})
 		for i in 5:
-			box(0.1 + (i % 2) * 0.05, 1.2 + (i % 3) * 0.3, 0.02, -13.5 + i * 2.6 + 0.05, 2.65 - (1.2 + (i % 3) * 0.3), sd * 4.23, streak, {"collide": false})
+			box(0.22 + (i % 2) * 0.08, 1.2 + (i % 3) * 0.3, 0.02, -13.5 + i * 2.6 + 0.05, 2.65 - (1.2 + (i % 3) * 0.3), sd * 4.23, streak, {"collide": false})
 		for i in 5:
 			cyl(0.3, 0.3, 0.1, 0, 0, 0, M("window"), {"rx": PI / 2.0, "collide": false, "center": Vector3(-13.5 + i * 2.6, 3.0, sd * 4.22), "seg": 10})
 			ring(0.28, 0.38, Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3(-13.5 + i * 2.6, 3.0, sd * 4.25)), steel)
@@ -2404,8 +2404,8 @@ func _vstyle() -> Dictionary:
 			"roofs": [tinted("planks", Color(0.32, 0.3, 0.3)), M("thatch"), tinted("planks", Color(0.45, 0.25, 0.2))],
 			"trim": M("white"), "shutters": [Color(0.2, 0.35, 0.55), Color(0.95, 0.95, 0.92), Color(0.25, 0.45, 0.3)], "tree": "palm", "fence": "picket"}
 	if nm.find("Пальм") >= 0:
-		# 0.25: светлые крашеные доски (были брёвна)
-		return {"kind": "palm", "walls": [tinted("planks", Color(1.0, 0.97, 0.9)), tinted("planks", Color(1.0, 0.86, 0.6)), tinted("planks", Color(0.98, 0.78, 0.66))],
+		# 0.25: светлая штукатурка пастельных цветов (были брёвна)
+		return {"kind": "palm", "walls": [Tex.mat("concrete", Color(0.98, 0.96, 0.9), true, 0.3), Tex.mat("concrete", Color(1.0, 0.87, 0.62), true, 0.3), Tex.mat("concrete", Color(0.98, 0.76, 0.66), true, 0.3)],
 			"roofs": [Tex.mat("thatch", Color(1.05, 0.95, 0.72), true, 0.5), Tex.mat("thatch", Color(0.85, 0.75, 0.5), true, 0.5)],
 			"trim": tinted("planks", Color(0.5, 0.36, 0.24)), "shutters": [Color(0.15, 0.6, 0.62), Color(0.9, 0.45, 0.35), Color(0.95, 0.75, 0.25)], "tree": "palm", "fence": "bamboo"}
 	if nm.find("Степн") >= 0:
