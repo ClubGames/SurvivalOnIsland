@@ -275,6 +275,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		# рядом раненый товарищ — E держат, чтобы поднять его, а не открыть что-то за ним
 		if player.riding():
 			player.leave_boat()
+		elif player.seated():
+			player.stand_up()
 		elif not player.downed and revive_target() == null:
 			interact()
 	elif player.downed and (event.is_action("inventory") or event.is_action("craft") or event.is_action("heal") or event.is_action("eat") or event.is_action("drink")):
@@ -1729,6 +1731,16 @@ func find_interact():
 			if s > bs and not blocked_view(eye, a.chest_pos(), a):
 				bs = s
 				best = a
+	# 0.25: стулья, скамьи, кресла — у них приоритет ниже ящиков и людей рядом
+	if not player.seated() and not player.riding():
+		for st in world.seats:
+			var sp: Vector3 = st["pos"]
+			if absf(sp.x - eye.x) > 3.0 or absf(sp.z - eye.z) > 3.0 or absf(sp.y - eye.y) > 3.0:
+				continue
+			var s2 := _score(sp, eye, fwd, 2.4) - 0.35
+			if s2 > bs and not blocked_view(eye, sp):
+				bs = s2
+				best = st
 	return best
 
 ## Есть ли между глазом и точкой стена: сквозь постройки (и стены монументов) нельзя бить,
@@ -1794,6 +1806,8 @@ func prompt_for(it) -> String:
 			return mon_prompt(it)
 		"story":
 			return story.prompt(it)
+		"seat":
+			return "[E] Сесть: %s" % String(it["name"])
 		"plant":
 			return "[E] Собрать: %s" % it["name"]
 		"collect":
@@ -1884,6 +1898,8 @@ func interact_with(it) -> void:
 			_mon_use(it)
 		"story":
 			story.use(it)
+		"seat":
+			player.sit_on(it)
 		"container":
 			if String(it.get("butcher", "")) != "":
 				if cut_tool_k() <= 0.0:
@@ -3203,6 +3219,8 @@ func update(dt: float, input_active: bool) -> void:
 		var hp_txt := hold_prompt()
 		if player.riding():
 			hp_txt = "[E] Сойти %s · [Tab] Груз" % ("на берег" if _boat_near_land(player.boat) else "в воду")
+		elif player.seated() and hp_txt == "":
+			hp_txt = "[E] Встать (или прыжок, шаг) · сидя быстрее восстанавливаются силы и здоровье"
 		hud.set_prompt(hp_txt if hp_txt != "" else ("" if player.downed else prompt_for(find_interact())))
 		_update_look_target()
 	else:
@@ -6471,6 +6489,73 @@ var _v230_last := ""
 
 ## v0.23: проёмы монументов (игрок проходит в полный рост), новые помещения — колокольня, усадьба, штаб, салон самолёта;
 ## новые ящики идут после старых номеров объектов мира
+## 0.25: на стулья, скамьи и кресла можно сесть — и встать туда же, откуда сел
+func _test_v250() -> bool:
+	var errs: Array = []
+	_revive(player.position)
+	player.hp = 100000.0
+	var n_seats := world.seats.size()
+	_log("V25: мест для сидения: %d" % n_seats)
+	if n_seats < 40:
+		errs.append("мало мест для сидения: %d" % n_seats)
+	# сиденья не утоплены в стены: над сиденьем (грудь сидящего) нет коллизий
+	var space := game3d.get_world_3d().direct_space_state
+	var bad := 0
+	for st in world.seats:
+		var q := PhysicsPointQueryParameters3D.new()
+		q.position = (st["pos"] as Vector3) + Vector3(0, 0.45, 0)
+		q.collision_mask = 1
+		if not space.intersect_point(q, 1).is_empty():
+			bad += 1
+			if bad <= 6:
+				_log("  место в стене: %s %s" % [String(st["name"]), str(st["pos"])])
+	if float(bad) > float(n_seats) / 6.0:
+		errs.append("мест внутри стен: %d из %d" % [bad, n_seats])
+	# сесть на стул в деревне и на скамью, потом встать
+	var picks: Array = []
+	for nm in ["стул", "скамья", "кресло"]:
+		for st in world.seats:
+			if String(st["name"]) == nm:
+				picks.append(st)
+				break
+	for st in picks:
+		var sp: Vector3 = st["pos"]
+		var f := Vector3(-sin(float(st["yaw"])), 0, -cos(float(st["yaw"])))
+		var stand := Vector3(sp.x, sp.y - 0.4, sp.z) + f * 0.9
+		player.position = stand
+		player.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+		var from := player.position
+		if not player.sit_on(st):
+			errs.append("не сесть: %s" % String(st["name"]))
+			continue
+		await _frames(12)
+		if not player.seated():
+			errs.append("встал сам: %s" % String(st["name"]))
+			continue
+		var want := sp - Vector3(0, Player.SIT_HIPS, 0)
+		if player.position.distance_to(want) > 0.05:
+			errs.append("%s: тело не на сиденье (%.2f м)" % [String(st["name"]), player.position.distance_to(want)])
+		if absf(player.eye_h - Player.EYE_SIT) > 0.1:
+			errs.append("%s: глаза не опустились (%.2f)" % [String(st["name"]), player.eye_h])
+		# лицом от спинки (у скамьи — туда, откуда подошли)
+		var face := Vector3(-sin(player.sit_yaw), 0, -cos(player.sit_yaw))
+		if face.dot(f) < 0.7:
+			errs.append("%s: сел не лицом вперёд" % String(st["name"]))
+		if String(st["name"]) == "стул":
+			await _shot("25_sit")
+		player.stand_up()
+		await _frames(3)
+		if player.seated() or player.position.distance_to(from) > 0.6:
+			errs.append("%s: встал не туда (%.2f м от места, где сел)" % [String(st["name"]), player.position.distance_to(from)])
+	if picks.size() < 2:
+		errs.append("нет стульев или скамеек в мире")
+	player.hp = 100.0
+	for e in errs:
+		_log("V25 ERR " + String(e))
+	_log("V25 %s" % ("OK" if errs.is_empty() else "FAIL"))
+	return errs.is_empty()
+
 func _test_v230() -> bool:
 	var errs: Array = []
 	var keep := player.position
@@ -9589,6 +9674,12 @@ func _run_autotest() -> void:
 		_log("V23 FAIL")
 		await _frames(2)
 		get_tree().quit(24)
+		return
+	var v25_ok: bool = await _test_v250()
+	if not v25_ok:
+		_log("V25 FAIL")
+		await _frames(2)
+		get_tree().quit(25)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

@@ -239,7 +239,7 @@ static func collect(g) -> Dictionary:
 		"saved_unix": Time.get_unix_time_from_system(),
 		"name": String(g.save_name),
 		"player": {
-			"pos": p.position, "yaw": p.yaw, "pitch": p.pitch,
+			"pos": p.stand_pos(), "yaw": p.yaw, "pitch": p.pitch,
 			"hp": p.hp, "food": p.food, "water": p.water, "stamina": p.stamina,
 			"temp": p.temp, "poison": p.poison, "poison_t": p.poison_t, "nausea_t": p.nausea_t, "lamp_fuel": p.lamp_fuel,
 			"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,

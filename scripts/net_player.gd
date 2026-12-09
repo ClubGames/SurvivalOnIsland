@@ -5,6 +5,7 @@ extends Actor
 
 var peer_id := 0
 var crouching := false
+var sitting := false           # 0.25: сидит на стуле или скамье
 var net_target := Vector3.ZERO
 var net_yaw_t := 0.0
 var has_state := false
@@ -36,7 +37,7 @@ func setup_net(g, pid: int, nm: String, pos: Vector3) -> void:
 func eye_pos() -> Vector3:
 	if downed:
 		return position + Vector3(0, 0.45, 0)
-	return position + Vector3(0, 1.05 if crouching else 1.65, 0)
+	return position + Vector3(0, 1.2 if sitting else (1.05 if crouching else 1.65), 0)
 
 func head_pos() -> Vector3:
 	return eye_pos() + Vector3(0, 0.1, 0)
@@ -44,9 +45,9 @@ func head_pos() -> Vector3:
 func chest_pos() -> Vector3:
 	if downed:
 		return position + Vector3(0, 0.3, 0)
-	return position + Vector3(0, 0.85 if crouching else 1.25, 0)
+	return position + Vector3(0, 0.9 if sitting else (0.85 if crouching else 1.25), 0)
 
-## Состояние от владельца: позиция, поворот, скорость, флаги (1 — жив, 2 — присел, 4 — целится, 8 — ранен), оружие
+## Состояние от владельца: позиция, поворот, скорость, флаги (1 — жив, 2 — присел, 4 — целится, 8 — ранен, 16 — сидит), оружие
 func apply_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> void:
 	var now_alive := (flags & 1) != 0
 	if not has_state or p.distance_to(position) > 6.0 or (now_alive and not alive):
@@ -59,6 +60,7 @@ func apply_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> 
 	aiming = (flags & 4) != 0
 	var dn := (flags & 8) != 0 and now_alive
 	crouching = (flags & 2) != 0 and not dn
+	sitting = (flags & 16) != 0 and not dn
 	if dn != downed:
 		downed = dn
 		pose = "downed" if dn else "normal"
@@ -97,7 +99,7 @@ func net_tick(dt: float) -> void:
 	rotation.y += Actor.wrap_angle(net_yaw_t - rotation.y) * k
 	# присел — настоящая поза на корточках (колени, 0.19), а не сплющенная модель
 	if not downed:
-		pose = "crouch" if crouching else "normal"
+		pose = "sit" if sitting else ("crouch" if crouching else "normal")
 	_fit_shape()
 	update_model(dt)
 

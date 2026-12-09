@@ -165,6 +165,12 @@ var downs := 0                # сколько раз падал за после
 var downs_t := 0.0
 var hold_t := 0.0             # удержание E лёжа: аптечка / сдаться
 # лестницы (World.climbs): игрок держится за перекладины — без гравитации, W/S — вверх/вниз
+# сидение (0.25): на стуле, скамье, кресле самолёта — {type, pos, yaw, both, name}
+var seat: Dictionary = {}
+var sit_from := Vector3.ZERO     # откуда сели: сюда же и встаём (там точно свободно)
+var sit_yaw := 0.0               # куда смотрит тело сидящего
+const SIT_HIPS := 0.5            # таз позы «сидя» — на такой высоте над точкой тела
+const EYE_SIT := 1.2             # глаза сидящего над точкой тела (≈ 0.7 м над сиденьем)
 var climbing := false
 var climb_link: Dictionary = {}
 var climb_snd := 0.0
@@ -907,6 +913,7 @@ func _die() -> void:
 	game.sfx.play("death", 1.0, 0.03)
 	if riding():
 		dismount(false)
+	stand_up()
 	fishing.cancel()
 	flashlight.visible = false
 	_update_laser(false)
@@ -954,6 +961,72 @@ func _sea_check(dt: float, ground: float) -> bool:
 		game.hud.message("Слишком далеко от берега — в глубине акулы! Плывите назад", "warn")
 		game.hud.flash_near_miss()
 	return false
+
+# ---------------- сидение (0.25) ----------------
+func seated() -> bool:
+	return not seat.is_empty()
+
+## Где на самом деле стоит игрок (сидящий — там, откуда сел): для сохранения
+func stand_pos() -> Vector3:
+	return sit_from if seated() else position
+
+## Сесть на стул или скамью. false — нельзя (занято, ранен, в лодке…)
+func sit_on(s: Dictionary) -> bool:
+	if seated() or riding() or downed or not alive or swimming or climbing:
+		return false
+	var sp: Vector3 = s["pos"]
+	for pp in game.net.puppet_list():
+		if pp.alive and bool(pp.get("sitting")) and (pp.position + Vector3(0, SIT_HIPS, 0)).distance_to(sp) < 0.4:
+			game.hud.message("Место занято", "warn")
+			return false
+	var yw := float(s["yaw"])
+	if bool(s.get("both", false)):
+		# скамья без спинки: садимся лицом туда, откуда подошли
+		var f := Vector3(-sin(yw), 0, -cos(yw))
+		var to_me := Vector3(position.x - sp.x, 0, position.z - sp.z)
+		if to_me.dot(f) < 0.0:
+			yw += PI
+	seat = s
+	sit_from = position
+	sit_yaw = yw
+	yaw = yw
+	pitch = clampf(pitch, -0.6, 0.4)
+	velocity = Vector3.ZERO
+	speed_now = 0.0
+	crouching = false
+	ads = false
+	_place_on_seat()
+	game.hud.message("Вы сели (%s). Отдых: силы и здоровье восстанавливаются быстрее. [E], прыжок или шаг — встать" % String(s.get("name", "место")), "info")
+	return true
+
+func stand_up() -> void:
+	if not seated():
+		return
+	seat = {}
+	position = sit_from
+	velocity = Vector3.ZERO
+	was_on_floor = false
+	fall_vy = 0.0
+	air_t = 0.0
+	cam_off = clampf(cam_off - 0.3, -0.45, 0.45)
+
+func _place_on_seat() -> void:
+	position = (seat["pos"] as Vector3) - Vector3(0, SIT_HIPS, 0)
+	velocity = Vector3.ZERO
+
+## Кадр сидения: тело на месте, крутим только головой; шаг, прыжок или ранение — встаём
+func _sit_tick(dt: float, walk: bool) -> float:
+	if downed or not alive or (walk and (Input.is_action_just_pressed("jump") or Input.is_action_just_pressed("move_forward")
+			or Input.is_action_just_pressed("move_back") or Input.is_action_just_pressed("move_left") or Input.is_action_just_pressed("move_right"))):
+		stand_up()
+		return float(game.world.h(position.x, position.z))
+	_place_on_seat()
+	speed_now = 0.0
+	air_t = 0.0
+	was_on_floor = true
+	fall_vy = 0.0
+	stamina = minf(100.0, stamina + dt * 10.0)     # отдых сидя: силы возвращаются заметно быстрее
+	return position.y
 
 # ---------------- лодки (0.20) ----------------
 func riding() -> bool:
@@ -1249,7 +1322,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 			_die()
 			return
 	elif food > 50.0 and water > 50.0 and hp < 100.0 and poison == 0 and nausea_t <= 0.0 and temp >= TEMP_FREEZE and temp <= TEMP_HEAT:
-		hp = minf(100.0, hp + dt * 0.35)
+		hp = minf(100.0, hp + dt * (0.7 if seated() else 0.35))
 	hurt_t = maxf(0.0, hurt_t - dt)
 
 	# --- движение ---
@@ -1258,8 +1331,10 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if walk:
 		fz = Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 		fx = Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
-	crouching = (walk and Input.is_action_pressed("crouch") and not swimming) or downed
+	crouching = ((walk and Input.is_action_pressed("crouch") and not swimming) or downed) and not seated()
 	var moving := absf(fx) > 0.01 or absf(fz) > 0.01
+	if seated():
+		moving = false      # сидя не идём (встать — новое нажатие шага, см. _sit_tick)
 	# прицеливание: ПКМ с огнестрелом (не во время перезарядки, плавания и на лестнице)
 	ads = (force_ads or (active and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))) and not bool(Items.WEAPONS[weapon]["melee"]) \
 		and reloading <= 0.0 and not swimming and not climbing
@@ -1300,10 +1375,19 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 
 	var ground := 0.0
 	var grounded := false
+	var sat := false
+	if seated():
+		_sit_tick(dt, walk)
+		sat = seated()
 	if riding():
 		# в лодке или на плоту (0.20): движение ведёт лодка, ногами не ходим
 		swimming = false
 		ground = _ride(dt, walk, fx, fz)
+	elif sat:
+		# сидим (0.25): ногами не ходим, тело на сиденье, вертим только головой
+		swimming = false
+		ground = position.y
+		moving = false
 	else:
 		ground = g.world.h(position.x, position.z)
 		swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
@@ -1429,7 +1513,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 			g.sfx.play(_step_sound(ground), 0.6 * (0.55 if crouching else 1.0))
 
 	# камера: высота глаз + плавное догоняние (ступеньки) + проседание при приземлении + покачивание
-	eye_h = lerpf(eye_h, EYE_DOWN if downed else (EYE_CROUCH if crouching else EYE), minf(1.0, dt * (4.0 if downed else 10.0)))
+	eye_h = lerpf(eye_h, EYE_DOWN if downed else (EYE_SIT if seated() else (EYE_CROUCH if crouching else EYE)), minf(1.0, dt * (4.0 if downed else 10.0)))
 	cam_off = clampf(cam_off, -0.45, 0.45)
 	cam_off = move_toward(cam_off, 0.0, dt * (0.4 + absf(cam_off) * 12.0))
 	land_dip = move_toward(land_dip, 0.0, dt * (0.25 + land_dip * 4.0))

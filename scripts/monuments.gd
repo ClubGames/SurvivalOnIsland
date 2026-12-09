@@ -36,7 +36,7 @@ static func M(name: String) -> Material:
 	match name:
 		"planks": return Tex.mat("planks", Color.WHITE, true, 0.5)
 		"rust": return Tex.mat("rust", Color.WHITE, true, 0.35, {"metallic": 0.35, "roughness": 0.75})
-		"hull": return Tex.mat("rust", Color(0.75, 0.42, 0.36), true, 0.3, {"metallic": 0.3, "roughness": 0.8})
+		"hull": return Tex.mat("metal", Color(0.26, 0.3, 0.35), true, 0.35, {"metallic": 0.15, "roughness": 0.75})     # 0.25: крашеная сталь (была пёстрая красная ржавчина)
 		"concrete": return Tex.mat("concrete", Color.WHITE, true, 0.25)
 		"brick": return Tex.mat("brick", Color.WHITE, true, 0.4)
 		"thatch": return Tex.mat("thatch", Color.WHITE, true, 0.5)
@@ -93,10 +93,34 @@ func _init(w, m: Dictionary) -> void:
 func finish() -> void:
 	if parts.is_empty():
 		return
+	# 0.25: мелочи без коллизии (меньше ~0.9 м по диагонали) — отдельным мешем, который вдали не рисуется
+	# (ни сам, ни в тени): в деревнях их сотни, а издалека их всё равно не видно
+	var big: Array = []
+	var small: Array = []
+	for p in parts:
+		if not preview and not bool(p[3]) and _part_diag(p) < 0.9:
+			small.append(p)
+		else:
+			big.append(p)
+	if small.size() < 30:
+		big = parts
+		small = []
 	var mi := MeshInstance3D.new()
-	mi.mesh = Models.merge(parts)
+	mi.mesh = Models.merge(big)
 	root.add_child(mi)
+	if not small.is_empty():
+		var md := MeshInstance3D.new()
+		md.name = "Details"
+		md.mesh = Models.merge(small)
+		md.visibility_range_end = 85.0
+		md.visibility_range_end_margin = 10.0
+		root.add_child(md)
 	parts.clear()
+
+static func _part_diag(p: Array) -> float:
+	var ab: AABB = (p[0] as Mesh).get_aabb()
+	var t: Transform3D = p[1]
+	return (ab.size * t.basis.get_scale()).length()
 
 # ---------- трансформации ----------
 func push(pos: Vector3, ry: float, rz: float = 0.0, rx: float = 0.0) -> void:
@@ -591,9 +615,24 @@ func table(lx: float, lz: float, ry: float, gear: bool = false) -> void:
 		box(0.3, 0.03, 0.22, -0.2, 0.79, 0.0, M("wood_light"), {"collide": false})
 	pop()
 
+## 0.25: место, где можно сесть (E). lp — середина сиденья (верх, локально), f — куда смотрит сидящий;
+## both — скамья без спинки: садятся лицом в ту сторону, откуда подошли
+func seat(lp: Vector3, f: Vector3, nm: String, both: bool = false) -> void:
+	if preview or world == null or world.get("seats") == null:
+		return
+	var wdir: Vector3 = root.transform.basis * (xf.basis * f)
+	world.seats.append({"type": "seat", "pos": _xw(lp.x, lp.y, lp.z), "yaw": atan2(-wdir.x, -wdir.z), "both": both, "name": nm})
+
+## Скамья длиной L вдоль локальной X: по месту на каждые ~0.65 м
+func _bench_seats(L: float, top: float, nm: String) -> void:
+	var n := maxi(1, int(L / 0.65))
+	for i in n:
+		seat(Vector3(-L / 2.0 + L * (float(i) + 0.5) / float(n), top, 0.0), Vector3(0, 0, 1), nm, true)
+
 func chair(lx: float, lz: float, ry: float) -> void:
 	var wd := M("wood_dark")
 	push(Vector3(lx, 0.12, lz), ry)
+	seat(Vector3(0, 0.5, 0.02), Vector3(0, 0, 1), "стул")
 	box(0.45, 0.05, 0.45, 0, 0.45, 0, wd, {"collide": false})
 	box(0.45, 0.5, 0.05, 0, 0.5, -0.2, wd, {"collide": false})
 	for sx: float in [-0.19, 0.19]:
@@ -608,6 +647,7 @@ func bench(lx: float, lz: float, ry: float, L: float = 2.0) -> void:
 	for sx: float in [-L / 2.0 + 0.15, L / 2.0 - 0.15]:
 		box(0.08, 0.45, 0.35, sx, 0, 0, wd, {"collide": false})
 	collider_box(Vector3(L, 0.5, 0.4), Vector3(0, 0.25, 0))
+	_bench_seats(L, 0.53, "скамья")
 	pop()
 
 func shelf(lx: float, lz: float, ry: float) -> void:
@@ -1080,6 +1120,22 @@ func _islet() -> void:
 			cyl(0.05, 0.06, 3.0, 3.0, _gy(3.0, 1.0), 1.0, wd, {"seg": 6})
 			box(0.04, 1.0, 1.2, 3.0, _gy(3.0, 1.0) + 1.8, 1.6, cloth, {"collide": false})
 
+## Название на борту (0.25): белые буквы на стали; ry — поворот надписи (лицом к +Z при 0)
+func ship_name(txt: String, lp: Vector3, ry: float, px: float) -> void:
+	if skip_geometry:
+		return
+	var lb := Label3D.new()
+	lb.text = txt
+	lb.font_size = 64
+	lb.pixel_size = px
+	lb.outline_size = 0
+	lb.modulate = Color(0.92, 0.92, 0.88)
+	lb.shaded = true
+	lb.double_sided = false
+	lb.visibility_range_end = 90.0
+	lb.transform = xf * Transform3D(Basis(Vector3.UP, ry), lp)
+	root.add_child(lb)
+
 func _wreck() -> void:
 	label("Обломки корабля")
 	var hull := M("hull")
@@ -1108,8 +1164,20 @@ func _wreck() -> void:
 		box(0.25, 4.2, 0.25, -12.5 + i * 3.6, 0.3, 3.6, rust, {"collide": false})
 	lamp(-9.0, 3.6, 2.5, 9.0, Color(1.0, 0.75, 0.45))
 	# ватерлиния и иллюминаторы
+	# 0.25: борт как у настоящего судна — красное днище до ватерлинии, белая полоса, швы листов,
+	# ржавые потёки из иллюминаторов, планширь; на корме — название и порт приписки
+	var antif := Tex.mat("rust", Color(0.62, 0.24, 0.2), true, 0.3, {"roughness": 0.85})
+	var streak := Tex.mat("rust", Color(0.8, 0.5, 0.32), true, 0.6, {"roughness": 0.9})
 	for sd: float in [-1.0, 1.0]:
-		box(14.05, 0.5, 0.42, -8, 1.0, sd * 4.0, M("red"), {"collide": false})
+		box(14.05, 1.15, 0.03, -8, 0.0, sd * 4.215, antif, {"collide": false})
+		box(14.05, 0.16, 0.04, -8, 1.15, sd * 4.215, M("white"), {"collide": false})
+		box(14.1, 0.14, 0.5, -8, 4.45, sd * 4.0, M("dark"), {"collide": false})
+		for yy: float in [2.15, 3.6]:
+			box(14.0, 0.04, 0.02, -8, yy, sd * 4.225, M("dark"), {"collide": false})
+		for i in 6:
+			box(0.04, 3.1, 0.02, -14.2 + i * 2.6 + 1.3, 1.31, sd * 4.225, M("dark"), {"collide": false})
+		for i in 5:
+			box(0.1 + (i % 2) * 0.05, 1.2 + (i % 3) * 0.3, 0.02, -13.5 + i * 2.6 + 0.05, 2.65 - (1.2 + (i % 3) * 0.3), sd * 4.23, streak, {"collide": false})
 		for i in 5:
 			cyl(0.3, 0.3, 0.1, 0, 0, 0, M("window"), {"rx": PI / 2.0, "collide": false, "center": Vector3(-13.5 + i * 2.6, 3.0, sd * 4.22), "seg": 10})
 			ring(0.28, 0.38, Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3(-13.5 + i * 2.6, 3.0, sd * 4.25)), steel)
@@ -1118,6 +1186,15 @@ func _wreck() -> void:
 			box(0.06, 0.9, 0.06, -14.6 + i * 1.95, 4.5, sd * 3.85, steel, {"collide": false})
 		box(14, 0.06, 0.06, -8, 5.35, sd * 3.85, steel, {"collide": false})
 		collider_box(Vector3(14, 1.0, 0.1), Vector3(-8, 5.0, sd * 3.85))
+	ship_name("МЕРИДИАН", Vector3(-15.23, 3.55, 0.0), -PI / 2.0, 0.013)
+	ship_name("Владивосток", Vector3(-15.23, 2.85, 0.0), -PI / 2.0, 0.0055)
+	# спасательная шлюпка на шлюпбалках за левым бортом
+	for dx: float in [-12.6, -9.4]:
+		cyl(0.07, 0.08, 2.4, dx, 4.5, -3.95, steel, {"collide": false, "seg": 6})
+		box(0.12, 0.12, 1.3, dx, 6.85, -4.55, steel, {"collide": false, "rx": -0.35})
+		box(0.025, 1.2, 0.025, dx, 5.55, -5.15, M("rope"), {"collide": false})
+	boat(-11.0, -5.15, 5.0, 0.0, Color(0.95, 0.45, 0.12), false, 3.6)
+	ring(0.2, 0.32, Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3(-7.2, 3.9, 4.24)), Tex.color_mat(Color(0.95, 0.4, 0.15)))
 	# рубка капитана: дверь к люку, окна, внутри стол и сейф
 	var rx0 := -11.6
 	var rw := M("rust")
@@ -1163,7 +1240,12 @@ func _wreck() -> void:
 	box(9, 6.2, 0.4, 0, -1.2, 4, hull)
 	for sd: float in [-1.0, 1.0]:
 		box(6.7, 6.2, 0.4, 7.0, -1.2, sd * 2.0, hull, {"ry": sd * 0.675, "force_collide": true})
-		box(9.05, 0.5, 0.42, 0, 1.0, sd * 4.0, M("red"), {"collide": false})
+		box(9.05, 2.35, 0.03, 0, -1.2, sd * 4.215, antif, {"collide": false, "sink": 0.0})
+		box(9.05, 0.16, 0.04, 0, 1.15, sd * 4.215, M("white"), {"collide": false})
+		box(6.7, 2.35, 0.03, 7.134, -1.2, sd * 2.168, antif, {"ry": sd * 0.675, "collide": false, "sink": 0.0})
+		box(6.7, 0.16, 0.04, 7.134, 1.15, sd * 2.168, M("white"), {"ry": sd * 0.675, "collide": false})
+		box(9.1, 0.14, 0.5, 0, 4.95, sd * 4.0, M("dark"), {"collide": false})
+		ship_name("МЕРИДИАН", Vector3(0.8, 3.4, sd * 4.24), 0.0 if sd > 0.0 else PI, 0.016)
 	box(5.0, 0.3, 4.6, 6.6, 0, 0, deck)
 	box(2.4, 0.3, 1.8, 9.0, 0, 0, deck)
 	box(0.5, 6.2, 0.5, 9.75, -1.2, 0, hull)
@@ -2021,7 +2103,7 @@ func _plane_cabin() -> void:
 	var L := x1 - x0
 	var xc := (x0 + x1) / 2.0
 	var fy := 0.42                      # уровень пола салона
-	box(L, 0.12, 2.5, xc, fy - 0.12, 0, Tex.mat("cloth", Color(0.25, 0.27, 0.38), false, 2.0))
+	box(L, 0.12, 2.5, xc, fy - 0.12, 0, Tex.mat("cloth", Color(0.42, 0.4, 0.37), false, 2.0))
 	box(L, 0.02, 0.5, xc, fy, 0, Tex.mat("cloth", Color(0.45, 0.16, 0.14), false, 2.0), {"collide": false})
 	# стенки и потолок салона (сам фюзеляж — тонкая оболочка без коллизии)
 	for sd: float in [-1.0, 1.0]:
@@ -2037,7 +2119,7 @@ func _plane_cabin() -> void:
 	cyl(1.75, 1.75, 0.08, 0, 0, 0, M("white"), {"collide": false, "rz": PI / 2.0, "center": Vector3(x0, 1.7, 0), "seg": 16})
 	box(0.05, 1.9, 0.75, x0 + 0.05, fy, 0, M("steel"), {"collide": false})
 	# кресла: по два у каждого борта, ряд через 0.9 м; часть сорвана и валяется в проходе
-	var seat_m := Tex.mat("cloth", Color(0.22, 0.3, 0.55), false, 2.0)
+	var seat_m := Tex.mat("cloth", Color(0.5, 0.47, 0.42), false, 2.0)     # 0.25: серо-бежевая обивка (была синей)
 	for i in 8:
 		var rx := -1.5 - i * 0.9
 		for sd: float in [-1.0, 1.0]:
@@ -2048,6 +2130,7 @@ func _plane_cabin() -> void:
 				box(0.5, 0.12, 0.44, rx, fy + 0.35, sz, seat_m, {"collide": false})
 				box(0.12, 0.62, 0.44, rx - 0.28, fy + 0.4, sz, seat_m, {"collide": false, "rz": 0.12})
 				box(0.06, 0.35, 0.06, rx, fy, sz, M("dark"), {"collide": false})
+				seat(Vector3(rx - 0.03, fy + 0.47, sz), Vector3(1, 0, 0), "кресло")
 			collider_box(Vector3(0.62, 0.6, 0.95), Vector3(rx - 0.04, fy + 0.3, sd * 1.01))
 	# сорванный ряд кресел лежит на боку
 	push(Vector3(-6.9, fy + 0.2, -0.95), -0.5, 1.2)
@@ -2149,7 +2232,12 @@ func _bandit_base() -> void:
 	fire(0, 0)
 	for k in 4:
 		var a := k * TAU / 4.0 + 0.4
-		cyl(0.22, 0.22, 1.8, 0, 0, 0, M("bark"), {"rz": PI / 2.0, "ry": a + PI / 2.0, "collide": false, "center": Vector3(cos(a) * 2.6, 0.22, sin(a) * 2.6)})
+		# 0.25: бревно лежит по касательной к кругу у костра (раньше было повёрнуто вкось), на нём можно сидеть
+		cyl(0.22, 0.22, 1.8, 0, 0, 0, M("bark"), {"rz": PI / 2.0, "ry": PI / 2.0 - a, "collide": false, "center": Vector3(cos(a) * 2.6, 0.22, sin(a) * 2.6)})
+		var tg := Vector3(-sin(a), 0, cos(a))
+		var lc := Vector3(cos(a) * 2.6, 0.44, sin(a) * 2.6)
+		for sd: float in [-0.45, 0.45]:
+			seat(lc + tg * sd, Vector3(-cos(a), 0, -sin(a)), "бревно", true)
 	# мастерская под навесом
 	push(Vector3(17.5, 0, -12.5), PI / 2.0)
 	for cp: Vector2 in [Vector2(-2, -1.3), Vector2(2, -1.3), Vector2(-2, 1.3), Vector2(2, 1.3)]:
@@ -2316,7 +2404,8 @@ func _vstyle() -> Dictionary:
 			"roofs": [tinted("planks", Color(0.32, 0.3, 0.3)), M("thatch"), tinted("planks", Color(0.45, 0.25, 0.2))],
 			"trim": M("white"), "shutters": [Color(0.2, 0.35, 0.55), Color(0.95, 0.95, 0.92), Color(0.25, 0.45, 0.3)], "tree": "palm", "fence": "picket"}
 	if nm.find("Пальм") >= 0:
-		return {"kind": "palm", "walls": [Tex.mat("logwall", Color(1.0, 0.9, 0.7), true, 0.3), tinted("planks", Color(1.0, 0.88, 0.62)), tinted("planks", Color(0.85, 0.62, 0.42))],
+		# 0.25: светлые крашеные доски (были брёвна)
+		return {"kind": "palm", "walls": [tinted("planks", Color(1.0, 0.97, 0.9)), tinted("planks", Color(1.0, 0.86, 0.6)), tinted("planks", Color(0.98, 0.78, 0.66))],
 			"roofs": [Tex.mat("thatch", Color(1.05, 0.95, 0.72), true, 0.5), Tex.mat("thatch", Color(0.85, 0.75, 0.5), true, 0.5)],
 			"trim": tinted("planks", Color(0.5, 0.36, 0.24)), "shutters": [Color(0.15, 0.6, 0.62), Color(0.9, 0.45, 0.35), Color(0.95, 0.75, 0.25)], "tree": "palm", "fence": "bamboo"}
 	if nm.find("Степн") >= 0:

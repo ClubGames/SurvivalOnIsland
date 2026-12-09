@@ -438,8 +438,8 @@ func tick(dt: float) -> void:
 		state_t = STATE_DT
 		var p: Player = game.player
 		var gun := not bool(Items.WEAPONS.get(p.weapon, {}).get("melee", true))
-		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0) | (8 if p.downed else 0)
-		rpc("p_state", p.position, p.yaw + PI, p.speed_now, fl, p.weapon)
+		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0) | (8 if p.downed else 0) | (16 if p.seated() else 0)
+		rpc("p_state", p.position, (p.sit_yaw if p.seated() else p.yaw) + PI, p.speed_now, fl, p.weapon)
 	if mode == "host":
 		var op: Array = []
 		for p in puppet_list():
