@@ -7060,6 +7060,9 @@ func _test_v16() -> bool:
 		for i in 300:
 			if not player.downed:
 				break
+			# забредший мертвец или бандит отвлекает стражника — проверяем именно подъём хозяина
+			comp.target = null
+			comp.alert_t = 0.0
 			comp.tick(0.05)
 			await get_tree().physics_frame
 		if player.downed:
