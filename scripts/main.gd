@@ -6133,6 +6133,12 @@ func _test_v220() -> bool:
 	for rid: String in ["planter", "composter", "bucket", "rope_flax", "veg_stew", "pumpkin_soup", "corn_bread", "berry_mors"]:
 		if not Crafting.RECIPES.has(rid):
 			errs.append("нет рецепта %s" % rid)
+	# 0.22.1: сезон — несколько игровых дней, созревание — не меньше 20 минут
+	if Farm.SEASON_DAYS < 5:
+		errs.append("сезон короче 5 дней")
+	for c2 in Farm.CROPS:
+		if float(Farm.CROPS[c2]["grow"]) < 1200.0:
+			errs.append("%s созревает быстрее 20 минут" % c2)
 	if Crafting.out_id("rope_flax") != "rope":
 		errs.append("верёвка из льна даёт не верёвку")
 	for raw: String in ["potato", "corn", "pumpkin"]:

@@ -15,8 +15,8 @@ const SYNC := 10.0                # раз в столько секунд сос
 const CELL_POS := [Vector3(-0.45, 0.33, -0.45), Vector3(0.45, 0.33, -0.45), Vector3(-0.45, 0.33, 0.45), Vector3(0.45, 0.33, 0.45)]
 const BARREL_R := 5.0             # бочка для дождя ближе — поливает грядку сама
 const LAMP_R := 7.0               # светильник, костёр или печь ближе — растения растут и ночью
-const RIPE_KEEP := 1200.0         # спелое стоит столько секунд, потом начинает гнить
-const SEASON_DAYS := 2            # дней в сезоне
+const RIPE_KEEP := 2700.0         # спелое стоит столько секунд, потом начинает гнить
+const SEASON_DAYS := 5            # дней в сезоне (игровой день — 20 минут)
 const SEASONS := ["spring", "summer", "autumn", "winter"]
 const SEASON_NAMES := {"spring": "Весна", "summer": "Лето", "autumn": "Осень", "winter": "Зима"}
 const SEASON_TEMP := {"spring": -1.0, "summer": 4.0, "autumn": -4.0, "winter": -11.0}
@@ -36,26 +36,26 @@ const COMPOST_NEED := 4
 ## Культуры. grow — секунд до созревания в идеальных условиях; out — урожай [мин, макс]; temp — удобный диапазон °C;
 ## drink — сколько пьёт; season — множитель роста по сезонам; parents — для гибридов
 const CROPS := {
-	"potato": {"name": "Картофель", "seed": "seed_potato", "grow": 600.0, "out": {"potato": [3, 5]}, "temp": [5.0, 30.0], "drink": 1.0,
+	"potato": {"name": "Картофель", "seed": "seed_potato", "grow": 1500.0, "out": {"potato": [3, 5]}, "temp": [5.0, 30.0], "drink": 1.0,
 		"season": {"spring": 1.25, "summer": 1.0, "autumn": 0.9, "winter": 0.35}},
-	"corn": {"name": "Кукуруза", "seed": "seed_corn", "grow": 840.0, "out": {"corn": [2, 4]}, "temp": [12.0, 38.0], "drink": 1.3,
+	"corn": {"name": "Кукуруза", "seed": "seed_corn", "grow": 2100.0, "out": {"corn": [2, 4]}, "temp": [12.0, 38.0], "drink": 1.3,
 		"season": {"spring": 0.9, "summer": 1.3, "autumn": 0.8, "winter": 0.2}},
-	"pumpkin": {"name": "Тыква", "seed": "seed_pumpkin", "grow": 1020.0, "out": {"pumpkin": [1, 3]}, "temp": [10.0, 34.0], "drink": 1.5,
+	"pumpkin": {"name": "Тыква", "seed": "seed_pumpkin", "grow": 2550.0, "out": {"pumpkin": [1, 3]}, "temp": [10.0, 34.0], "drink": 1.5,
 		"season": {"spring": 0.8, "summer": 1.1, "autumn": 1.3, "winter": 0.25}},
-	"berry": {"name": "Ягодный куст", "seed": "seed_berry", "grow": 540.0, "out": {"berries": [4, 7]}, "temp": [3.0, 30.0], "drink": 0.9,
+	"berry": {"name": "Ягодный куст", "seed": "seed_berry", "grow": 1350.0, "out": {"berries": [4, 7]}, "temp": [3.0, 30.0], "drink": 0.9,
 		"season": {"spring": 1.0, "summer": 1.25, "autumn": 1.0, "winter": 0.4}},
-	"cotton": {"name": "Хлопок", "seed": "seed_cotton", "grow": 720.0, "out": {"cloth": [6, 10]}, "temp": [14.0, 40.0], "drink": 0.8,
+	"cotton": {"name": "Хлопок", "seed": "seed_cotton", "grow": 1800.0, "out": {"cloth": [6, 10]}, "temp": [14.0, 40.0], "drink": 0.8,
 		"season": {"spring": 0.9, "summer": 1.3, "autumn": 0.9, "winter": 0.2}},
-	"flax": {"name": "Лён", "seed": "seed_flax", "grow": 660.0, "out": {"flax_fiber": [4, 7]}, "temp": [3.0, 28.0], "drink": 1.0,
+	"flax": {"name": "Лён", "seed": "seed_flax", "grow": 1650.0, "out": {"flax_fiber": [4, 7]}, "temp": [3.0, 28.0], "drink": 1.0,
 		"season": {"spring": 1.3, "summer": 1.0, "autumn": 0.9, "winter": 0.3}},
-	"herbs": {"name": "Целебные травы", "seed": "seed_herbs", "grow": 480.0, "out": {"herbs": [3, 5]}, "temp": [1.0, 32.0], "drink": 0.7,
+	"herbs": {"name": "Целебные травы", "seed": "seed_herbs", "grow": 1200.0, "out": {"herbs": [3, 5]}, "temp": [1.0, 32.0], "drink": 0.7,
 		"season": {"spring": 1.2, "summer": 1.1, "autumn": 1.0, "winter": 0.5}},
 	# гибриды: получаются, когда соседние растения разных культур цветут рядом
-	"healberry": {"name": "Целебная малина", "seed": "seed_healberry", "grow": 720.0, "out": {"heal_berry": [3, 5]}, "temp": [2.0, 30.0], "drink": 1.0,
+	"healberry": {"name": "Целебная малина", "seed": "seed_healberry", "grow": 1800.0, "out": {"heal_berry": [3, 5]}, "temp": [2.0, 30.0], "drink": 1.0,
 		"season": {"spring": 1.1, "summer": 1.2, "autumn": 1.0, "winter": 0.45}, "parents": ["berry", "herbs"]},
-	"sweetcorn": {"name": "Сахарная кукуруза", "seed": "seed_sweetcorn", "grow": 900.0, "out": {"sweet_corn": [3, 5]}, "temp": [10.0, 38.0], "drink": 1.4,
+	"sweetcorn": {"name": "Сахарная кукуруза", "seed": "seed_sweetcorn", "grow": 2250.0, "out": {"sweet_corn": [3, 5]}, "temp": [10.0, 38.0], "drink": 1.4,
 		"season": {"spring": 0.9, "summer": 1.3, "autumn": 1.1, "winter": 0.25}, "parents": ["corn", "pumpkin"]},
-	"silkcotton": {"name": "Шёлковый хлопок", "seed": "seed_silkcotton", "grow": 900.0, "out": {"cloth": [8, 13], "flax_fiber": [3, 5]}, "temp": [6.0, 36.0], "drink": 1.0,
+	"silkcotton": {"name": "Шёлковый хлопок", "seed": "seed_silkcotton", "grow": 2250.0, "out": {"cloth": [8, 13], "flax_fiber": [3, 5]}, "temp": [6.0, 36.0], "drink": 1.0,
 		"season": {"spring": 1.15, "summer": 1.2, "autumn": 0.9, "winter": 0.3}, "parents": ["cotton", "flax"]},
 }
 const BASE_CROPS := ["potato", "corn", "pumpkin", "berry", "cotton", "flax", "herbs"]
@@ -236,7 +236,7 @@ static func tick(game, d: Dictionary, step: float) -> bool:
 	var t: float = c["temp"]
 	var evap := (1.6 if bool(c["desert"]) and bool(c["sky"]) else 1.0) * (1.3 if t > 30.0 else 1.0)
 	var w := float(d["w"])
-	w -= step * (drink / 700.0 + 1.0 / 5000.0) * evap
+	w -= step * (drink / 2400.0 + 1.0 / 9000.0) * evap
 	var rain: float = c["rain"]
 	if rain > 0.0:
 		w += rain * 0.012 * step
@@ -282,7 +282,7 @@ static func tick(game, d: Dictionary, step: float) -> bool:
 			p["qs"] = float(p.get("qs", 0.0)) + care * rate
 			p["qw"] = float(p.get("qw", 0.0)) + rate
 			g = minf(1.0, g + rate)
-			f = maxf(0.0, f - step / 3600.0 * speed)
+			f = maxf(0.0, f - step / 8000.0 * speed)
 			if wk >= 1.0 and salt < 0.1 and tk >= 1.0:
 				hp += 0.002 * step
 		else:
@@ -897,7 +897,7 @@ static func use_held(game, id: String) -> void:
 	game.player.vm.play("use", 0.6)
 
 # ---------------- поля жителей ----------------
-const FIELD_CYCLE := 30.0         # игровых часов на цикл поля: рост, спелость, сбор
+const FIELD_CYCLE := 72.0         # игровых часов на цикл поля: рост, спелость, сбор
 const FIELD_RIPE := 0.72          # доля цикла, после которой поле спелое
 const FIELD_VIS_R := 140.0
 
