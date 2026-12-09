@@ -6529,7 +6529,7 @@ func _test_v250() -> bool:
 		if not player.sit_on(st):
 			errs.append("не сесть: %s" % String(st["name"]))
 			continue
-		await _frames(12)
+		await _sim(1.0)     # кадры игры с тиком игрока (глаза опускаются плавно)
 		if not player.seated():
 			errs.append("встал сам: %s" % String(st["name"]))
 			continue
