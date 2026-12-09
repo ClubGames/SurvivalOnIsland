@@ -22,6 +22,7 @@ var lamp_specs: Array = []    # [позиция, радиус, цвет, ярк�
 var shape_specs: Array = []   # отдельные невидимые коллизии: [Shape3D, Transform3D]
 var lamp_nodes: Array = []
 var extra_nodes: Array = []   # узлы, добавленные из сцены монумента
+var glass_on := false         # 0.24: стёкла в окнах (дома жилых деревень; у руин окна выбиты)
 
 static var _box_cache := {}
 ## Автотест: детали без коллизии (для поиска «проходимых» дверей и стен) — [мир. трансформ, размер, тип, локально]
@@ -389,6 +390,8 @@ func wall_open(L: float, hh: float, t: float, lx: float, ly: float, lz: float, m
 				box(0.08, tp - b, t + 0.06, lx + c + sd * (w / 2.0 + 0.04), ly + b, lz, frame, {"collide": false})
 			if b > 0.01:
 				box(w + 0.2, 0.07, t + 0.16, lx + c, ly + b - 0.07, lz, frame, {"collide": false})
+				if glass_on:
+					box(w, tp - b, 0.03, lx + c, ly + b, lz, M("window"), {"collide": false})
 				box(0.05, tp - b, t * 0.4, lx + c, ly + b, lz, frame, {"collide": false})
 				box(w, 0.05, t * 0.4, lx + c, ly + (b + tp) / 2.0, lz, frame, {"collide": false})
 		x0 = c + w / 2.0
@@ -405,13 +408,22 @@ func wall_open_z(L: float, hh: float, t: float, lx: float, ly: float, lz: float,
 	pop()
 
 ## Двускатная крыша с коньком вдоль X; ly — высота стен
-func roof_gable(w: float, d: float, rise: float, ly: float, m: Material, gable: Material = null, over: float = 0.45) -> void:
+func roof_gable(w: float, d: float, rise: float, ly: float, m: Material, gable: Material = null, over: float = 0.45, trim: Material = null) -> void:
 	var a := atan2(rise, d / 2.0)
 	var L := (d / 2.0 + over) / cos(a)
+	var tm: Material = trim if trim != null else M("wood_dark")
 	for sd: float in [1.0, -1.0]:
 		var cy := ly + rise - sin(a) * L / 2.0 + 0.05
 		var cz := cos(a) * L / 2.0 * sd
 		box(w + over * 2.0, 0.14, L, 0, cy - 0.07, cz, m, {"rx": a * sd, "collide": false})
+		# 0.24: причелины по торцам и подзор по свесу — крыша не выглядит плоской плитой
+		for ex: float in [-1.0, 1.0]:
+			box(0.09, 0.26, L + 0.04, ex * (w / 2.0 + over + 0.02), cy - 0.12, cz, tm, {"rx": a * sd, "collide": false})
+		box(w + over * 2.0 + 0.1, 0.18, 0.06, 0, cy - 0.07 - sin(a) * L / 2.0 - 0.1, sd * (d / 2.0 + over) + sd * 0.02, tm, {"collide": false})
+	# «коньки» — скрещённые доски над торцами конька
+	for ex: float in [-1.0, 1.0]:
+		for k: float in [-1.0, 1.0]:
+			box(0.07, 0.07, 0.75, ex * (w / 2.0 + over + 0.02), ly + rise + 0.05, k * 0.2, tm, {"rx": -k * 0.75, "collide": false})
 	box(w + over * 2.0 + 0.1, 0.16, 0.22, 0, ly + rise - 0.02, 0, M("wood_dark"), {"collide": false})
 	if gable != null:
 		var pr := PrismMesh.new()
@@ -434,15 +446,43 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 	if w >= 4.0 and dw < 2.0:
 		front.append([-w * 0.31, 0.85, 1.0, 1.85])
 		front.append([w * 0.31, 0.85, 1.0, 1.85])
+	glass_on = o.get("glass", false)
 	wall_open(w, hh, t, 0, 0, d / 2.0 - t / 2.0, wall_m, front, fr)
 	wall_open(w, hh, t, 0, 0, -d / 2.0 + t / 2.0, wall_m, [[w * 0.2, 1.0, 1.0, 1.85]] if w >= 4.0 else [], fr)
 	var side: Array = [[0.0, 0.85, 1.0, 1.85]] if d >= 3.5 else []
 	wall_open_z(d - t * 2.0, hh, t, -w / 2.0 + t / 2.0, 0, 0, wall_m, side, fr)
 	wall_open_z(d - t * 2.0, hh, t, w / 2.0 - t / 2.0, 0, 0, wall_m, side, fr)
+	glass_on = false
 	box(w - 0.1, 0.12, d - 0.1, 0, 0, 0, M("planks"))
 	# каменный цоколь уходит в землю: дом не висит над склоном
 	if lift <= 0.0:
-		box(w + 0.24, 1.2, d + 0.24, 0, -1.1, 0, M("stone"), {"collide": false})
+		box(w + 0.24, 1.25, d + 0.24, 0, -1.1, 0, o.get("plinth", M("stone")), {"collide": false})
+	# 0.24: ставни, ящики с цветами под окнами, фонарь у двери
+	if o.has("shutter"):
+		var shm := tinted("planks", o["shutter"])
+		if w >= 4.0 and dw < 2.0:
+			for sx: float in [-1.0, 1.0]:
+				_shutters_x(sx * w * 0.31, d / 2.0 + 0.03, 0.85, w, shm)
+			_shutters_x(w * 0.2, -d / 2.0 - 0.03, 1.0, w, shm)
+		if d >= 3.5:
+			for sx: float in [-1.0, 1.0]:
+				push(Vector3(sx * (w / 2.0 + 0.03), 0, 0), sx * PI / 2.0)
+				_shutters_x(0.0, 0.0, 0.85, d, shm)
+				pop()
+	if o.get("flowers", false) and w >= 4.0 and dw < 2.0:
+		var fcols := [Color(0.9, 0.2, 0.25), Color(0.98, 0.85, 0.2), Color(0.95, 0.5, 0.75), Color(0.97, 0.97, 0.95), Color(0.6, 0.35, 0.85)]
+		for sx: float in [-1.0, 1.0]:
+			var fx := sx * w * 0.31
+			box(0.95, 0.16, 0.22, fx, 0.8, d / 2.0 + 0.13, fr, {"collide": false})
+			box(0.85, 0.07, 0.15, fx, 0.96, d / 2.0 + 0.13, M("leaves"), {"collide": false})
+			for k in 5:
+				var fc: Color = fcols[(k + int(absf(hx * 3.0 + hz))) % fcols.size()]
+				mesh_part(Models.sphere(0.065, 6, 4), Transform3D(Basis.IDENTITY, Vector3(fx - 0.34 + k * 0.17, 1.07, d / 2.0 + 0.13 + (0.03 if k % 2 else -0.03))), Tex.color_mat(fc, {"roughness": 0.8}))
+	if o.get("lantern", false) and dw < 2.0:
+		var lx2 := dw / 2.0 + 0.32
+		box(0.05, 0.05, 0.22, lx2, 2.22, d / 2.0 + 0.1, M("dark"), {"collide": false})
+		box(0.15, 0.22, 0.15, lx2, 1.98, d / 2.0 + 0.22, M("lamp"), {"collide": false})
+		box(0.2, 0.05, 0.2, lx2, 2.2, d / 2.0 + 0.22, M("dark"), {"collide": false})
 	# угловые брёвна
 	for cx: float in [-w / 2.0, w / 2.0]:
 		for cz: float in [-d / 2.0, d / 2.0]:
@@ -452,7 +492,7 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 		box(w + 0.7, 0.3, 0.12, 0, hh + 0.2, d / 2.0 + 0.3, fr, {"collide": false})
 	else:
 		var rise: float = o.get("rise", minf(2.2, d * 0.42))
-		roof_gable(w, d, rise, hh, roof_m, o.get("gable", wall_m))
+		roof_gable(w, d, rise, hh, roof_m, o.get("gable", wall_m), float(o.get("over", 0.45)), o.get("trim", fr))
 	if o.get("chimney", false):
 		box(0.65, hh + 1.6, 0.65, w * 0.3, 0, -d * 0.25, M("stone"))
 		box(0.8, 0.15, 0.8, w * 0.3, hh + 1.6, -d * 0.25, M("stone"), {"collide": false})
@@ -460,13 +500,21 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 	if dw < 2.0 and not o.get("no_leaf", false):
 		# створка распахнута к стене и без коллизии: не загораживает проход ни игроку, ни жителям
 		var ang := 1.5
-		box(dw - 0.08, 2.0, 0.06, -dw / 2.0 + cos(ang) * (dw / 2.0), 0.12, d / 2.0 + 0.04 + sin(ang) * (dw / 2.0), M("wood_dark"), {"ry": -ang, "collide": false})
+		var door_m: Material = tinted("planks", o["door_c"]) if o.has("door_c") else M("wood_dark")
+		box(dw - 0.08, 2.0, 0.06, -dw / 2.0 + cos(ang) * (dw / 2.0), 0.12, d / 2.0 + 0.04 + sin(ang) * (dw / 2.0), door_m, {"ry": -ang, "collide": false})
 	if o.get("porch", false):
 		box(w, 0.14, 1.7, 0, 0, d / 2.0 + 0.85, M("planks"))
 		for sd: float in [-1.0, 1.0]:
 			box(0.14, hh - 0.2, 0.14, sd * (w / 2.0 - 0.15), 0, d / 2.0 + 1.6, fr)
 		box(w + 0.3, 0.1, 2.0, 0, hh - 0.25, d / 2.0 + 0.95, roof_m, {"rx": 0.18, "collide": false})
 		bench(w * 0.3, d / 2.0 + 1.2, 0.0, 1.4)
+		# 0.24: перила веранды по бокам и у края (посередине — проход к двери)
+		for sd: float in [-1.0, 1.0]:
+			var rxp := sd * (w / 2.0 - 0.15)
+			box(0.06, 0.06, 1.55, rxp, 0.95, d / 2.0 + 0.82, fr, {"collide": false})
+			box(w / 2.0 - 1.05, 0.06, 0.06, sd * (w / 4.0 + 0.375), 0.95, d / 2.0 + 1.6, fr, {"collide": false})
+			for k in 4:
+				box(0.05, 0.8, 0.05, rxp, 0.14, d / 2.0 + 0.25 + k * 0.42, fr, {"collide": false})
 	if o.get("interior", true):
 		_interior(w, d, o.get("kind", "home"))
 	# дом, где жители прячутся ночью и по тревоге: точка у двери и точка внутри
@@ -479,6 +527,16 @@ func house(hx: float, hz: float, ry: float, w: float, d: float, hh: float, wall_
 			for cz: float in [-d / 2.0 + 0.2, d / 2.0 - 0.2]:
 				cyl(0.14, 0.16, lift + 6.0, cx, -lift - 6.0, cz, M("wood_dark"), {"seg": 7})
 	pop()
+
+## Пара ставен по бокам окна шириной wwin (центр cx, наружная плоскость стены z); wl — длина стены (ставни не наезжают на углы)
+func _shutters_x(cx: float, z: float, wwin: float, wl: float, m: Material) -> void:
+	var room := wl / 2.0 - 0.14 - (absf(cx) + wwin / 2.0 + 0.04)
+	var sw := clampf(room, 0.2, wwin * 0.45)
+	for sd: float in [-1.0, 1.0]:
+		var sx := cx + sd * (wwin / 2.0 + 0.04 + sw / 2.0)
+		box(sw, 0.95, 0.04, sx, 0.95, z, m, {"collide": false})
+		for yy: float in [1.1, 1.6]:
+			box(sw * 0.9, 0.05, 0.02, sx, yy, z + signf(z + 0.0001) * 0.03, M("dark"), {"collide": false})
 
 func _interior(w: float, d: float, kind: String) -> void:
 	var wd := M("wood_dark")
@@ -1293,7 +1351,18 @@ func _lighthouse() -> void:
 	sw["on"] = true
 	# дом смотрителя
 	var hx := 9.0
-	house(hx, 0, 0, 8, 6, 3, M("brick"), M("red"), {"chimney": true, "gable": M("white")})
+	house(hx, 0, 0, 8, 6, 3, M("brick"), M("red"), {"chimney": true, "gable": M("white"), "glass": true, "frame": M("white"), "trim": M("white"),
+		"shutter": Color(0.2, 0.35, 0.6), "flowers": true, "lantern": true, "door_c": Color(0.2, 0.35, 0.6)})
+	# 0.24: спасательный круг и якорь у дома, клумба, мачта с сигнальными флагами
+	ring(0.22, 0.34, Transform3D(Basis(Vector3.FORWARD, PI / 2.0), Vector3(hx + 4.07, 1.7, 1.6)), M("cloth_red"))
+	flower_bed(hx - 2.2, 4.0, 2.4, 0.8)
+	var mx := hx + 5.0
+	var mz := -3.8
+	cyl(0.06, 0.08, 7.0, mx, 0, mz, M("white"), {"seg": 6})
+	box(2.2, 0.05, 0.05, mx, 6.2, mz, M("white"), {"collide": false})
+	var flag_c := [Color(0.9, 0.15, 0.15), Color(0.95, 0.85, 0.15), Color(0.15, 0.3, 0.75), Color(0.95, 0.95, 0.95)]
+	for k in 4:
+		box(0.5, 0.45, 0.03, mx + (k % 2) * 1.6 - 0.8, 5.65 - (k / 2) * 0.55, mz, Tex.mat("cloth", flag_c[k], false, 1.0, {"double": true}), {"collide": false})
 	ground(1.4, 5.5, hx, 6.0, M("gravel"))
 	ground(5.0, 1.3, hx - 3.0, 5.5, M("gravel"), 0.25)
 	# сарай с лодкой
@@ -1433,6 +1502,22 @@ func _radio() -> void:
 	for i in 6:
 		box(2, 0.9, 0.7, -8 + i * 3.5 * (1.0 if i % 2 else 0.6), 0, -9 + (i % 3) * 1.5, M("concrete"), {"ry": i * 0.7})
 	car_wreck(-9, 9, 0.6, Color(0.55, 0.6, 0.75))
+	# 0.24: большая спутниковая тарелка на постаменте и растяжки вышки
+	cyl(0.9, 1.1, 0.4, -11.5, 0, 1.0, M("concrete"), {"seg": 10})
+	cyl(0.25, 0.3, 2.4, -11.5, 0.4, 1.0, M("steel"), {"seg": 8})
+	cyl(2.2, 2.2, 0.12, 0, 0, 0, M("white"), {"rx": 0.8, "ry": 0.6, "collide": false, "center": Vector3(-11.5, 3.3, 1.0), "seg": 18})
+	cyl(0.6, 0.0, 0.5, 0, 0, 0, M("white"), {"rx": 0.8 + PI, "ry": 0.6, "collide": false, "center": Vector3(-11.5 - 0.15 * sin(0.6), 3.0, 1.0 - 0.15 * cos(0.6)), "seg": 12})
+	for k in 3:
+		var fa := 0.6 + k * TAU / 3.0
+		box(0.04, 1.8, 0.04, -11.5 + sin(0.6) * 0.8 + cos(fa) * 0.7, 3.2, 1.0 + cos(0.6) * 0.8 - sin(fa) * 0.7, M("dark"), {"collide": false, "rx": -0.5})
+	collider_box(Vector3(2.0, 2.8, 2.0), Vector3(-11.5, 1.4, 1.0))
+	for sv: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		var top := Vector3(sv.x * 1.2, 15.0, sv.y * 1.2)
+		var anc := Vector3(sv.x * 11.5, 0.35, sv.y * 11.5)
+		var dv := anc - top
+		var mid := (anc + top) / 2.0
+		box(dv.length(), 0.03, 0.03, mid.x, mid.y - 0.015, mid.z, M("dark"), {"collide": false, "ry": atan2(-dv.z, dv.x), "rz": atan2(dv.y, Vector2(dv.x, dv.z).length())})
+		box(0.6, 0.35, 0.6, anc.x, 0, anc.z, M("concrete"), {"collide": false})
 	crate("wood", bx - 2.5, 1.5, 0.08, 0.2)
 	crate("military", bx + 3.0, 2.6, 0.08, 0.0)
 	crate("case_blue", bx + 3.2, -1.4, 0.08, 0.3)
@@ -1943,6 +2028,11 @@ func _plane_cabin() -> void:
 		collider_box(Vector3(L, 0.7, 0.12), Vector3(xc, fy + 0.35, sd * 1.36))
 		collider_box(Vector3(L, 2.0, 0.12), Vector3(xc, fy + 1.6, sd * 1.66))
 	collider_box(Vector3(L, 0.2, 3.0), Vector3(xc, 3.42, 0))
+	# 0.24: обшивка салона — матовый пластик (металл фюзеляжа изнутри отсвечивал синим), изнутри — иллюминаторы
+	cyl(1.72, 1.72, L, 0, 0, 0, Tex.mat("concrete", Color(0.86, 0.84, 0.78), true, 0.6, {"double": true, "roughness": 0.95}), {"collide": false, "rz": PI / 2.0, "center": Vector3(xc, 1.7, 0), "seg": 16})
+	for sd: float in [-1.0, 1.0]:
+		for i in 7:
+			box(0.26, 0.34, 0.04, -8.4 + i * 1.1, 2.17, sd * 1.61, Tex.color_mat(Color(0.75, 0.85, 0.95), {"emission": Color(0.6, 0.75, 0.9), "emission_energy": 0.6}), {"collide": false})
 	# переборка у хвоста
 	cyl(1.75, 1.75, 0.08, 0, 0, 0, M("white"), {"collide": false, "rz": PI / 2.0, "center": Vector3(x0, 1.7, 0), "seg": 16})
 	box(0.05, 1.9, 0.75, x0 + 0.05, fy, 0, M("steel"), {"collide": false})
@@ -2216,20 +2306,314 @@ func _field(g: Vector2, gi: int) -> void:
 		for sx: float in [-2.9, 2.9]:
 			(mon["field_spots"] as Array).append(wpos(g.x + sx, 0.0, g.y - 1.5 + r * 1.0))
 
+# =================== 0.24: убранство деревень ===================
+## Стиль деревни по названию: материалы стен, крыш, цвет ставен, деревья, забор
+func _vstyle() -> Dictionary:
+	var nm := String(mon.get("villageName", ""))
+	if mon.get("fishing", false):
+		return {"kind": "fish", "walls": [tinted("planks", Color(0.72, 0.24, 0.2)), tinted("planks", Color(0.92, 0.72, 0.35)), tinted("planks", Color(0.45, 0.62, 0.8)),
+			tinted("planks", Color(0.95, 0.93, 0.88)), tinted("planks", Color(0.5, 0.7, 0.62))],
+			"roofs": [tinted("planks", Color(0.32, 0.3, 0.3)), M("thatch"), tinted("planks", Color(0.45, 0.25, 0.2))],
+			"trim": M("white"), "shutters": [Color(0.2, 0.35, 0.55), Color(0.95, 0.95, 0.92), Color(0.25, 0.45, 0.3)], "tree": "palm", "fence": "picket"}
+	if nm.find("Пальм") >= 0:
+		return {"kind": "palm", "walls": [Tex.mat("logwall", Color(1.0, 0.9, 0.7), true, 0.3), tinted("planks", Color(1.0, 0.88, 0.62)), tinted("planks", Color(0.85, 0.62, 0.42))],
+			"roofs": [Tex.mat("thatch", Color(1.05, 0.95, 0.72), true, 0.5), Tex.mat("thatch", Color(0.85, 0.75, 0.5), true, 0.5)],
+			"trim": tinted("planks", Color(0.5, 0.36, 0.24)), "shutters": [Color(0.15, 0.6, 0.62), Color(0.9, 0.45, 0.35), Color(0.95, 0.75, 0.25)], "tree": "palm", "fence": "bamboo"}
+	if nm.find("Степн") >= 0:
+		return {"kind": "steppe", "walls": [Tex.mat("concrete", Color(0.98, 0.96, 0.9), true, 0.3), Tex.mat("concrete", Color(0.95, 0.9, 0.78), true, 0.3)],
+			"roofs": [M("thatch"), Tex.mat("thatch", Color(0.85, 0.78, 0.6), true, 0.5)],
+			"trim": tinted("planks", Color(0.3, 0.45, 0.7)), "shutters": [Color(0.3, 0.5, 0.8), Color(0.35, 0.6, 0.4)], "tree": "round", "fence": "wattle"}
+	return {"kind": "forest", "walls": [M("logs"), Tex.mat("logwall", Color(0.85, 0.72, 0.58), true, 0.25), tinted("planks", Color(0.62, 0.3, 0.22))],
+		"roofs": [tinted("planks", Color(0.42, 0.34, 0.3)), tinted("planks", Color(0.3, 0.38, 0.32)), M("thatch")],
+		"trim": tinted("planks", Color(0.93, 0.9, 0.82)), "shutters": [Color(0.25, 0.5, 0.35), Color(0.7, 0.2, 0.18), Color(0.25, 0.4, 0.65)], "tree": "pine", "fence": "rail"}
+
+## Опции дома для стиля: i — номер дома (материалы по кругу)
+func _vhouse(st: Dictionary, i: int, extra: Dictionary = {}) -> Dictionary:
+	var o := {"glass": true, "frame": st["trim"], "trim": st["trim"], "shutter": (st["shutters"] as Array)[i % (st["shutters"] as Array).size()],
+		"flowers": i % 3 != 2, "lantern": true, "door_c": [Color(0.55, 0.3, 0.2), Color(0.3, 0.42, 0.55), Color(0.42, 0.5, 0.3)][i % 3]}
+	o.merge(extra, true)
+	return o
+
+static var _crown_mesh: Mesh
+## Декоративное дерево: ствол твёрдый, крона без коллизии
+func tree_deco(lx: float, lz: float, s: float, kind: String) -> void:
+	if _crown_mesh == null:
+		_crown_mesh = Models.deformed(Models.sphere(1.0, 10, 7), 0.25, 53, Vector3(1.0, 0.85, 1.0))
+	var ry0 := fposmod(lx * 1.3 + lz * 0.7, TAU)
+	match kind:
+		"palm":
+			var lean := 0.12 + fposmod(lx * 0.37, 0.15)
+			var top := Vector3(lx, 0, lz)
+			var seg_h := 1.2 * s
+			for k in 5:
+				var a := lean * (k + 1) * 0.5
+				var c := top + Vector3(sin(a) * seg_h * 0.5 * cos(ry0), seg_h * 0.5 * cos(a), sin(a) * seg_h * 0.5 * sin(ry0))
+				cyl(0.13 * s - k * 0.012, 0.16 * s - k * 0.012, seg_h + 0.05, 0, 0, 0, M("bark"), {"collide": false, "seg": 7, "center": c,
+					"rx": a * sin(ry0), "rz": -a * cos(ry0)})
+				top = top + Vector3(sin(a) * seg_h * cos(ry0), seg_h * cos(a), sin(a) * seg_h * sin(ry0))
+			collider_box(Vector3(0.32 * s, 2.5, 0.32 * s), Vector3(lx, 1.25, lz))
+			var fm := Tex.mat("leaves", Color(0.45, 0.75, 0.32), true, 1.0, {"double": true})
+			for k in 8:
+				var fa := ry0 + k * TAU / 8.0
+				push(top, fa)
+				box(0.55 * s, 0.03, 2.4 * s, 0, -0.35 * s, 1.1 * s, fm, {"rx": 0.45 + (k % 2) * 0.25, "collide": false})
+				pop()
+			for k in 3:
+				mesh_part(Models.sphere(0.13 * s, 6, 4), Transform3D(Basis.IDENTITY, top + Vector3(cos(k * 2.1) * 0.2, -0.25, sin(k * 2.1) * 0.2)), Tex.color_mat(Color(0.45, 0.32, 0.18)))
+		"pine":
+			cyl(0.14 * s, 0.2 * s, 1.6 * s, lx, 0, lz, M("bark"), {"seg": 7})
+			var pm := Tex.mat("leaves", Color(0.3, 0.5, 0.3), true, 0.9)
+			for k in 4:
+				cyl(0.0, (1.7 - k * 0.32) * s, 1.9 * s, lx, (1.2 + k * 1.15) * s, lz, pm, {"collide": false, "seg": 9, "ry": ry0 + k})
+		"birch":
+			cyl(0.1 * s, 0.14 * s, 4.0 * s, lx, 0, lz, Tex.color_mat(Color(0.92, 0.9, 0.86), {"roughness": 0.8}), {"seg": 7})
+			for k in 4:
+				box(0.13 * s, 0.05, 0.13 * s, lx, (0.6 + k * 0.85) * s, lz, M("dark"), {"collide": false, "ry": ry0 + k})
+			var bm := Tex.mat("leaves", Color(0.75, 0.9, 0.45), true, 0.9)
+			for k in 3:
+				mesh_part(_crown_mesh, Transform3D(Basis(Vector3.UP, ry0 + k).scaled(Vector3(1.1, 1.4, 1.1) * s * (1.0 - k * 0.15)), Vector3(lx + (k - 1) * 0.3 * s, (3.6 + k * 0.7) * s, lz)), bm)
+		_:
+			cyl(0.15 * s, 0.22 * s, 2.0 * s, lx, 0, lz, M("bark"), {"seg": 7})
+			var rm := M("leaves")
+			mesh_part(_crown_mesh, Transform3D(Basis(Vector3.UP, ry0).scaled(Vector3(1.9, 1.5, 1.9) * s), Vector3(lx, 3.1 * s, lz)), rm)
+			mesh_part(_crown_mesh, Transform3D(Basis(Vector3.UP, ry0 + 1.0).scaled(Vector3(1.2, 1.0, 1.2) * s), Vector3(lx + 0.8 * s, 2.6 * s, lz + 0.5 * s)), rm)
+			# яблоки
+			for k in 6:
+				var ap := Vector3(lx + cos(k * 1.05 + ry0) * 1.6 * s, (2.5 + (k % 3) * 0.4) * s, lz + sin(k * 1.05 + ry0) * 1.6 * s)
+				mesh_part(Models.sphere(0.08, 6, 4), Transform3D(Basis.IDENTITY, ap), Tex.color_mat(Color(0.8, 0.15, 0.1)))
+
+## Гирлянда флажков между точками (провисает посередине)
+func bunting(a: Vector3, b: Vector3, sag: float = 0.6) -> void:
+	var n := maxi(4, int(a.distance_to(b) / 0.7))
+	var cols := [Color(0.85, 0.2, 0.2), Color(0.95, 0.8, 0.2), Color(0.2, 0.5, 0.85), Color(0.25, 0.7, 0.35), Color(0.95, 0.95, 0.92)]
+	var prism := PrismMesh.new()
+	prism.size = Vector3(0.28, 0.34, 0.01)
+	var prev := a
+	for i in range(1, n + 1):
+		var tt := float(i) / n
+		var p := a.lerp(b, tt) - Vector3(0, sag * 4.0 * tt * (1.0 - tt), 0)
+		var dv := p - prev
+		var hl := Vector2(dv.x, dv.z).length()
+		var mid := (p + prev) / 2.0
+		box(dv.length(), 0.02, 0.02, mid.x, mid.y - 0.01, mid.z, M("rope"), {"ry": atan2(-dv.z, dv.x), "rz": atan2(dv.y, hl), "collide": false})
+		var c: Color = cols[i % cols.size()]
+		var basis := Basis(Vector3.UP, atan2(-dv.z, dv.x)) * Basis(Vector3.FORWARD, PI)
+		mesh_part(prism, Transform3D(basis, mid - Vector3(0, 0.19, 0)), Tex.mat("cloth", c, false, 1.0, {"double": true}))
+		prev = p
+
+## Полоса дорожки от a до b (координаты монумента), y — высота верха (разные, чтобы полосы не мерцали)
+func path_strip(a: Vector2, b: Vector2, wdt: float, m: Material, y: float = 0.03) -> void:
+	var v := b - a
+	var mid := (a + b) / 2.0
+	box(wdt, y, v.length(), mid.x, 0.0, mid.y, m, {"ry": atan2(v.x, v.y), "collide": false})
+	# камешки по краям
+	var g: RandomNumberGenerator = world.rng
+	for i in int(v.length() / 1.6):
+		var pp := a.lerp(b, (i + 0.5) / maxf(1.0, int(v.length() / 1.6)))
+		var nrm := Vector2(-v.y, v.x).normalized() * (wdt / 2.0 + 0.15) * (1.0 if i % 2 else -1.0)
+		box(0.22, 0.08, 0.18, pp.x + nrm.x, 0.0, pp.y + nrm.y, M("stone"), {"ry": g.randf() * 3.0, "collide": false})
+
+## Точка у двери дома (центр, поворот, глубина) с отступом ext
+static func door_pt(hx: float, hz: float, ry: float, d: float, ext: float) -> Vector2:
+	var L := d / 2.0 + ext
+	return Vector2(hx + L * sin(ry), hz + L * cos(ry))
+
+## Мощёная площадь с бордюром
+func plaza(r: float, lx: float = 0.0, lz: float = 0.0) -> void:
+	cyl(r, r, 0.06, lx, 0, lz, Tex.mat("rock", Color(0.78, 0.74, 0.68), true, 1.4), {"collide": false, "seg": 28})
+	var n := int(TAU * r / 0.9)
+	for i in n:
+		var a := i * TAU / n
+		box(0.75, 0.1, 0.28, lx + cos(a) * (r + 0.05), 0.0, lz + sin(a) * (r + 0.05), M("stone"), {"ry": -a + PI / 2.0, "collide": false})
+
+## Забор-кольцо радиуса R вокруг деревни; skip(a) — где проход. Коллизия — по прежним 5-метровым пролётам
+func ring_fence(R: float, st: Dictionary, skip: Callable) -> void:
+	var kind := String(st["fence"])
+	var post_m := M("wood_dark")
+	var rail_m := M("planks")
+	match kind:
+		"picket":
+			post_m = M("white")
+			rail_m = M("white")
+		"bamboo":
+			post_m = Tex.mat("bark", Color(0.85, 0.78, 0.45), true, 0.6)
+			rail_m = post_m
+		"wattle":
+			rail_m = Tex.mat("bark", Color(0.7, 0.55, 0.38), true, 0.8)
+	for i in 30:
+		var a := (i / 30.0) * TAU
+		if skip.call(a):
+			continue
+		var c := Vector2(cos(a), sin(a)) * R
+		var ry := -a + PI / 2.0
+		push(Vector3(c.x, 0, c.y), ry)
+		collider_box(Vector3(5.0, 1.1, 0.15), Vector3(0, 0.55, 0))
+		box(0.18, 1.45, 0.18, -2.5, 0, 0, post_m, {"collide": false})
+		cyl(0.0, 0.14, 0.18, -2.5, 1.45, 0, post_m, {"collide": false, "seg": 4})
+		match kind:
+			"picket":
+				for k in 12:
+					box(0.1, 1.0, 0.03, -2.3 + k * 0.41, 0, 0.04, rail_m, {"collide": false})
+					cyl(0.0, 0.07, 0.12, -2.3 + k * 0.41, 1.0, 0.04, rail_m, {"collide": false, "seg": 4, "ry": PI / 4.0})
+				for yy: float in [0.25, 0.75]:
+					box(5.0, 0.08, 0.04, 0, yy, 0.0, rail_m, {"collide": false})
+			"bamboo":
+				for k in 20:
+					cyl(0.045, 0.05, 1.05 + (k % 3) * 0.12, -2.4 + k * 0.25, 0, 0, rail_m, {"collide": false, "seg": 5})
+				for yy: float in [0.3, 0.85]:
+					box(5.0, 0.05, 0.05, 0, yy, 0.06, M("rope"), {"collide": false})
+			"wattle":
+				for k in 6:
+					box(0.07, 1.15, 0.07, -2.0 + k * 0.8, 0, 0, post_m, {"collide": false})
+				for yy in 7:
+					box(4.95, 0.11, 0.06, 0, 0.12 + yy * 0.13, 0.03 if yy % 2 else -0.03, rail_m, {"collide": false})
+			_:
+				for yy: float in [0.35, 0.8]:
+					box(5.0, 0.12, 0.08, 0, yy, 0, rail_m, {"collide": false, "rz": 0.02})
+				box(5.2, 0.1, 0.1, 0, 0.6, 0.0, rail_m, {"collide": false, "rx": 0.0, "rz": 0.18})
+		pop()
+
+## Ворота: два столба и перекладина с крышей и вывеской; проход вдоль оси ry, ширина w
+func gate(lx: float, lz: float, ry: float, w: float, st: Dictionary) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	var pm: Material = st["trim"] if String(st["kind"]) != "forest" else M("wood_dark")
+	for sd: float in [-1.0, 1.0]:
+		box(0.32, 3.3, 0.32, sd * w / 2.0, 0, 0, pm)
+		box(0.42, 0.25, 0.42, sd * w / 2.0, 0, 0, M("stone"), {"collide": false})
+	box(w + 1.0, 0.22, 0.3, 0, 3.05, 0, pm, {"collide": false})
+	box(w + 1.4, 0.07, 0.9, 0, 3.4, 0.22, (st["roofs"] as Array)[0], {"rx": 0.35, "collide": false})
+	box(w + 1.4, 0.07, 0.9, 0, 3.4, -0.22, (st["roofs"] as Array)[0], {"rx": -0.35, "collide": false})
+	box(2.2, 0.55, 0.06, 0, 2.35, 0.16, M("wood_light"), {"collide": false})
+	box(2.0, 0.08, 0.07, 0, 2.6, 0.18, M("wood_dark"), {"collide": false})
+	for sd: float in [-1.0, 1.0]:
+		box(0.03, 0.25, 0.03, sd * 0.8, 2.9, 0.16, M("rope"), {"collide": false})
+		lamp_post_wall(sd * (w / 2.0 + 0.2), 2.4, 0.2)
+	pop()
+
+## Фонарь на кронштейне (без света)
+func lamp_post_wall(lx: float, ly: float, lz: float) -> void:
+	box(0.05, 0.05, 0.25, lx, ly + 0.2, lz, M("dark"), {"collide": false})
+	box(0.15, 0.22, 0.15, lx, ly - 0.02, lz + 0.15, M("lamp"), {"collide": false})
+	box(0.2, 0.05, 0.2, lx, ly + 0.2, lz + 0.15, M("dark"), {"collide": false})
+
+## Ветряная мельница (внутрь не войти): каменная башня, крыша, четыре крыла
+func windmill(lx: float, lz: float, ry: float, wall_m: Material) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	cyl(1.35, 1.8, 5.6, 0, 0, 0, wall_m, {"seg": 8, "ry": PI / 8.0})
+	cyl(1.5, 1.5, 0.2, 0, 5.5, 0, M("wood_dark"), {"collide": false, "seg": 8, "ry": PI / 8.0})
+	cyl(0.0, 1.75, 2.0, 0, 5.7, 0, M("thatch"), {"collide": false, "seg": 8, "ry": PI / 8.0})
+	box(1.0, 2.0, 0.1, 0, 0, 1.72, M("wood_dark"), {"collide": false, "rx": -0.08})
+	box(1.2, 0.12, 0.2, 0, 2.0, 1.75, M("stone"), {"collide": false})
+	for k in 3:
+		box(0.5, 0.6, 0.08, sin(k * 2.1 + 1.0) * 1.5, 2.6 + k * 0.9, cos(k * 2.1 + 1.0) * 1.5, M("window"), {"collide": false, "ry": k * 2.1 + 1.0})
+	# вал и крылья
+	cyl(0.12, 0.12, 1.2, 0, 0, 0, M("wood_dark"), {"collide": false, "rx": PI / 2.0, "center": Vector3(0, 5.8, 1.6), "seg": 8})
+	var hub := Vector3(0, 5.8, 2.2)
+	var sail := Tex.mat("canvas", Color(0.92, 0.88, 0.78), true, 0.6, {"double": true})
+	for k in 4:
+		var th := k * PI / 2.0 + 0.35
+		var dir := Vector3(-sin(th), cos(th), 0)
+		var c := hub + dir * 2.4
+		box(0.12, 4.6, 0.1, c.x, c.y - 2.3, c.z, M("wood_dark"), {"rz": th, "collide": false})
+		var c2 := hub + dir * 2.7 + Vector3(cos(th), sin(th), 0) * 0.45
+		box(0.75, 3.6, 0.03, c2.x, c2.y - 1.8, c2.z + 0.04, sail, {"rz": th, "collide": false})
+	pop()
+
+func hay_bale(lx: float, lz: float, ry: float) -> void:
+	cyl(0.6, 0.6, 1.1, 0, 0, 0, Tex.mat("thatch", Color(1.1, 1.0, 0.75), true, 0.8), {"rx": PI / 2.0, "ry": ry, "collide": false, "center": Vector3(lx, 0.58, lz), "seg": 12})
+	collider_box(Vector3(1.2, 1.15, 1.15), Vector3(lx, 0.58, lz), ry)
+
+func beehive(lx: float, lz: float) -> void:
+	box(0.6, 0.45, 0.6, lx, 0, lz, M("wood_dark"), {"collide": false})
+	for k in 3:
+		box(0.55 - k * 0.08, 0.22, 0.55 - k * 0.08, lx, 0.45 + k * 0.2, lz, Tex.mat("thatch", Color(1.0, 0.85, 0.5), true, 0.6), {"collide": false})
+	box(0.12, 0.05, 0.05, lx, 0.5, lz + 0.3, M("dark"), {"collide": false})
+	collider_box(Vector3(0.6, 1.05, 0.6), Vector3(lx, 0.52, lz))
+
+## Клумба: каменный бордюр и цветы
+func flower_bed(lx: float, lz: float, w: float, d: float, ry: float = 0.0) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	box(w, 0.08, d, 0, 0, 0, M("soil"), {"collide": false})
+	for sd: float in [-1.0, 1.0]:
+		box(w + 0.2, 0.18, 0.1, 0, 0, sd * (d / 2.0 + 0.05), M("stone"), {"collide": false})
+		box(0.1, 0.18, d, sd * (w / 2.0 + 0.05), 0, 0, M("stone"), {"collide": false})
+	var cols := [Color(0.9, 0.2, 0.25), Color(0.98, 0.85, 0.2), Color(0.95, 0.5, 0.75), Color(0.97, 0.97, 0.95), Color(0.55, 0.35, 0.9)]
+	var nx := int(w / 0.3)
+	var nz := int(d / 0.3)
+	for i in nx:
+		for j in nz:
+			var px := -w / 2.0 + 0.15 + i * 0.3 + (0.05 if j % 2 else 0.0)
+			var pz := -d / 2.0 + 0.15 + j * 0.3
+			box(0.03, 0.3, 0.03, px, 0.05, pz, M("crop"), {"collide": false})
+			mesh_part(Models.sphere(0.07, 6, 4), Transform3D(Basis.IDENTITY, Vector3(px, 0.38, pz)), Tex.color_mat(cols[(i * 3 + j) % cols.size()], {"roughness": 0.8}))
+	pop()
+
+## Доска объявлений
+func notice_board(lx: float, lz: float, ry: float) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	for sd: float in [-1.0, 1.0]:
+		box(0.12, 2.1, 0.12, sd * 0.85, 0, 0, M("wood_dark"), {"collide": false})
+	box(1.6, 1.0, 0.06, 0, 0.9, 0, M("planks"), {"collide": false})
+	box(1.9, 0.07, 0.4, 0, 2.05, 0, M("wood_dark"), {"collide": false, "rx": 0.2})
+	var pc := [Color(0.95, 0.93, 0.85), Color(0.9, 0.85, 0.7), Color(0.95, 0.9, 0.8)]
+	for k in 4:
+		box(0.32, 0.4, 0.01, -0.5 + k * 0.33, 1.15 + (k % 2) * 0.25, 0.04, Tex.color_mat(pc[k % 3]), {"collide": false, "rz": 0.08 * (k - 1.5)})
+	pop()
+
+## Подсолнухи рядком
+func sunflowers(lx: float, lz: float, n: int, ry: float = 0.0) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	for i in n:
+		var px := -n * 0.25 + i * 0.5
+		var hh := 1.5 + fposmod(px * 7.3, 0.5)
+		box(0.05, hh, 0.05, px, 0, 0, M("crop"), {"collide": false})
+		cyl(0.2, 0.2, 0.05, 0, 0, 0, Tex.color_mat(Color(0.98, 0.8, 0.12)), {"collide": false, "rx": PI / 2.0 - 0.3, "center": Vector3(px, hh, 0.06), "seg": 10})
+		cyl(0.1, 0.1, 0.06, 0, 0, 0, Tex.color_mat(Color(0.3, 0.2, 0.1)), {"collide": false, "rx": PI / 2.0 - 0.3, "center": Vector3(px, hh, 0.08), "seg": 8})
+	pop()
+
+## Телега
+func cart(lx: float, lz: float, ry: float, load_m: Material = null) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	box(2.4, 0.1, 1.3, 0, 0.6, 0, M("wood_dark"), {"collide": false})
+	for sd: float in [-1.0, 1.0]:
+		box(2.4, 0.4, 0.06, 0, 0.7, sd * 0.65, M("wood_dark"), {"collide": false})
+		cyl(0.55, 0.55, 0.08, 0, 0, 0, M("wood_dark"), {"rx": PI / 2.0, "collide": false, "center": Vector3(0.2, 0.55, sd * 0.75), "seg": 10})
+		cyl(0.12, 0.12, 0.12, 0, 0, 0, M("dark"), {"rx": PI / 2.0, "collide": false, "center": Vector3(0.2, 0.55, sd * 0.8), "seg": 8})
+		box(1.8, 0.06, 0.06, 1.9, 0.25, sd * 0.35, M("wood_dark"), {"collide": false, "ry": sd * 0.1, "rz": -0.3})
+	if load_m != null:
+		box(2.2, 0.45, 1.15, 0, 0.7, 0, load_m, {"collide": false})
+		box(1.6, 0.3, 0.9, 0, 1.15, 0, load_m, {"collide": false})
+	collider_box(Vector3(2.4, 1.0, 1.4), Vector3(0, 0.5, 0))
+	pop()
+
 func _village() -> void:
 	label(mon.get("villageName", "Деревня"))
 	if mon.get("fishing", false):
 		_fishing_village()
 		return
 	var pl := M("planks")
-	var th := M("thatch")
-	ground(4.0, 46, 0, 0, M("dirt"), PI / 2.0)
-	ground(3.2, 18, 0, -9, M("dirt"))
-	house(-12, -10, 0.3, 5.0, 5.0, 2.6, pl, th, {"porch": true})
-	house(12, -11, -0.3, 5.0, 5.0, 2.6, pl, th, {"chimney": true})
-	house(-14, 8, PI / 2.0 + 0.2, 5.0, 4.5, 2.6, pl, th, {"kind": "store"})
-	house(14, 9, -PI / 2.0, 5.0, 5.0, 2.6, pl, th, {"porch": true})
-	house(0, -18, 0, 7.0, 5.0, 2.8, pl, th, {"chimney": true, "porch": true})
+	var st := _vstyle()
+	var kind := String(st["kind"])
+	var walls: Array = st["walls"]
+	var roofs: Array = st["roofs"]
+	# 0.24: улица между воротами, мощёная площадь, дорожки к дверям
+	ground(3.6, 50, 0, 0, M("dirt"), PI / 2.0)
+	plaza(6.6)
+	var path_m := Tex.mat("sand", Color(0.74, 0.64, 0.5), true, 0.4)
+	var hs := [
+		[-12.0, -10.0, 0.3, 5.0, 5.0, 2.6, {"porch": true}],
+		[12.0, -11.0, -0.3, 5.0, 5.0, 2.6, {"chimney": true}],
+		[-14.0, 8.0, PI / 2.0 + 0.2, 5.0, 4.5, 2.6, {"kind": "store"}],
+		[14.0, 9.0, -PI / 2.0, 5.0, 5.0, 2.6, {"porch": true}],
+		[0.0, -18.0, 0.0, 7.0, 5.0, 2.8, {"chimney": true, "porch": true}],
+	]
+	for i in hs.size():
+		var h: Array = hs[i]
+		var ho: Dictionary = h[6]
+		house(h[0], h[1], h[2], h[3], h[4], h[5], walls[i % walls.size()], roofs[i % roofs.size()], _vhouse(st, i, ho))
+		var dp := door_pt(h[0], h[1], h[2], h[4], 2.1 if ho.get("porch", false) else 0.4)
+		var to := Vector2(dp.x, signf(dp.y) * 1.7) if absf(dp.x) > 7.0 else dp.normalized() * 6.5
+		path_strip(dp, to, 1.4, path_m, 0.03 + i * 0.002)
 	fire(0, 0)
 	for k in 3:
 		var a := k * TAU / 3.0 + 0.9
@@ -2249,6 +2633,7 @@ func _village() -> void:
 		_field(g, gi)
 		fence(g.x - 2.6, g.y - 2.2, g.x + 2.6, g.y - 2.2, pl, 0.8)
 		fence(g.x - 2.6, g.y + 2.2, g.x + 2.6, g.y + 2.2, pl, 0.8)
+		scarecrow(g.x + (0.8 if gi == 0 else -0.8), g.y - 2.9, 0.2 * (gi * 2 - 1))
 		gi += 1
 	# лавка фермера: семена, удобрения, ведро, грядка
 	mon["traders"].append(_stall(11, 2, 1.39, Color(0.72, 0.58, 0.22), "farmer"))
@@ -2257,16 +2642,92 @@ func _village() -> void:
 	woodpile(-16.5, 12.5, 1.2, 2)
 	for lp: Vector2 in [Vector2(-3, 3), Vector2(4, -6), Vector2(-9, 12), Vector2(10, 14), Vector2(18, 2)]:
 		lamp_post(lp.x, lp.y, 3.2)
-	for i in 30:
-		var a := (i / 30.0) * TAU
-		if absf(cos(a)) > 0.96:
-			continue
-		box(5.0, 1.0, 0.12, cos(a) * 24.0, 0, sin(a) * 24.0, pl, {"ry": -a + PI / 2.0})
-		box(0.15, 1.3, 0.15, cos(a + 0.105) * 24.0, 0, sin(a + 0.105) * 24.0, pl, {"collide": false})
+	# флажки над площадью
+	bunting(Vector3(-3, 3.05, 3), Vector3(4, 3.05, -6), 0.55)
+	bunting(Vector3(-3, 3.05, 3), Vector3(-9, 3.05, 12), 0.4)
+	# забор с воротами на обоих концах улицы
+	# (проходы по бокам ворот прежние, широкие — их закрывают только кусты без коллизии: жители и банды ходят как раньше)
+	ring_fence(24.0, st, func(a: float) -> bool: return absf(cos(a)) > 0.96)
+	for sx: float in [-1.0, 1.0]:
+		gate(sx * 24.0, 0.0, PI / 2.0, 4.6, st)
+		for sz: float in [-1.0, 1.0]:
+			for k in 4:
+				bush_deco(sx * (23.6 - k * 0.1), sz * (3.3 + k * 1.15), 0.75 + (k % 2) * 0.15)
+	# деревья, клумбы, доска объявлений
+	var trees := [Vector2(-7, -20.5), Vector2(10.5, -20.5), Vector2(-19.5, -13.5), Vector2(17.5, -14.5), Vector2(-7, 18), Vector2(9, 17), Vector2(-12, 17), Vector2(17, 15)]
+	for i in trees.size():
+		var tp: Vector2 = trees[i]
+		var tk := String(st["tree"])
+		if kind == "forest" and i % 3 == 1:
+			tk = "birch"
+		elif kind == "palm" and i % 3 == 2:
+			tk = "round"
+		elif kind == "steppe" and i % 4 == 3:
+			tk = "birch"
+		tree_deco(tp.x, tp.y, 1.0 + fposmod(tp.x * 0.37 + tp.y * 0.11, 0.35), tk)
+	for sx: float in [-2.5, 2.5]:
+		flower_bed(sx, -12.6, 2.0, 0.9)
+	notice_board(-2.8, -9.6, 0.0)
+	cart(5.6, -21.0, 0.2, Tex.mat("thatch", Color(1.1, 1.0, 0.75), true, 0.8) if kind != "palm" else null)
+	match kind:
+		"palm":
+			pavilion(-19.3, -8.3, 1.16, roofs[0])
+			hammock(Vector2(-7, 18), Vector2(-12, 17))
+			for bp: Vector2 in [Vector2(20.0, -5.6), Vector2(20.6, -7.0)]:
+				barrel_deco(bp.x, bp.y, 0.0, Color(0.9, 0.75, 0.55))
+		_:
+			windmill(-19.5, -8.5, atan2(19.5, 8.5), walls[0] if kind == "steppe" else M("stone"))
+			hay_bale(20.2, -6.2, 0.3)
+			hay_bale(18.7, -6.9, -0.4)
+			beehive(-20.2, 5.0)
+			beehive(-20.4, 6.4)
+			if kind == "steppe":
+				sunflowers(-17.0, 1.7, 9)
+				sunflowers(17.0, 2.6, 7)
 	crate("barrel", 9, -3)
 	crate("wood", -9, 0, 0, 0.5)
 	mon["guardPosts"] = [wpos(-21, 0, 1.2), wpos(21, 0, 1.2), wpos(0, 0, 20.5)]
 	mon["homePoints"] = [wpos(-4, 0, 2), wpos(4, 0, -2), wpos(-7, 0, -8), wpos(7, 0, -6), wpos(0, 0, -12), wpos(-9, 0, 4), wpos(9, 0, 3), wpos(2, 0, 14)]
+	view(Vector3(-22.0, 1.7, 0.0), Vector3(-10.0, 1.5, -6.0))
+	view(Vector3(3.0, 1.7, -6.0), Vector3(0.0, 1.8, -16.0))
+
+## Пугало у огорода
+func scarecrow(lx: float, lz: float, ry: float) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	box(0.08, 1.9, 0.08, 0, 0, 0, M("wood_dark"), {"collide": false})
+	box(1.3, 0.07, 0.07, 0, 1.4, 0, M("wood_dark"), {"collide": false})
+	box(0.55, 0.6, 0.25, 0, 1.0, 0, Tex.mat("cloth", Color(0.55, 0.3, 0.25), false, 1.0), {"collide": false})
+	box(1.1, 0.22, 0.2, 0, 1.33, 0, Tex.mat("cloth", Color(0.55, 0.3, 0.25), false, 1.0), {"collide": false})
+	mesh_part(Models.sphere(0.2, 8, 6), Transform3D(Basis.IDENTITY, Vector3(0, 1.85, 0)), Tex.mat("canvas", Color(0.9, 0.82, 0.6), false, 1.0))
+	cyl(0.38, 0.38, 0.03, 0, 1.98, 0, M("thatch"), {"collide": false, "seg": 10})
+	cyl(0.0, 0.2, 0.3, 0, 2.0, 0, M("thatch"), {"collide": false, "seg": 10})
+	pop()
+
+## Навес на столбах (открытый со всех сторон) со столом и лавками
+func pavilion(lx: float, lz: float, ry: float, roof_m: Material) -> void:
+	push(Vector3(lx, 0, lz), ry)
+	for cx: float in [-2.0, 2.0]:
+		for cz: float in [-1.5, 1.5]:
+			cyl(0.1, 0.12, 2.6, cx, 0, cz, M("bark"), {"seg": 7})
+	box(4.6, 0.15, 3.6, 0, 2.55, 0, M("wood_dark"), {"collide": false})
+	roof_gable(4.2, 3.0, 1.3, 2.6, roof_m, null, 0.5)
+	table(0.0, 0.0, 0.0)
+	bench(0.0, -0.9, 0.0, 1.6)
+	bench(0.0, 0.9, 0.0, 1.6)
+	pop()
+
+## Гамак между двумя деревьями
+func hammock(a: Vector2, b: Vector2) -> void:
+	var v := b - a
+	var L := v.length()
+	var mid := (a + b) / 2.0
+	push(Vector3(mid.x, 0, mid.y), atan2(-v.y, v.x))
+	for sd: float in [-1.0, 1.0]:
+		box(L * 0.25, 0.03, 0.03, sd * L * 0.37, 1.3, 0, M("rope"), {"collide": false, "rz": -sd * 0.25})
+	box(L * 0.45, 0.04, 0.9, 0, 0.95, 0, Tex.mat("cloth", Color(0.85, 0.35, 0.3), false, 1.0, {"double": true}), {"collide": false})
+	for k in 3:
+		box(L * 0.45, 0.045, 0.1, 0, 0.955, -0.3 + k * 0.3, Tex.mat("cloth", Color(0.95, 0.85, 0.3), false, 1.0, {"double": true}), {"collide": false})
+	pop()
 
 ## Деревня рыбаков: локальная +Z смотрит в море, причал уходит в воду
 ## высота рельефа в локальных координатах монумента
@@ -2280,15 +2741,38 @@ func _fishing_village() -> void:
 	var wd := M("wood_dark")
 	var lw := -float(mon["baseY"])          # уровень моря в локальных координатах
 	var deck_y := minf(0.0, lw + 1.0)        # настил причала на метр выше воды
+	var st := _vstyle()
+	var walls: Array = st["walls"]
+	var roofs: Array = st["roofs"]
 	ground(3.5, 30, 0, -4, M("dirt"))
 	ground(30, 3.0, 0, 2, M("dirt"))
-	house(-14, -4, PI / 2.0, 5.0, 5.0, 2.6, pl, th, {"porch": true})
-	house(14, -3, -PI / 2.0, 5.0, 5.0, 2.6, pl, th, {"chimney": true})
-	house(-8, -15, 0.25, 5.0, 4.5, 2.6, pl, th, {"kind": "store"})
-	house(8, -15, -0.25, 5.0, 5.0, 2.6, pl, th, {"porch": true})
-	house(0, -20, 0, 7.0, 5.0, 2.8, pl, th, {"chimney": true, "porch": true})
+	# 0.24: крашеные дома (красный, охра, голубой, белый, зелёный), белые наличники, ставни, цветы
+	house(-14, -4, PI / 2.0, 5.0, 5.0, 2.6, walls[0], roofs[0], _vhouse(st, 0, {"porch": true}))
+	house(14, -3, -PI / 2.0, 5.0, 5.0, 2.6, walls[1], roofs[1], _vhouse(st, 1, {"chimney": true}))
+	house(-8, -15, 0.25, 5.0, 4.5, 2.6, walls[2], roofs[2], _vhouse(st, 2, {"kind": "store"}))
+	house(8, -15, -0.25, 5.0, 5.0, 2.6, walls[3], roofs[0], _vhouse(st, 3, {"porch": true}))
+	house(0, -20, 0, 7.0, 5.0, 2.8, walls[4], roofs[1], _vhouse(st, 4, {"chimney": true, "porch": true}))
+	var path_m := Tex.mat("sand", Color(0.8, 0.72, 0.58), true, 0.4)
+	plaza(5.5, 0, -3)
+	path_strip(Vector2(-9.4, -4), Vector2(-5.5, -3.4), 1.4, path_m, 0.03)
+	path_strip(Vector2(11.1, -3), Vector2(5.5, -3), 1.4, path_m, 0.032)
+	path_strip(Vector2(-7.35, -12.4), Vector2(-1.7, -12.4), 1.4, path_m, 0.034)
+	path_strip(Vector2(6.86, -10.5), Vector2(1.7, -10.5), 1.4, path_m, 0.036)
+	for sx: float in [-2.9, 2.9]:
+		flower_bed(sx, -14.9, 2.0, 0.9)
+	notice_board(3.2, -6.5, -0.74)
+	for sx: float in [-1.0, 1.0]:
+		ground(6.0, 3.0, sx * 18.0, 2.0, M("dirt"))
+		gate(sx * 18.5, 2.0, PI / 2.0, 5.2, st)
+	for tp: Vector2 in [Vector2(-20, -6), Vector2(20.5, -6.5), Vector2(-19, 7), Vector2(19, 7), Vector2(12.5, -19), Vector2(-18.5, 16), Vector2(-12.5, -20)]:
+		tree_deco(tp.x, tp.y, 1.0 + fposmod(tp.x * 0.37 + tp.y * 0.11, 0.35), "palm")
 	# лодочный сарай на берегу, открытый к морю
-	house(14, 17, 0.15, 6.0, 7.0, 3.0, pl, wd, {"door_w": 4.2, "kind": "store", "rise": 1.8})
+	house(14, 17, 0.15, 6.0, 7.0, 3.0, walls[0], roofs[0], _vhouse(st, 0, {"door_w": 4.2, "kind": "store", "rise": 1.8}))
+	# спасательные круги на стене сарая
+	push(Vector3(14, 0, 17), 0.15)
+	for sx: float in [-3.04, 3.04]:
+		ring(0.22, 0.34, Transform3D(Basis(Vector3.FORWARD, PI / 2.0), Vector3(sx, 1.8, 1.0)), M("cloth_red"))
+	pop()
 	boat(14, 16.5, 0.12, PI / 2.0 + 0.15, Color(0.85, 0.85, 0.8))
 	fire(0, -3)
 	for k in 3:
@@ -2397,25 +2881,24 @@ func _fishing_village() -> void:
 		mesh_part(Models.sphere(0.35, 10, 6), Transform3D(Basis.IDENTITY, Vector3(bp.x, lw + 0.1, bp.y)), M("cloth_red"))
 	# хижина на сваях с мостками
 	# дверь — к мосткам (раньше смотрела в море, и войти было нельзя)
-	house(-12, 31, PI, 4.5, 4.0, 2.6, pl, th, {"lift": 0.6, "kind": "store"})
+	house(-12, 31, PI, 4.5, 4.0, 2.6, walls[2], th, _vhouse(st, 2, {"lift": 0.6, "kind": "store"}))
 	box(1.4, 0.15, Vector2(3.0, 0.6).length(), -12, 0.2, 23.5, pl, {"rx": atan2(-0.6, 3.0), "force_collide": true})
 	box(1.4, 0.15, 4.0, -12, 0.45, 27.25, pl)
 	for zz: float in [25.5, 27.5]:
 		for sd: float in [-1.0, 1.0]:
 			cyl(0.12, 0.14, 7.0, -12 + sd * 0.65, -6.4, zz, wd, {"seg": 6})
 	# забор только со стороны суши
-	for i in 30:
-		var a := (i / 30.0) * TAU
-		if absf(cos(a)) > 0.96 or sin(a) * 24.0 > -3.0 or absf(sin(a) + 1.0) < 0.02:
-			continue
-		box(5.0, 1.0, 0.12, cos(a) * 24.0, 0, sin(a) * 24.0, pl, {"ry": -a + PI / 2.0})
-		box(0.15, 1.3, 0.15, cos(a + 0.105) * 24.0, 0, sin(a + 0.105) * 24.0, pl, {"collide": false})
+	ring_fence(24.0, st, func(a: float) -> bool: return absf(cos(a)) > 0.96 or sin(a) * 24.0 > -3.0)
 	for lp: Vector2 in [Vector2(-3, 0), Vector2(4, -9), Vector2(-9, 9), Vector2(9, 9), Vector2(-0.8, 19)]:
 		lamp_post(lp.x, lp.y, 3.2)
+	bunting(Vector3(-3, 3.05, 0), Vector3(4, 3.05, -9), 0.5)
+	bunting(Vector3(-9, 3.05, 9), Vector3(9, 3.05, 9), 0.3)
 	rock_deco(-20, 20, 1.3)
 	rock_deco(20, 24, 1.0)
 	crate("barrel", 9, -3)
 	crate("wood", -9, 0, 0, 0.5)
 	crate("chest", px + 2.5, 58.0, deck_y, 0.4)
 	mon["guardPosts"] = [wpos(-21, 0, 1.2), wpos(21, 0, 1.2), wpos(17, 0, -14)]
+	view(Vector3(-15.0, 1.7, 6.0), Vector3(-6.0, 1.5, -4.0))
+	view(Vector3(6.0, 1.7, -4.0), Vector3(0.0, 1.8, -18.0))
 	mon["homePoints"] = [wpos(-4, 0, 1), wpos(4, 0, -1), wpos(-8, 0, -9), wpos(8, 0, -8), wpos(0, 0, -13), wpos(-8, 0, 15), wpos(3, 0, 16), wpos(10, 0, 4)]

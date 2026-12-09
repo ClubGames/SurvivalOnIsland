@@ -15,7 +15,7 @@ env:
 jobs:
   monuments:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
 
@@ -55,11 +55,11 @@ jobs:
       - name: Monument review screenshots
         continue-on-error: true
         env:
-          MON_TYPES: "wreck,lighthouse,radio,military,plane,bandit_base"
+          MON_TYPES: "village_fish,village_palm,village_forest,village_steppe,lighthouse,wreck,radio,military,plane,bandit_base,ruins"
         run: |
           set +e
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools > /dev/null
-          timeout -k 10 1300 xvfb-run -a -s "-screen 0 1600x900x24" stdbuf -oL -eL ~/godot/godot --rendering-driver vulkan --resolution 1600x900 -- --shots=/tmp/shots --seed=12345 --mon-only ${MON_TYPES:+--mon-types=$MON_TYPES} 2>&1 | tee /tmp/monshots.log
+          timeout -k 10 2200 xvfb-run -a -s "-screen 0 1600x900x24" stdbuf -oL -eL ~/godot/godot --rendering-driver vulkan --resolution 1600x900 -- --shots=/tmp/shots --seed=12345 --mon-only ${MON_TYPES:+--mon-types=$MON_TYPES} 2>&1 | tee /tmp/monshots.log
           python3 .github/scripts/annotate.py /tmp/monshots.log "Обзор монументов" 0
           ls /tmp/shots | grep "^m_" | head -100
           rm -f /tmp/shots/0*.jpg

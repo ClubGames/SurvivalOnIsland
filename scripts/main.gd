@@ -7489,6 +7489,10 @@ func _mon_review() -> void:
 		if tp == "loose":
 			continue
 		var key := tp + ("_fish" if m.get("fishing", false) else "")
+		# 0.24: у деревень свой стиль — на обзор каждая (палмовая, лесная, степная, рыбацкая)
+		if tp == "village" and not m.get("fishing", false):
+			var vn := String(m.get("villageName", ""))
+			key = "village_" + ("palm" if vn.find("Пальм") >= 0 else ("steppe" if vn.find("Степн") >= 0 else "forest"))
 		if done.has(key) or (not mon_types.is_empty() and not mon_types.has(key)):
 			continue
 		done[key] = true
