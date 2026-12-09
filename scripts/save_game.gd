@@ -202,7 +202,7 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 	for dp in g.deploys:
 		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
 			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1)), "owner": String(dp.get("owner", "")),
-			"hp": float(dp.get("hp", 0.0)), "fuel": float(dp.get("fuel", 0.0))})
+			"hp": float(dp.get("hp", 0.0)), "fuel": float(dp.get("fuel", 0.0)), "farm": Farm.pack(dp) if dp.has("plants") else {}})
 	d["deploys"] = deps
 	var blds: Array = []
 	for b in g.builds:
@@ -393,6 +393,8 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 			dp["t"] = float(dd.get("t", 0.0))
 		if dd.get("lit", false):
 			Deploy.set_lit(g, dp, true, true)
+		if dp.has("plants"):
+			Farm.unpack(dp, dd.get("farm", {}))
 		if Deploy.is_boat(String(dd["kind"])):
 			dp["hp"] = float(dd.get("hp", dp["hp"]))
 			dp["fuel"] = float(dd.get("fuel", 0.0))

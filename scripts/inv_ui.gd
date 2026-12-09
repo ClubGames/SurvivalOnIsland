@@ -434,6 +434,13 @@ func _refresh_cont() -> void:
 			cont_status.add_theme_color_override("font_color", Hud.C_DIM)
 		else:
 			cont_status.add_theme_color_override("font_color", Hud.C_ACC)
+	elif String(cont.get("kind", "")) == "composter":
+		var units := 0
+		for cs in cont["items"]:
+			if cs != null and Farm.ORGANIC.has(String(cs["id"])):
+				units += int(Farm.ORGANIC[String(cs["id"])]) * int(cs["n"])
+		cont_status.text = ("преет: %d орг." % units) if units >= Farm.COMPOST_NEED else "положите остатки еды"
+		cont_status.add_theme_color_override("font_color", Hud.C_ACC if units >= Farm.COMPOST_NEED else Hud.C_DIM)
 	elif Deploy.is_cupboard(String(cont.get("kind", ""))):
 		var has := Deploy.cup_has_res(cont)
 		cont_status.text = "чинит дом" if has else "положите материалы"
@@ -535,6 +542,19 @@ func _refresh_detail() -> void:
 		detail.add_child(gl)
 	if Crafting.SMELT.has(id):
 		detail.add_child(hud._stat_row("В печи", Items.item_name(Crafting.SMELT[id])))
+	if it.has("seed") and Farm.CROPS.has(String(it["seed"])):
+		var cd: Dictionary = Farm.CROPS[String(it["seed"])]
+		var best := "spring"
+		for sn in Farm.SEASONS:
+			if float(cd["season"][sn]) > float(cd["season"][best]):
+				best = sn
+		detail.add_child(hud._stat_row("Созревает", "≈%d мин в хороших условиях" % roundi(float(cd["grow"]) / 60.0)))
+		detail.add_child(hud._stat_row("Удобно", "%d…%d °C, лучший сезон — %s" % [int(cd["temp"][0]), int(cd["temp"][1]), String(Farm.SEASON_NAMES[best]).to_lower()]))
+		detail.add_child(hud._stat_row("Пьёт", ["мало", "умеренно", "много"][clampi(int((float(cd["drink"]) - 0.6) / 0.4), 0, 2)]))
+	if it.has("fert"):
+		detail.add_child(hud._stat_row("Плодородие", "+%d%% грядке" % roundi(float(it["fert"]) * 100.0)))
+	if Farm.ORGANIC.has(id):
+		detail.add_child(hud._stat_row("В компостер", "%d орг. (нужно %d на порцию)" % [int(Farm.ORGANIC[id]), Farm.COMPOST_NEED]))
 	detail.add_child(hud._stat_row("В стопке", "%d / %d" % [int(s["n"]), Items.stack_of(id)]))
 	if it.has("price"):
 		detail.add_child(hud._stat_row("Продать торговцу", "%d" % Items.sell_price_of(id, int(s["n"]))))
@@ -630,6 +650,12 @@ func _kind_name(id: String) -> String:
 		return "Боеприпасы"
 	if it.has("deploy") or it.has("build"):
 		return "Постройка"
+	if it.has("seed"):
+		return "Семена"
+	if it.has("fert"):
+		return "Удобрение"
+	if it.has("bucket"):
+		return "Инструмент фермера"
 	if id == "scrap":
 		return "Валюта"
 	if int(it.get("stack", 1)) >= 1000:
@@ -642,9 +668,15 @@ func _can_place(key: String, j: int, id: String) -> bool:
 		return String(Items.ITEMS.get(id, {}).get("wear", "")) == String(Inv.WEAR_SLOTS[j])
 	if key == "cont" and not cont.is_empty() and Deploy.is_cupboard(String(cont.get("kind", ""))) and not Deploy.CUP_RES.has(id):
 		return false
+	if key == "cont" and not cont.is_empty() and String(cont.get("kind", "")) == "composter" and not Farm.ORGANIC.has(id) and id != "compost":
+		return false
 	return true
 
 const CUP_REFUSE := "В шкаф строителя кладут только дерево, камень и металл"
+const COMPOST_REFUSE := "В компостер кладут остатки еды: ягоды, грибы, фрукты, урожай, рыбу и мясо"
+
+func _refuse_msg() -> String:
+	return COMPOST_REFUSE if String(cont.get("kind", "")) == "composter" else CUP_REFUSE
 
 ## Перенос n штук из ячейки (fk, i) в (tk, j): в пустую, в такую же стопку или обмен местами
 func move(fk: String, i: int, tk: String, j: int, n: int) -> bool:
@@ -658,7 +690,7 @@ func move(fk: String, i: int, tk: String, j: int, n: int) -> bool:
 	n = clampi(n, 1, int(src["n"]))
 	if not _can_place(tk, j, src["id"]):
 		if tk == "cont":
-			hud.message(CUP_REFUSE, "warn")
+			hud.message(_refuse_msg(), "warn")
 		return false
 	var dst = B[j]
 	# модуль, брошенный на оружие в инвентаре, ставится на него
@@ -743,7 +775,7 @@ func quick_move(key: String, i: int) -> void:
 		return
 	if not cont.is_empty():
 		if not _can_place("cont", 0, String(s["id"])):
-			hud.message(CUP_REFUSE, "warn")
+			hud.message(_refuse_msg(), "warn")
 			return
 		var left2 := Inv.add_stack(cont["items"], s)
 		if left2 >= int(s["n"]):
@@ -1077,8 +1109,8 @@ func _recipe_tile(rid: String, p, wb: int) -> Button:
 	b.custom_minimum_size = Vector2(86, 86)
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(select_recipe.bind(rid))
-	b.tooltip_text = Items.item_name(rid)
-	var ic := Icons.rect(rid, 62)
+	b.tooltip_text = Items.item_name(Crafting.out_id(rid))
+	var ic := Icons.rect(Crafting.out_id(rid), 62)
 	ic.position = Vector2(12, 10)
 	ic.size = Vector2(62, 62)
 	b.add_child(ic)
@@ -1118,25 +1150,28 @@ func _refresh_recipe(p, wb: int) -> void:
 		return
 	var rid := sel_recipe
 	var r: Dictionary = Crafting.RECIPES[rid]
-	var it: Dictionary = Items.ITEMS.get(rid, {})
+	var it: Dictionary = Items.ITEMS.get(Crafting.out_id(rid), {})
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 14)
 	rec_detail.add_child(head)
-	head.add_child(Icons.rect(rid, 96))
+	head.add_child(Icons.rect(Crafting.out_id(rid), 96))
 	var hv := VBoxContainer.new()
 	hv.alignment = BoxContainer.ALIGNMENT_CENTER
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(hv)
-	var nm: Label = hud._label(Items.item_name(rid) + ("  ×%d" % int(r["out"]) if int(r["out"]) > 1 else ""), 22, Hud.C_TEXT, hud.f_title)
+	var nm: Label = hud._label(Items.item_name(Crafting.out_id(rid)) + ("  ×%d" % int(r["out"]) if int(r["out"]) > 1 else ""), 22, Hud.C_TEXT, hud.f_title)
 	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hv.add_child(nm)
-	hv.add_child(hud._label("%s  ·  %d с" % [_kind_name(rid), int(r["time"])], 14, Hud.C_ACC, hud.f_bold))
+	hv.add_child(hud._label("%s  ·  %d с" % [_kind_name(Crafting.out_id(rid)), int(r["time"])], 14, Hud.C_ACC, hud.f_bold))
 	var dl: Label = hud._label(String(it.get("desc", "")), 14, Hud.C_DIM)
 	dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rec_detail.add_child(dl)
 	if int(r["wb"]) > 0:
 		var ok := wb >= int(r["wb"])
 		rec_detail.add_child(hud._label(("✓ " if ok else "✕ ") + "Верстак ур. %d рядом" % int(r["wb"]), 15, Hud.C_GOOD if ok else Hud.C_WARN, hud.f_bold))
+	if bool(r.get("fire", false)):
+		var fok := Crafting.near_fire(p)
+		rec_detail.add_child(hud._label(("✓ " if fok else "✕ ") + "Горящий костёр или печь рядом", 15, Hud.C_GOOD if fok else Hud.C_WARN, hud.f_bold))
 	rec_detail.add_child(hud._sep())
 	rec_detail.add_child(hud._label("НУЖНО", 13, Hud.C_DIM, hud.f_bold))
 	var known := Crafting.known(p, rid)
@@ -1368,7 +1403,7 @@ func _refresh_tech_detail(p, wb: int) -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 14)
 	tech_detail.add_child(head)
-	head.add_child(Icons.rect(rid, 96))
+	head.add_child(Icons.rect(Crafting.out_id(rid), 96))
 	var hv := VBoxContainer.new()
 	hv.alignment = BoxContainer.ALIGNMENT_CENTER
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1497,9 +1532,9 @@ func tick_ui() -> void:
 			b.theme_type_variation = "SlotActive" if i == 0 else "Slot"
 			b.custom_minimum_size = Vector2(64, 64)
 			b.focus_mode = Control.FOCUS_NONE
-			b.tooltip_text = "%s — отменить" % Items.item_name(e["rid"])
+			b.tooltip_text = "%s — отменить" % Items.item_name(Crafting.out_id(String(e["rid"])))
 			b.pressed.connect(_cancel.bind(i))
-			var ic := Icons.rect(e["rid"], 46)
+			var ic := Icons.rect(Crafting.out_id(String(e["rid"])), 46)
 			ic.position = Vector2(9, 6)
 			ic.size = Vector2(46, 46)
 			b.add_child(ic)

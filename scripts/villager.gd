@@ -6,6 +6,8 @@ const NAMES := ["Ману", "Кеони", "Лейла", "Тамаш", "Ной", 
 
 var village: Dictionary
 var state := "wander"
+var at_field := false      # 0.22: житель работает на огороде деревни
+var field_goal := false
 var goal = null
 var wait_t := 0.0
 var speed := 1.6
@@ -98,12 +100,24 @@ func ai(dt: float) -> void:
 	if goal == null:
 		wait_t -= dt
 		stop()
+		if at_field:
+			pose = "crouch"     # работает на огороде: пропалывает, сажает, собирает урожай
 		if wait_t <= 0.0:
-			var hp_list: Array = village["homePoints"]
-			goal = hp_list[randi() % hp_list.size()]
+			at_field = false
+			var plots: Array = village.get("plots", [])
+			if not plots.is_empty() and randf() < 0.4:
+				var pl: Array = plots[randi() % plots.size()]
+				var pp: Vector3 = pl[0]
+				goal = pp + Vector3(randf_range(-0.5, 0.5), 0, 0.55)
+				field_goal = true
+			else:
+				var hp_list: Array = village["homePoints"]
+				goal = hp_list[randi() % hp_list.size()]
+				field_goal = false
 	elif move_to(goal, speed, dt, 0.8):
 		goal = null
-		wait_t = randf_range(3.0, 11.0)
+		at_field = field_goal
+		wait_t = randf_range(8.0, 18.0) if at_field else randf_range(3.0, 11.0)
 
 ## Прятаться ли сейчас: ночь, рядом угроза или в деревне тревога
 func wants_hide() -> bool:

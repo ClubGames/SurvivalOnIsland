@@ -251,7 +251,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			pass
 		elif p == "loot" and event.is_action("interact"):
 			hud.loot_all()
-		elif (p == "trade" or p == "village" or p == "note") and event.is_action("interact"):
+		elif (p == "trade" or p == "village" or p == "note" or p == "farm") and event.is_action("interact"):
 			hud.close_panel()
 		elif p == "saves" and event.is_action("pause"):
 			hud.saves_close()
@@ -1822,6 +1822,10 @@ func prompt_for(it) -> String:
 						(", топливо %d с" % ceili(float(it.get("fuel", 0.0)))) if String(it["kind"]) == "motor_boat" else ""]
 				"rain_barrel":
 					return "[E] Бочка для дождя — воды: %d" % Inv.count(it["items"], "water")
+				"planter":
+					return Farm.prompt(it)
+				"composter":
+					return "[E] Компостер — компоста: %d" % Inv.count(it["items"], "compost")
 				"sleeping_bag", "bed":
 					if not owns_spawn(it):
 						return "%s игрока %s" % [it["name"], it["owner"]]
@@ -1914,6 +1918,8 @@ func interact_with(it) -> void:
 				player.mount(it)
 			elif String(it["kind"]).begins_with("workbench"):
 				hud.open_craft(it)
+			elif Farm.is_planter(String(it["kind"])):
+				hud.open_farm(it)
 			elif Deploy.is_spawn(String(it["kind"])):
 				if owns_spawn(it):
 					pickup_deploy(it)
@@ -2507,6 +2513,9 @@ func pickup_deploy(d: Dictionary) -> void:
 	if d.has("items") and not Inv.is_empty(d["items"]):
 		hud.message("Сначала освободите %s" % String(d["name"]).to_lower(), "warn")
 		return
+	if Farm.is_planter(String(d["kind"])) and Farm.has_plants(d):
+		hud.message("Сначала соберите урожай или выкопайте растения", "warn")
+		return
 	if net.mode == "client":
 		net.send_pickup_deploy(d)
 		return
@@ -2620,6 +2629,10 @@ func _tick_crafting(dt: float) -> void:
 			elif Deploy.is_cupboard(String(d["kind"])) and Deploy.tick_cupboard(self, d, dt) > 0:
 				hud.container_changed(d)
 				world.mark(d)
+			elif String(d["kind"]) == "composter" and Farm.tick_composter(d, dt):
+				hud.container_changed(d)
+				world.mark(d)
+		Farm.tick_all(self, dt)
 	# лампочка шкафа строителя: горит, пока в нём есть материалы для ремонта (у всех — по содержимому)
 	for d in deploys:
 		if Deploy.is_cupboard(String(d["kind"])):
@@ -2636,7 +2649,7 @@ func _tick_crafting(dt: float) -> void:
 		var done := Crafting.tick(player, dt)
 		if done != "":
 			sfx.play("craft")
-			hud.pickup(done, int(Crafting.RECIPES[done]["out"]))
+			hud.pickup(Crafting.out_id(done), int(Crafting.RECIPES[done]["out"]))
 			hud.craft_changed()
 
 # ---------------- директор ----------------
@@ -3151,6 +3164,7 @@ func update(dt: float, input_active: bool) -> void:
 	story.tick(dt)
 	_biome_tick(dt)
 	_tick_crafting(dt)
+	Farm.tick_fields(self, dt)
 	weather.tick_local(dt, player.camera, player.position)
 	sky.update(hour)
 	world.player_pos = player.position
@@ -3177,6 +3191,10 @@ func update(dt: float, input_active: bool) -> void:
 	if hud.panel == "inventory" and not hud.inv_ui.cont.is_empty():
 		var cp: Vector3 = hud.inv_ui.cont["pos"]
 		if cp.distance_to(pp) > 4.5 or not world.interactables.has(hud.inv_ui.cont):
+			hud.close_panel()
+	if hud.panel == "farm" and not autotest:
+		var fd: Dictionary = hud.farm_ui.d
+		if fd.is_empty() or (fd["pos"] as Vector3).distance_to(pp) > 5.0 or not world.interactables.has(fd):
 			hud.close_panel()
 	_tick_holds(dt, input_active)
 	events.tick_visual(dt)
@@ -3416,6 +3434,7 @@ func _vm_shots() -> void:
 	await _gallery_shot("38_held_guns", ["pistol", "shotgun", "rifle", "bow"], true)
 	await _gallery_shot("39_held_light", ["torch", "oil_lamp", "flashlight", "rock", "fishing_rod"], true)
 	await _gallery_shot("40_held_items", ["water", "medkit", "bandage", "wristwatch", "building_plan"], false)
+	await _gallery_shot("41_held_farm", ["bucket_fresh", "seed_corn", "potato", "corn", "pumpkin", "compost"], false)
 	player.hp = 100.0
 
 ## Витрина: модели в ряд перед камерой, повёрнуты боком. merged — слить детали, как у NPC (проверка Models.flatten)
@@ -6092,6 +6111,243 @@ func _test_v210() -> bool:
 	for e in errs:
 		_log("ОШИБКА v0.21: " + str(e))
 	_log("v0.21 проверка: %s" % ("OK" if errs.is_empty() else "FAIL"))
+	return errs.is_empty()
+
+## v0.22: фермерство — грядка (посадка, полив, удобрение, рост, скрещивание, урожай), соль и бочка для дождя,
+## компостер, сохранение и сеть, поля и лавка фермера в деревнях, навоз с разделки, блюда у огня
+func _test_v220() -> bool:
+	var errs: Array = []
+	var keep := player.position
+	_revive(player.position)
+	# 1. предметы, рецепты, иконки семян
+	for fid: String in ["planter", "composter", "bucket", "bucket_fresh", "bucket_salt", "compost", "manure", "potato", "corn", "pumpkin",
+			"flax_fiber", "heal_berry", "sweet_corn", "baked_potato", "grilled_corn", "baked_pumpkin", "veg_stew", "pumpkin_soup", "corn_bread", "berry_mors"]:
+		if not Items.ITEMS.has(fid):
+			errs.append("нет предмета %s" % fid)
+	for c in Farm.CROPS:
+		var sid := String(Farm.CROPS[c]["seed"])
+		if not Items.ITEMS.has(sid) or Farm.crop_of_seed(sid) != c:
+			errs.append("семена %s не связаны с культурой %s" % [sid, c])
+		if not Icons.has(sid):
+			errs.append("нет иконки %s" % sid)
+	for rid: String in ["planter", "composter", "bucket", "rope_flax", "veg_stew", "pumpkin_soup", "corn_bread", "berry_mors"]:
+		if not Crafting.RECIPES.has(rid):
+			errs.append("нет рецепта %s" % rid)
+	if Crafting.out_id("rope_flax") != "rope":
+		errs.append("верёвка из льна даёт не верёвку")
+	for raw: String in ["potato", "corn", "pumpkin"]:
+		if not Crafting.COOK.has(raw) or not Crafting.SMELT.has(raw):
+			errs.append("%s не готовится в костре/печи" % raw)
+	player.give("baked_potato", 2, true)
+	player.give("grilled_corn", 1, true)
+	player.give("herbs", 1, true)
+	player.give("water", 1, true)
+	var far_fire := true
+	for f in world.fires:
+		if (f as Vector3).distance_to(player.position) < 5.0:
+			far_fire = false
+	if far_fire and Crafting.blocker(player, "veg_stew", 1, 0) == "":
+		errs.append("рагу готовится без огня")
+	if not Animal.butcher_yield("deer", 1.0).has("manure"):
+		errs.append("олень не даёт навоз")
+	if Items.SHOPS.get("farmer", {}).is_empty():
+		errs.append("нет лавки фермера")
+	# 2. грядка на ровном месте
+	var sp := _flat_spot(player.position, 60.0)
+	if sp == Vector3.INF:
+		errs.append("нет ровного места для грядки")
+		sp = player.position
+	var d := spawn_deploy_local("planter", Vector3(sp.x, world.h(sp.x, sp.z), sp.z), 0.0)
+	var mdl: Node3D = d["model"]
+	if mdl.get_node_or_null("Soil") == null or mdl.get_node_or_null("Plants/C3") == null:
+		errs.append("у грядки нет земли или лунок")
+	if not Farm.is_planter(String(d["kind"])) or (d["plants"] as Array).size() != Farm.CELLS:
+		errs.append("грядка без состояния")
+	_revive(Vector3(sp.x + 2.2, world.h(sp.x + 2.2, sp.z) + 0.1, sp.z))
+	player.give("seed_berry", 1, true)
+	player.give("seed_herbs", 1, true)
+	player.give("seed_corn", 1, true)
+	player.give("seed_pumpkin", 1, true)
+	player.give("compost", 1, true)
+	var c0 := player.count("seed_berry")
+	for sid2: String in ["seed_berry", "seed_herbs", "seed_corn", "seed_pumpkin"]:
+		if not Farm.player_op(self, d, "plant", [-1, Farm.crop_of_seed(sid2)], {sid2: 1}):
+			errs.append("не посадилось: %s" % sid2)
+	if player.count("seed_berry") != c0 - 1:
+		errs.append("семена не списались при посадке")
+	if Farm.player_op(self, d, "plant", [-1, "potato"], {}):
+		errs.append("в полную грядку посадилось пятое растение")
+	var w0 := float(d["w"])
+	Farm.player_op(self, d, "water", "bottle", {"water": 1})
+	if float(d["w"]) <= w0:
+		errs.append("полив из бутылки не прибавил влажности")
+	Farm.player_op(self, d, "fert", "compost", {"compost": 1})
+	if float(d["f"]) < 0.45:
+		errs.append("компост не удобрил грядку: %.2f" % float(d["f"]))
+	# 3. рост в хороших условиях, скрещивание при цветении
+	Farm.speed = 40.0
+	Farm.force_cross = 1.0
+	Farm.force_mut = 0.0
+	Farm.force_temp = 22.0
+	Farm.force_season = "summer"
+	var ticks := 0
+	var all_ripe := false
+	while ticks < 400 and not all_ripe:
+		d["w"] = 0.6
+		Farm.tick(self, d, 2.0)
+		ticks += 1
+		all_ripe = true
+		for q in d["plants"]:
+			if not Farm.ripe(q):
+				all_ripe = false
+	Farm.refresh(d)
+	if not all_ripe:
+		errs.append("растения не созрели за %d шагов" % ticks)
+	var crossed := 0
+	for q in d["plants"]:
+		if q != null and String(q.get("x", "")) != "":
+			crossed += 1
+		if q != null and Farm.quality(q) < 0.35:
+			errs.append("плохое качество при хорошем уходе: %s %.2f" % [String(q["c"]), Farm.quality(q)])
+	if crossed < 1:
+		errs.append("соседние культуры не скрестились: %d" % crossed)
+	var ripe_mesh := (mdl.get_node("Plants/C0") as MeshInstance3D)
+	if ripe_mesh.mesh == null:
+		errs.append("у спелого растения нет модели")
+	_log("v0.22 грядка: созрела за %d шагов, скрещено %d" % [ticks, crossed])
+	_look_at(d["base"])
+	await _frames(6)
+	await _shot("70_planter")
+	hud.open_farm(d)
+	await _frames(6)
+	await _shot("71_farm_window")
+	hud.close_panel(true)
+	var hyb0 := player.count("seed_healberry") + player.count("seed_sweetcorn")
+	var b0 := player.count("berries")
+	if not Farm.player_op(self, d, "harvest_all", 0, {}):
+		errs.append("урожай не собрался")
+	if player.count("berries") <= b0:
+		errs.append("ягоды не попали в инвентарь")
+	if player.count("seed_healberry") + player.count("seed_sweetcorn") <= hyb0:
+		errs.append("скрещивание не дало семян гибрида")
+	if Farm.has_plants(d):
+		errs.append("после сбора в грядке остались растения")
+	# 4. гибрид растёт и даёт свой урожай
+	if player.count("seed_healberry") > 0:
+		Farm.player_op(self, d, "plant", [0, "healberry"], {"seed_healberry": 1})
+		for k in 300:
+			d["w"] = 0.6
+			Farm.tick(self, d, 2.0)
+			if Farm.ripe(d["plants"][0]):
+				break
+		var hb0 := player.count("heal_berry")
+		Farm.player_op(self, d, "harvest", 0, {})
+		if player.count("heal_berry") <= hb0:
+			errs.append("целебная малина не дала урожая")
+	# 5. морская вода губит, пресная смывает соль (рост — с обычной скоростью: росток не должен успеть созреть)
+	Farm.speed = 1.0
+	player.give("seed_potato", 1, true)
+	Farm.player_op(self, d, "plant", [1, "potato"], {"seed_potato": 1})
+	player.give("bucket_salt", 1, true)
+	Farm.player_op(self, d, "water", "salt", {"bucket_salt": 1}, {"bucket": 1})
+	if float(d["salt"]) < 0.4 or player.count("bucket") < 1:
+		errs.append("морская вода не засолила грядку или ведро не вернулось: соль %.2f" % float(d["salt"]))
+	for k in 30:
+		d["w"] = 0.6
+		Farm.tick(self, d, 2.0)
+	var php := float(d["plants"][1]["hp"]) if d["plants"][1] != null else 0.0
+	if php > 0.95:
+		errs.append("соль не вредит растению: здоровье %.2f" % php)
+	player.give("bucket_fresh", 1, true)
+	var s0 := float(d["salt"])
+	Farm.player_op(self, d, "water", "fresh", {"bucket_fresh": 1}, {"bucket": 1})
+	if float(d["salt"]) >= s0:
+		errs.append("пресная вода не смывает соль")
+	# 6. бочка для дождя рядом поливает сама
+	var bar := spawn_deploy_local("rain_barrel", (d["base"] as Vector3) + Vector3(0, 0, 1.8), 0.0)
+	Inv.add(bar["items"], "water", 5)
+	d["w"] = 0.1
+	d["salt"] = 0.0
+	Farm.tick(self, d, 2.0)
+	if float(d["w"]) < 0.3 or Inv.count(bar["items"], "water") != 4:
+		errs.append("бочка рядом не полила грядку: влажность %.2f, воды в бочке %d" % [float(d["w"]), Inv.count(bar["items"], "water")])
+	if (Farm.conditions(self, d)["barrel"] as Dictionary).is_empty():
+		errs.append("окно грядки не видит бочку")
+	# 7. сохранение и сеть: состояние грядки переживает упаковку
+	var pk := Farm.pack(d)
+	var dd2 := {"plants": []}
+	Farm.init_state(dd2)
+	Farm.unpack(dd2, pk)
+	if str(Farm.pack(dd2)) != str(pk):
+		errs.append("состояние грядки не переживает упаковку")
+	var saved := false
+	for e in SaveGame.collect(self).get("deploys", []):
+		if String(e["kind"]) == "planter" and not (e.get("farm", {}) as Dictionary).is_empty():
+			saved = true
+	if not saved:
+		errs.append("грядка не попадает в сохранение")
+	if not Net.obj_state(d).has("farm"):
+		errs.append("состояние грядки не уходит гостям")
+	# 8. компостер
+	var cmp := spawn_deploy_local("composter", (d["base"] as Vector3) + Vector3(2.4, 0, 0), 0.0)
+	Inv.add(cmp["items"], "berries", 8)
+	for k in 3:
+		Farm.tick_composter(cmp, 1.0)
+	if Inv.count(cmp["items"], "compost") < 1 or Inv.count(cmp["items"], "berries") > 4:
+		errs.append("компостер не сделал компост: компоста %d, ягод %d" % [Inv.count(cmp["items"], "compost"), Inv.count(cmp["items"], "berries")])
+	# 9. вещи в руках
+	for hid: String in ["bucket", "bucket_fresh", "seed_corn", "potato", "corn", "pumpkin", "compost", "veg_stew"]:
+		var hm := Farm.held_model(hid)
+		if hm == null or hm.find_children("*", "MeshInstance3D", true, false).size() < 1:
+			errs.append("нет модели в руке: %s" % hid)
+		if hm != null:
+			hm.free()
+	Farm.speed = 1.0
+	Farm.force_cross = -1.0
+	Farm.force_mut = -1.0
+	Farm.force_temp = INF
+	Farm.force_season = ""
+	# 10. деревни: огороды, колодец, фермер
+	var vill := world.monuments_of("village")
+	var farmer := false
+	for a in actors:
+		if a is Trader and String(a.shop) == "farmer":
+			farmer = true
+	if not farmer:
+		errs.append("в деревне нет фермера")
+	for v in vill:
+		if (v.get("plots", []) as Array).size() < 20 or not v.has("well"):
+			errs.append("у деревни %s нет огорода или колодца" % village_name(v))
+	if not vill.is_empty():
+		var v0: Dictionary = vill[0]
+		if not Farm.near_well(self, v0["well"]):
+			errs.append("колодец деревни не находится")
+		var pl0: Array = v0["plots"][0]
+		var ppos: Vector3 = pl0[0]
+		_revive(ppos + Vector3(0, 0.2, 4.0))
+		Farm._fld_t = 0.0
+		Farm.tick_fields(self, 1.0)
+		var holder = v0.get("field_node")
+		if holder == null or (holder as Node3D).get_child_count() != (v0["plots"] as Array).size():
+			errs.append("растения огорода деревни не появились")
+		var g0 := Farm.plot_g(self, pl0)
+		if g0 < 0.0 or g0 > 1.0:
+			errs.append("рост огорода вне 0..1: %.2f" % g0)
+		player.position = Vector3(ppos.x - 3.5, world.h(ppos.x - 3.5, ppos.z + 5.0) + 1.0, ppos.z + 5.0)
+		player.velocity = Vector3.ZERO
+		player.set_physics_process(false)
+		await _frames(3)
+		_look_at(ppos)
+		await _frames(8)
+		await _shot("72_village_field")
+		player.set_physics_process(true)
+	for k in [cmp, bar, d]:
+		remove_deploy(k)
+	_revive(keep)
+	await _frames(2)
+	for e in errs:
+		_log("ОШИБКА v0.22: " + str(e))
+	_log("v0.22 проверка: %s" % ("OK" if errs.is_empty() else "FAIL"))
 	return errs.is_empty()
 
 ## v0.19: ходьба по ступенькам и склонам — без подскоков, «приземлений» и скачков камеры; крутой склон не взбежать,
@@ -9079,6 +9335,12 @@ func _run_autotest() -> void:
 		_log("V21 FAIL")
 		await _frames(2)
 		get_tree().quit(22)
+		return
+	var v22_ok: bool = await _test_v220()
+	if not v22_ok:
+		_log("V22 FAIL")
+		await _frames(2)
+		get_tree().quit(23)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

@@ -589,14 +589,15 @@ func quick_heal() -> void:
 
 func quick_eat() -> void:
 	# только безопасная еда: сырое быстрая еда не трогает (отравление)
-	for id in ["cooked_meat", "fish", "canned", "banana", "pine_nuts", "coconut", "cactus_fruit", "mushroom", "berries"]:
+	for id in ["cooked_meat", "fish", "baked_potato", "grilled_corn", "corn_bread", "baked_pumpkin", "canned", "sweet_corn", "banana", "pine_nuts",
+			"coconut", "cactus_fruit", "corn", "mushroom", "berries"]:
 		if count(id) > 0:
 			use_item(id)
 			return
 	game.hud.message("Нет еды", "warn")
 
 func quick_drink() -> void:
-	for id in ["water", "coconut", "cactus_fruit", "berries"]:
+	for id in ["water", "berry_mors", "coconut", "cactus_fruit", "berries"]:
 		if count(id) > 0:
 			use_item(id)
 			return
@@ -1474,6 +1475,14 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 			fishing.click()
 	elif weapon == "fists" and hit_.has("rod"):
 		pass
+	elif trigger and weapon == "fists" and (hit_.has("bucket") or hit_.has("seed") or hit_.has("fert")):
+		fire_latch = false
+		if use_cool <= 0.0:
+			use_cool = 0.6
+			if hit_.has("bucket"):
+				Farm.use_bucket(g, held_id)
+			else:
+				Farm.use_held(g, held_id)
 	elif trigger and weapon == "fists" and hit_.has("use"):
 		fire_latch = false
 		if use_cool <= 0.0:

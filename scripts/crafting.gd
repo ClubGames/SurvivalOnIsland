@@ -4,7 +4,7 @@ extends RefCounted
 
 const CATS := [
 	["all", "Все", "⊞"], ["tools", "Инструменты", "⚒"], ["weapons", "Оружие", "⚔"], ["ammo", "Боеприпасы", "•"],
-	["medical", "Медицина", "✚"], ["clothing", "Одежда", "◫"], ["deploy", "Постройки", "▤"], ["resources", "Ресурсы", "≡"],
+	["medical", "Медицина", "✚"], ["clothing", "Одежда", "◫"], ["deploy", "Постройки", "▤"], ["resources", "Ресурсы", "≡"], ["food", "Еда и ферма", "❀"],
 ]
 
 ## out — сколько штук даёт один крафт; wb — нужный уровень верстака; bp — стоимость изучения чертежа (0 — известен сразу)
@@ -68,6 +68,15 @@ const RECIPES := {
 	"rain_barrel": {"cat": "deploy", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"wood": 120, "metal_frag": 15, "cloth": 5}},
 	"raft": {"cat": "deploy", "out": 1, "time": 20.0, "wb": 0, "bp": 0, "cost": {"wood": 400, "rope": 6, "cloth": 10}},
 	"motor_boat": {"cat": "deploy", "out": 1, "time": 40.0, "wb": 2, "bp": 120, "cost": {"metal_frag": 300, "wood": 150, "gears": 4, "pipe": 2, "rope": 4}},
+	# 0.22: фермерство. fire — готовится только у горящего костра или печи; item — что получается, если не совпадает с ключом
+	"planter": {"cat": "food", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"wood": 150, "stones": 30}},
+	"composter": {"cat": "food", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 100}},
+	"bucket": {"cat": "food", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"wood": 60, "metal_frag": 10}},
+	"rope_flax": {"cat": "resources", "item": "rope", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"flax_fiber": 4}},
+	"veg_stew": {"cat": "food", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "fire": true, "cost": {"baked_potato": 2, "grilled_corn": 1, "herbs": 1, "water": 1}},
+	"pumpkin_soup": {"cat": "food", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "fire": true, "cost": {"baked_pumpkin": 1, "herbs": 1, "water": 1}},
+	"corn_bread": {"cat": "food", "out": 2, "time": 6.0, "wb": 0, "bp": 0, "fire": true, "cost": {"corn": 3}},
+	"berry_mors": {"cat": "food", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"berries": 4, "water": 1}},
 	"gunpowder": {"cat": "resources", "out": 10, "time": 5.0, "wb": 1, "bp": 25, "cost": {"charcoal": 10, "sulfur": 10}},
 	"gears": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 40, "cost": {"metal_frag": 30, "scrap": 5}},
 	"spring": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 50, "cost": {"metal_frag": 45}},
@@ -138,9 +147,21 @@ static func tech_unlock(p, level: int, rid: String, wb: int) -> bool:
 
 ## Что получается в печи из чего
 ## Целая рыба не жарится (0.18): её сначала разделывают на филе. Смола перегоняется в скипидар
-const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur", "fish_meat": "fish", "raw_meat": "cooked_meat", "resin": "turpentine"}
+const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur", "fish_meat": "fish", "raw_meat": "cooked_meat", "resin": "turpentine",
+	"potato": "baked_potato", "corn": "grilled_corn", "sweet_corn": "grilled_corn", "pumpkin": "baked_pumpkin"}
 ## Что можно жарить на костре (руду костёр не плавит)
-const COOK := {"fish_meat": "fish", "raw_meat": "cooked_meat"}
+const COOK := {"fish_meat": "fish", "raw_meat": "cooked_meat", "potato": "baked_potato", "corn": "grilled_corn", "sweet_corn": "grilled_corn", "pumpkin": "baked_pumpkin"}
+
+## Что получается по рецепту (у рецептов-вариантов, как верёвка из льна, ключ не совпадает с предметом)
+static func out_id(rid: String) -> String:
+	return String(RECIPES[rid].get("item", rid)) if RECIPES.has(rid) else rid
+
+## Горит ли рядом с игроком костёр или печь (для блюд)
+static func near_fire(p) -> bool:
+	for f in p.game.world.fires:
+		if (f as Vector3).distance_to(p.position) < 4.5:
+			return true
+	return false
 
 static func list(cat: String) -> Array:
 	var out: Array = []
@@ -169,6 +190,8 @@ static func blocker(p, rid: String, n: int, wb: int) -> String:
 		return "Нужен верстак ур. %d рядом" % int(r["wb"])
 	if max_craftable(p, rid) < n:
 		return "Не хватает ресурсов"
+	if bool(r.get("fire", false)) and not near_fire(p):
+		return "Готовится у горящего костра или печи"
 	return ""
 
 ## Ставит в очередь; ресурсы списываются сразу (как в Rust), при отмене возвращаются
@@ -203,7 +226,7 @@ static func tick(p, dt: float) -> String:
 	if float(q["t"]) > 0.0:
 		return ""
 	var rid: String = q["rid"]
-	p.give(rid, int(RECIPES[rid]["out"]), true)
+	p.give(out_id(rid), int(RECIPES[rid]["out"]), true)
 	q["left"] = int(q["left"]) - 1
 	if int(q["left"]) <= 0:
 		p.queue.remove_at(0)

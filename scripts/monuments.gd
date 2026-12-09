@@ -68,6 +68,7 @@ static func M(name: String) -> Material:
 		"soot": return Tex.color_mat(Color(0.08, 0.07, 0.06), {"roughness": 1.0})
 		"fish": return Tex.color_mat(Color(0.78, 0.55, 0.3), {"roughness": 0.5})
 		"crop": return Tex.mat("leaves", Color(0.55, 0.85, 0.35), true, 1.2)
+		"soil": return Tex.mat("sand", Color(0.36, 0.27, 0.19), true, 0.5)
 	return Tex.color_mat(Color.MAGENTA)
 
 static func tinted(tex: String, c: Color, extra: Dictionary = {}) -> Material:
@@ -1845,6 +1846,16 @@ func _stall(sx: float, sz: float, ry: float, color: Color, shop: String) -> Dict
 			for i in 5:
 				box(0.3, 0.06, 0.12, -1.0 + i * 0.36, 0.9, 0.95, M("fish"), {"collide": false, "ry": 0.3 * i})
 			mesh_part(Models.sphere(0.12, 8, 6), Transform3D(Basis.IDENTITY, Vector3(0.9, 1.0, 0.9)), Tex.mat("bark", Color(0.55, 0.38, 0.22), false, 4.0))
+		"farmer":
+			# тыквы, картошка в мешках, связка кукурузы
+			for i in 3:
+				var pk := Models.sphere(0.16, 10, 6)
+				mesh_part(pk, Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 0.75, 1.0)), Vector3(-1.0 + i * 0.35, 1.0, 0.95)), Farm.mat("pumpkin"))
+			box(0.45, 0.4, 0.35, 0.3, 0.9, 0.95, Tex.mat("canvas", Color(0.75, 0.65, 0.45), false, 1.0), {"collide": false})
+			for i in 4:
+				mesh_part(Models.sphere(0.06, 6, 4), Transform3D(Basis.IDENTITY, Vector3(0.2 + i * 0.07, 1.33, 0.95)), Farm.mat("potato"))
+			for i in 5:
+				mesh_part(Models.cyl(0.03, 0.035, 0.2, 6), Transform3D(Basis.from_euler(Vector3(0.3, 0, -0.4 + i * 0.2)), Vector3(0.9 + i * 0.05, 1.9, -0.5)), Farm.mat("cob"))
 	crate_deco(1.9, -0.2, 0.0, 0.3)
 	pop()
 	return {"pos": wpos(sx - sin(ry) * 0.2, 0, sz - cos(ry) * 0.2), "facing": float(mon["rot"]) + ry, "shop": shop}
@@ -1874,6 +1885,17 @@ func _laundry(x0: float, z0: float, x1: float, z1: float) -> void:
 		var c: Color = cols[i]
 		box(0.55, 0.6 + (i % 2) * 0.2, 0.02, p.x, 1.45 - (i % 2) * 0.2, p.y, Tex.mat("cloth", c, false, 1.0, {"double": true}), {"ry": -ang, "collide": false})
 
+## Огород жителей 5×4 м: 4 ряда по 5 растений, у каждого ряда своя культура; сдвиг фазы — ряды зреют по очереди
+func _field(g: Vector2, gi: int) -> void:
+	var h := absi(int(float(mon["x"]) * 7.0 + float(mon["z"]) * 13.0)) + gi * 3
+	for r in 4:
+		var crop: String = Farm.BASE_CROPS[(h + r * 2) % Farm.BASE_CROPS.size()]
+		var ph := fposmod(float(gi) * 0.45 + float(r) * 0.17 + float(h % 10) * 0.031, 1.0)
+		for k in 5:
+			var lp := Vector3(g.x - 2.0 + k * 1.0, 0.0, g.y - 1.5 + r * 1.0)
+			box(0.5, 0.06, 0.5, lp.x, 0.0, lp.z, M("soil"), {"collide": false})
+			(mon["plots"] as Array).append([wpos(lp.x, 0.0, lp.z), crop, fposmod(ph + float(k) * 0.006, 1.0)])
+
 func _village() -> void:
 	label(mon.get("villageName", "Деревня"))
 	if mon.get("fishing", false):
@@ -1898,14 +1920,18 @@ func _village() -> void:
 		_stall(6, 6, -0.5, Color(0.19, 0.63, 0.31), "food"),
 	]
 	_well(-5, -4)
-	# огороды
+	mon["well"] = wpos(-5, 0.9, -4)
+	# огороды жителей (0.22): настоящие растения, растут и собираются по часам игры (Farm.tick_fields)
+	mon["plots"] = []
+	var gi := 0
 	for g: Vector2 in [Vector2(-17, -2), Vector2(17, -1)]:
 		ground(5, 4, g.x, g.y, M("dirt"))
-		for r in 4:
-			for k in 5:
-				box(0.35, 0.35, 0.35, g.x - 2.0 + k * 1.0, 0.0, g.y - 1.5 + r * 1.0, M("crop"), {"collide": false, "ry": k + r})
+		_field(g, gi)
 		fence(g.x - 2.6, g.y - 2.2, g.x + 2.6, g.y - 2.2, pl, 0.8)
 		fence(g.x - 2.6, g.y + 2.2, g.x + 2.6, g.y + 2.2, pl, 0.8)
+		gi += 1
+	# лавка фермера: семена, удобрения, ведро, грядка
+	mon["traders"].append(_stall(11, 2, 1.39, Color(0.72, 0.58, 0.22), "farmer"))
 	_laundry(-9, -15, -4, -14)
 	woodpile(8.5, -16.5, 0.2)
 	woodpile(-16.5, 12.5, 1.2, 2)
@@ -1954,6 +1980,13 @@ func _fishing_village() -> void:
 		_stall(6, 5, -0.4, Color(0.19, 0.63, 0.31), "food"),
 	]
 	_well(-5, -9)
+	mon["well"] = wpos(-5, 0.9, -9)
+	mon["plots"] = []
+	ground(5, 4, 17, -11, M("dirt"))
+	_field(Vector2(17, -11), 1)
+	fence(14.4, -13.2, 19.6, -13.2, pl, 0.8)
+	fence(14.4, -8.8, 19.6, -8.8, pl, 0.8)
+	mon["traders"].append(_stall(-11.5, 3, -1.09, Color(0.72, 0.58, 0.22), "farmer"))
 	# сушилки рыбы, сети, перевёрнутая лодка, ловушки
 	fish_rack(-10, 12, 0.2)
 	fish_rack(-5.5, 15, -0.1)

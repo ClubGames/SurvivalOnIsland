@@ -53,6 +53,11 @@ ORDER = [
     "oil_lamp", "wall_lamp", "hide_hood", "hide_pants",
     # 0.20: лодки, бочка для дождя, радиолампы (сюжет), островок на карте
     "raft", "motor_boat", "rain_barrel", "radio_tubes", "map_islet",
+    # 0.22: фермерство — семена, урожай, блюда, удобрения, ведро, грядка и компостер
+    "seed_potato", "seed_corn", "seed_pumpkin", "seed_berry", "seed_cotton", "seed_flax", "seed_herbs",
+    "seed_healberry", "seed_sweetcorn", "seed_silkcotton", "potato", "corn", "pumpkin", "flax_fiber", "heal_berry", "sweet_corn",
+    "baked_potato", "grilled_corn", "baked_pumpkin", "veg_stew", "pumpkin_soup", "corn_bread", "berry_mors",
+    "compost", "manure", "bucket", "bucket_fresh", "bucket_salt", "planter", "composter",
 ]
 
 

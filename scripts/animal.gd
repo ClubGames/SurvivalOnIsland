@@ -113,6 +113,9 @@ static func butcher_yield(sp: String, k: float) -> Dictionary:
 		var r: Array = spec_[pair[1]]
 		var n := maxi(1, roundi(randi_range(int(r[0]), int(r[1])) * k))
 		out[pair[0]] = n
+	# 0.22: травоядные дают и навоз — удобрение для грядок
+	if sp == "deer" or sp == "boar":
+		out["manure"] = maxi(1, roundi(randi_range(1, 2) * k))
 	return out
 
 ## Кого животное замечает: игроков с учётом приседа и ночи

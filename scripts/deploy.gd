@@ -4,17 +4,19 @@ extends RefCounted
 
 const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
 	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник",
-	"raft": "Плот", "motor_boat": "Моторная лодка", "rain_barrel": "Бочка для дождя"}
+	"raft": "Плот", "motor_boat": "Моторная лодка", "rain_barrel": "Бочка для дождя",
+	"planter": "Грядка", "composter": "Компостер"}
 const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
 	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1),
 	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4),
-	"raft": Vector3(2.0, 0.5, 3.0), "motor_boat": Vector3(1.7, 0.85, 4.4), "rain_barrel": Vector3(0.8, 1.0, 0.8)}
+	"raft": Vector3(2.0, 0.5, 3.0), "motor_boat": Vector3(1.7, 0.85, 4.4), "rain_barrel": Vector3(0.8, 1.0, 0.8),
+	"planter": Vector3(1.9, 0.36, 1.9), "composter": Vector3(1.0, 0.95, 1.0)}
 ## Спальные места: на них можно возродиться после смерти; число — перезарядка в секундах после возрождения
 const SPAWN_COOL := {"sleeping_bag": 120.0, "bed": 60.0}
 
 static func is_spawn(kind: String) -> bool:
 	return SPAWN_COOL.has(kind)
-const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12, "wall_lamp": 1, "raft": 4, "motor_boat": 8, "rain_barrel": 4}
+const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12, "wall_lamp": 1, "raft": 4, "motor_boat": 8, "rain_barrel": 4, "composter": 6}
 
 ## Лодки (0.20): плот на вёслах и моторная лодка (мотор на ламповом масле или скипидаре).
 ## Спускаются на воду, начало координат — у ватерлинии, нос смотрит в −Z
@@ -146,6 +148,10 @@ static func _mi(mesh: Mesh, m: Material, pos: Vector3, parent: Node3D, rot: Vect
 
 ## Модель (основание в y = 0, лицевая сторона смотрит в +Z)
 static func model(kind: String) -> Node3D:
+	if kind == "planter":
+		return Farm.planter_model()
+	if kind == "composter":
+		return Farm.composter_model()
 	var g := Node3D.new()
 	var planks := Tex.mat("planks", Color(0.82, 0.66, 0.48), false, 1.5)
 	var dark_wood := Tex.mat("planks", Color(0.55, 0.42, 0.3), false, 1.5)
@@ -413,8 +419,11 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 		d["fuel"] = 0.0
 		d["rider"] = ""
 		d["pos"] = pos + Vector3(0, 0.3, 0)
-	if kind == "rain_barrel":
+	if kind == "rain_barrel" or kind == "composter":
 		d["t"] = 0.0
+	if Farm.is_planter(kind):
+		Farm.init_state(d)
+		d["pos"] = pos + Vector3(0, 0.45, 0)
 	return d
 
 ## Лодка: поставить на новое место (движение, покачивание на волнах)

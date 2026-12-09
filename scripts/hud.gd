@@ -78,6 +78,7 @@ var inv_ui: InvUI
 var build_ui: BuildUI
 var markers_ui: MarkerUI
 var village_ui: VillageUI
+var farm_ui: FarmUI
 var quest_lbl: Label
 var _quest_lbl_t := 0.0
 var build_hint: Label
@@ -169,6 +170,8 @@ func _ready() -> void:
 	_build_trade()
 	village_ui = VillageUI.new(self)
 	village_ui.build()
+	farm_ui = FarmUI.new(self)
+	farm_ui.build()
 	_build_map()
 	_build_death()
 	_build_note()
@@ -1092,7 +1095,7 @@ func _update_hud_queue() -> void:
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 4)
 			vb.add_child(row)
-			row.add_child(Icons.rect(e["rid"], 30))
+			row.add_child(Icons.rect(Crafting.out_id(String(e["rid"])), 30))
 			var l := _label("×%d" % int(e["left"]), 13, C_TEXT, f_bold)
 			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			row.add_child(l)
@@ -1184,6 +1187,8 @@ func effect_text(id: String) -> String:
 func update_hud(dt: float) -> void:
 	var p = game.player
 	pulse += dt
+	if panel == "farm":
+		farm_ui.tick(dt)
 	if panel == "death":
 		_death_spawn_t -= dt
 		if _death_spawn_t <= 0.0:
@@ -1964,6 +1969,14 @@ func sell(id: String) -> void:
 
 func open_village(v: Dictionary, who: String) -> void:
 	village_ui.open(v, who)
+
+## Окно грядки (0.22)
+func open_farm(d: Dictionary) -> void:
+	farm_ui.open(d)
+
+func farm_changed(d: Dictionary) -> void:
+	if panel == "farm" and is_same(farm_ui.d, d):
+		farm_ui.refresh()
 
 # ---------------- карта ----------------
 func _build_map() -> void:

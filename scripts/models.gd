@@ -1129,7 +1129,10 @@ static func held_item(id: String) -> Node3D:
 			an.rotation = Vector3(0.25, 0.5, 0)
 			m.add_child(an)
 		_:
-			if it.has("deploy"):
+			var fm := Farm.held_model(id)
+			if fm != null:
+				m.add_child(fm)
+			elif it.has("deploy"):
 				var dm := Deploy.model(String(it["deploy"]))
 				# светильник — вещь небольшая, в руке почти в натуральную величину; печь и верстак — уменьшенные
 				dm.scale = Vector3.ONE * (0.6 if id == "wall_lamp" else 0.16)

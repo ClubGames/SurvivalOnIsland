@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 17   # 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 18   # 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -814,6 +814,8 @@ static func obj_state(it: Dictionary) -> Dictionary:
 			if it.has("items"):
 				st["items"] = Inv.copy(it["items"])
 			st["lit"] = bool(it.get("lit", false))
+			if it.has("plants"):
+				st["farm"] = Farm.pack(it)
 		"bush", "plant", "collect":
 			st = {"has": bool(it["has"])}
 	return st
@@ -890,6 +892,9 @@ func h_objs(states: Array) -> void:
 				var lit := bool(st.get("lit", false))
 				if lit != bool(it.get("lit", false)):
 					Deploy.set_lit(game, it, lit, true)
+				if st.has("farm") and it.has("plants"):
+					Farm.unpack(it, st["farm"])
+					game.hud.farm_changed(it)
 			"bush":
 				var has := bool(st["has"])
 				it["has"] = has
@@ -947,7 +952,7 @@ func on_new_deploy(dp: Dictionary) -> void:
 		return
 	_to_ready("h_deploy", [{"nid": int(dp["nid"]), "kind": String(dp["kind"]), "pos": dp["base"], "rot": float(dp["rot"]),
 		"items": Inv.copy(dp["items"]) if dp.has("items") else [], "lit": bool(dp.get("lit", false)), "owner": String(dp.get("owner", "")),
-		"hp": float(dp.get("hp", 0.0)), "fuel": float(dp.get("fuel", 0.0))}])
+		"hp": float(dp.get("hp", 0.0)), "fuel": float(dp.get("fuel", 0.0)), "farm": Farm.pack(dp) if dp.has("plants") else {}}])
 
 @rpc("authority", "call_remote", "reliable")
 func h_deploy(d: Dictionary) -> void:
@@ -957,6 +962,8 @@ func h_deploy(d: Dictionary) -> void:
 	dp["owner"] = String(d.get("owner", ""))
 	if dp.has("items") and not (d["items"] as Array).is_empty():
 		dp["items"] = Inv.copy(d["items"])
+	if dp.has("plants"):
+		Farm.unpack(dp, d.get("farm", {}))
 	if bool(d.get("lit", false)):
 		Deploy.set_lit(game, dp, true, true)
 	if Deploy.is_boat(String(d["kind"])):
@@ -1214,6 +1221,37 @@ func c_pickup_deploy(key: int) -> void:
 	var kind := String(d["kind"])
 	game.remove_deploy(d)
 	rpc_id(s, "h_got", {kind: 1}, "")
+
+## Гость работает с грядкой: посадить, полить, удобрить, собрать, выкопать. Потраченное уже списано у него;
+## хозяин выполняет действие и отдаёт урожай и «сдачу» (пустое ведро), а при отказе возвращает потраченное
+func send_farm(d: Dictionary, what: String, arg, cost: Dictionary, swap: Dictionary) -> void:
+	rpc_id(1, "c_farm", key_of(d), what, arg, cost, swap)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_farm(key: int, what: String, arg, cost: Dictionary, swap: Dictionary) -> void:
+	if mode != "host":
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var d := find_it(key)
+	var res := {"ok": false, "msg": "Грядки уже нет"}
+	if not d.is_empty() and d.has("plants"):
+		res = Farm.op(game, d, what, arg)
+	if not bool(res["ok"]):
+		if not cost.is_empty():
+			rpc_id(s, "h_got", cost, "")
+		if String(res["msg"]) != "":
+			rpc_id(s, "h_msg", String(res["msg"]), "warn")
+		return
+	var got: Dictionary = (res.get("got", {}) as Dictionary).duplicate()
+	for id in swap:
+		got[id] = int(got.get(id, 0)) + int(swap[id])
+	if not got.is_empty():
+		rpc_id(s, "h_got", got, "pickup")
+	if String(res["msg"]) != "":
+		rpc_id(s, "h_msg", String(res["msg"]), "good")
+	game.world.mark(d)
+	Farm.refresh(d)
+	game.hud.farm_changed(d)
 
 func send_lit(d: Dictionary, on: bool) -> void:
 	rpc_id(1, "c_lit", key_of(d), on)
