@@ -862,26 +862,32 @@ func _try_step(wish: Vector3, _dt: float) -> bool:
 	if not riser:
 		return false
 	var xf := global_transform
-	var up := Vector3(0, STEP_H, 0)
-	if test_move(xf, up):
-		return false          # над головой низко
+	# 0.23: под низкой притолокой (дверной проём) поднимаемся не на полные STEP_H, а насколько хватает места над
+	# головой — иначе невысокий порог или пол домика у самой двери был непреодолим
+	var sh := STEP_H
+	var colu := KinematicCollision3D.new()
+	if test_move(xf, Vector3(0, STEP_H, 0), colu):
+		sh = colu.get_travel().length() - 0.02
+		if sh < 0.1:
+			return false          # над головой низко
+	var up := Vector3(0, sh, 0)
 	xf.origin += up
 	if test_move(xf, dir * 0.4):
 		return false          # и наверху стена — это не ступенька
 	# дальше за краем — опора, и не крутая (иначе это склон, а не ступенька)
 	var far := xf.translated(dir * 0.4)
 	var colf := KinematicCollision3D.new()
-	if not test_move(far, Vector3(0, -STEP_H - 0.05, 0), colf):
+	if not test_move(far, Vector3(0, -sh - 0.05, 0), colf):
 		return false          # пустота: край обрыва
 	if colf.get_normal().y < 0.6:
 		return false          # наверху круто
 	# поднимаемся ровно настолько, чтобы скруглённый низ капсулы лёг на край, — дальше она сама перекатится на ступеньку
 	var near := xf.translated(dir * 0.1)
 	var col := KinematicCollision3D.new()
-	if not test_move(near, Vector3(0, -STEP_H - 0.05, 0), col):
+	if not test_move(near, Vector3(0, -sh - 0.05, 0), col):
 		return false
-	var rise := STEP_H - col.get_travel().length()
-	if rise < 0.03 or rise > STEP_H:
+	var rise := sh - col.get_travel().length()
+	if rise < 0.03 or rise > sh:
 		return false
 	global_position += Vector3(0, rise + 0.005, 0)
 	velocity.y = 0.0
