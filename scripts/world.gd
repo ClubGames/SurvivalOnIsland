@@ -25,6 +25,8 @@ var n_uid := 0
 var uid_sig := 0       # отпечаток набора объектов мира: сохранение применяет их состояние, только если он совпал
 var uid_sig_legacy := 0   # тот же отпечаток без находок 0.18 — совпадает с сохранениями 0.17
 var harvest_sig := 0
+## Отложенные ящики монументов (0.23), см. Monuments.crate
+var late_spawns: Array = []
 # ресурсы для добычи: деревья (из MultiMesh) и рудные глыбы
 const HCELL := 8.0
 var harvest_grid := {}       # Vector2i -> Array[Dictionary]
@@ -119,6 +121,10 @@ func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
 	# 0.20: островки и записки сюжета — после всех старых номеров (отпечатки мира те же, что в 0.19)
 	n_uid_019 = interactables.size()
 	scatter_islets()
+	# 0.23: новые ящики монументов — тоже в конце (старым сохранениям номера прежних объектов не сбиваются)
+	for f in late_spawns:
+		(f as Callable).call()
+	late_spawns.clear()
 	for i in range(n_uid_019, interactables.size()):
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()

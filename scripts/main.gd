@@ -119,6 +119,7 @@ func _ready() -> void:
 		_net_test_begin()
 		return
 	if autotest or shots_dir != "":
+		Monuments.probe_on = true
 		# сторож: если сценарий оборвался из-за ошибки — выходим с кодом 3
 		get_tree().create_timer(300.0).timeout.connect(_watchdog)
 		if not hud.menu_seed.text.is_valid_int() or not has_seed:
@@ -6358,6 +6359,199 @@ func _test_v220() -> bool:
 	_log("v0.22 проверка: %s" % ("OK" if errs.is_empty() else "FAIL"))
 	return errs.is_empty()
 
+## 0.23: проходимость дверных проёмов монументов. Цилиндр чуть шире капсулы игрока (r 0.36, от 0.45 до 1.95 м над порогом —
+## ниже игрок перешагивает) ведут сквозь проём от 1 м снаружи до 1 м внутри; в самой стене — только по проёму, рядом с ней
+## можно чуть сместиться вбок. Двери с ключ-картой на время проверки открыты
+var _door_report: Array = []
+func _sweep_doors() -> void:
+	_door_report.clear()
+	var opened: Array = []
+	for it in world.interactables:
+		if String(it.get("type", "")) == "mondoor" and it.has("shape"):
+			var dcs: CollisionShape3D = it["shape"]
+			if is_instance_valid(dcs) and not dcs.disabled:
+				dcs.disabled = true
+				opened.append(dcs)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := game3d.get_world_3d().direct_space_state
+	var sh := CylinderShape3D.new()
+	sh.radius = 0.36
+	sh.height = 1.5
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = sh
+	q.collision_mask = 1
+	var n_ok := 0
+	for d in Monuments.doors:
+		var o: Vector3 = d["o"]
+		var a: Vector3 = d["a"]
+		var n: Vector3 = d["n"]
+		var w: float = d["w"]
+		var lim := maxf(0.0, w / 2.0 - 0.37)
+		var bad := INF
+		for si in 21:
+			var sv := -1.0 + si * 0.1
+			var mx := lim if absf(sv) < 0.45 else 0.45
+			var offs: Array = [0.0]
+			for k: float in [0.15, 0.3, 0.45]:
+				if k <= mx + 0.001:
+					offs.append(k)
+					offs.append(-k)
+			var free := false
+			for off in offs:
+				q.transform = Transform3D(Basis.IDENTITY, o + n * sv + a * float(off) + Vector3(0, 0.45 + 0.75, 0))
+				if space.intersect_shape(q, 1).is_empty():
+					free = true
+					break
+			if not free:
+				bad = sv
+				break
+		if bad == INF:
+			n_ok += 1
+		else:
+			var lp: Vector3 = d["lp"]
+			_door_report.append("%s: проём %.2f × %s, локально (%.1f, %.1f, %.1f) — не пройти в %.1f м от стены" % [String(d["mon"]), w,
+				"открыт" if float(d["h"]) > 50.0 else "%.2f" % float(d["h"]), lp.x, lp.y, lp.z, bad])
+	for ocs in opened:
+		(ocs as CollisionShape3D).disabled = false
+	_log("[diag] проёмы монументов: проходимы %d из %d" % [n_ok, Monuments.doors.size()])
+	for r in _door_report:
+		_log("[diag] DOOR " + String(r))
+
+## Мировая точка по координатам монумента
+static func _mon_pt(m: Dictionary, p: Vector3) -> Vector3:
+	return Vector3(float(m["x"]), float(m["baseY"]), float(m["z"])) + p.rotated(Vector3.UP, float(m["rot"]))
+
+## Игрок идёт по прямой от a к b (координаты монумента; y — над землёй монумента, 0 — по рельефу). true — дошёл
+func _v230_walk(m: Dictionary, a: Vector3, b: Vector3, limit: float = 8.0) -> bool:
+	var wa := _mon_pt(m, a)
+	var wb := _mon_pt(m, b)
+	if a.y <= 0.0:
+		wa.y = maxf(world.h(wa.x, wa.z), wa.y) + 0.15
+	else:
+		wa.y += 0.15
+	var dir := Vector3(wb.x - wa.x, 0, wb.z - wa.z).normalized()
+	var reached := func() -> bool: return (player.position - wb).dot(dir) > -0.2
+	await _v190_walk(wa, atan2(-dir.x, -dir.z), limit, reached)
+	var ok: bool = (player.position - wb).dot(dir) > -0.4
+	_log("  проход %s: %s, осталось %.1f м" % [String(m.get("name", m["type"])), "OK" if ok else "НЕТ", maxf(0.0, -(player.position - wb).dot(dir))])
+	return ok
+
+## v0.23: проёмы монументов (игрок проходит в полный рост), новые помещения — колокольня, усадьба, штаб, салон самолёта;
+## новые ящики идут после старых номеров объектов мира
+func _test_v230() -> bool:
+	var errs: Array = []
+	var keep := player.position
+	_revive(player.position)
+	player.hp = 100000.0
+	# 1. проверка проёмов (сделана в начале автотеста, пока у монументов не было построек и вещей)
+	if Monuments.doors.size() < 30:
+		errs.append("в реестре мало проёмов: %d" % Monuments.doors.size())
+	for r in _door_report:
+		errs.append("непроходимый проём — " + String(r))
+	# 2. сквозные проходы игроком (физика ходьбы, ступеньки)
+	for m in world.monuments:
+		var tp := String(m["type"])
+		if tp == "ruins":
+			var w_ok1: bool = await _v230_walk(m, Vector3(0, 0, -8.6), Vector3(0, 0, -16.0))
+			if not w_ok1:
+				errs.append("%s: не войти в часовню через колокольню" % String(m["name"]))
+			var w_ok2: bool = await _v230_walk(m, Vector3(2.0, 0, 9.8), Vector3(2.0, 0, 13.6))
+			if not w_ok2:
+				errs.append("%s: не войти в усадьбу" % String(m["name"]))
+		elif tp == "plane":
+			var w_ok3: bool = await _v230_walk(m, Vector3(1.5, 0, 0), Vector3(-7.6, 0, 0))
+			if not w_ok3:
+				errs.append("%s: не пройти по салону" % String(m["name"]))
+		elif tp == "military":
+			var w_ok4: bool = await _v230_walk(m, Vector3(0.1, 0, -0.6), Vector3(0.1, 0, -4.2))
+			if not w_ok4:
+				errs.append("не войти в штаб блокпоста")
+			var w_ok5: bool = await _v230_walk(m, Vector3(-1.8, 0, 13.8), Vector3(-4.4, 0, 13.8))
+			if not w_ok5:
+				errs.append("не войти в будку КПП")
+		elif tp == "bandit_base":
+			var w_ok6: bool = await _v230_walk(m, Vector3(16.0, 0, 9.5), Vector3(18.6, 0, 9.5))
+			if not w_ok6:
+				errs.append("не войти в нужник базы разбойников")
+		elif tp == "village" and m.get("fishing", false):
+			var w_ok7: bool = await _v230_walk(m, Vector3(-12, 0.6, 26.0), Vector3(-12, 0.7, 30.6))
+			if not w_ok7:
+				errs.append("не войти в хижину на сваях")
+	# 3. колокольня: игрок по наружной лестнице забирается в звонницу
+	var bell: Dictionary = {}
+	for L in world.climbs:
+		if String(L["kind"]) == "ladder" and String((L["mon"] as Dictionary).get("type", "")) == "ruins" and absf(float(L["h"]) - 6.1) < 0.3:
+			bell = L
+			break
+	if world.monuments_of("ruins").size() > 0 and bell.is_empty():
+		errs.append("нет лестницы на колокольню")
+	elif not bell.is_empty():
+		var line: Vector3 = bell["line"]
+		var nn: Vector3 = bell["n"]
+		var hh: float = bell["h"]
+		player.position = line - nn * 0.35 + Vector3(0, 0.05, 0)
+		player.velocity = Vector3.ZERO
+		player.yaw = atan2(-nn.x, -nn.z)
+		player.pitch = 0.3
+		player.climbing = false
+		await get_tree().physics_frame
+		Input.action_press("move_forward")
+		var t := 0.0
+		var up_ok := false
+		while t < 30.0:
+			player.tick(0.05, true)
+			t += 0.05
+			if int(t / 0.05) % 4 == 0:
+				await get_tree().physics_frame
+			if not player.climbing and player.position.y > line.y + hh - 0.3 and player.is_on_floor():
+				up_ok = true
+				break
+		Input.action_release("move_forward")
+		player.climbing = false
+		_log("  колокольня: подъём %s, высота %.1f из %.1f за %.1f с" % [str(up_ok), player.position.y - line.y, hh, t])
+		if not up_ok:
+			errs.append("игрок не забрался в звонницу: %.1f из %.1f" % [player.position.y - line.y, hh])
+	# 4. новые ящики — после старых объектов мира
+	var need := {"Сундук звонаря": false, "Сундук хозяина": false, "Сейф штаба": false, "Бортовой сейф": false}
+	for it in world.interactables:
+		if String(it.get("type", "")) == "container" and need.has(String(it.get("name", ""))):
+			need[String(it["name"])] = true
+			if int(it.get("uid", -1)) < int(world.n_uid_019):
+				errs.append("%s получил старый номер %d" % [String(it["name"]), int(it.get("uid", -1))])
+	for k in need:
+		if not need[k]:
+			errs.append("нет ящика «%s»" % k)
+	# 5. снимки новых помещений
+	if shots_dir != "" and DisplayServer.get_name() != "headless":
+		player.set_physics_process(false)
+		hour = 12.5
+		var shot_n := 0
+		var shot_done := {}
+		for m in world.monuments:
+			var tp2 := String(m["type"])
+			if shot_done.has(tp2):
+				continue
+			shot_done[tp2] = true
+			var vs: Array = []
+			if tp2 == "ruins":
+				vs = [[Vector3(9, 6, 2), Vector3(0.5, 3, 15.5), "manor"], [Vector3(1.5, 1.7, 13.8), Vector3(3.5, 1.4, 17.5), "manor_in"],
+					[Vector3(1.0, 4.7, 14.0), Vector3(4.4, 3.4, 15.9), "manor_up"], [Vector3(6, 4, -4), Vector3(0, 4, -12.2), "church"]]
+			elif tp2 == "military":
+				vs = [[Vector3(4, 4.5, 4), Vector3(-1.5, 2.5, -5), "hq"], [Vector3(-4.5, 4.7, -3.0), Vector3(1.5, 3.4, -6.5), "hq_up"]]
+			elif tp2 == "plane":
+				vs = [[Vector3(-0.9, 2.0, 0.0), Vector3(-8.8, 1.2, 0.0), "plane_cabin"]]
+			for v in vs:
+				await _mon_shot_at(m, v[0], v[1], "%d_v23_%s" % [90 + shot_n, String(v[2])])
+				shot_n += 1
+		player.set_physics_process(true)
+	_revive(keep)
+	await _frames(2)
+	for e in errs:
+		_log("ОШИБКА v0.23: " + str(e))
+	_log("v0.23 проверка: %s" % ("OK" if errs.is_empty() else "FAIL"))
+	return errs.is_empty()
+
 ## v0.19: ходьба по ступенькам и склонам — без подскоков, «приземлений» и скачков камеры; крутой склон не взбежать,
 ## по нему съезжают без урона; разгон и торможение. NPC: уворот от прицела, стрельба с колена, укрытие за стеной
 func _test_v190(errs: Array) -> void:
@@ -9173,6 +9367,7 @@ func _run_autotest() -> void:
 	_log("NPC: %d, банд: %d, интерактивных объектов: %d" % [actors.size(), gangs.size(), world.interactables.size()])
 	await _frames(10)
 	_probe_nocol()
+	await _sweep_doors()
 	# стартовый вид у корабля
 	var wreck: Dictionary = world.monuments_of("wreck")[0]
 	_look_at(Vector3(wreck["x"], world.h(wreck["x"], wreck["z"]) + 2.0, wreck["z"]))
@@ -9352,6 +9547,12 @@ func _run_autotest() -> void:
 		_log("V22 FAIL")
 		await _frames(2)
 		get_tree().quit(23)
+		return
+	var v23_ok: bool = await _test_v230()
+	if not v23_ok:
+		_log("V23 FAIL")
+		await _frames(2)
+		get_tree().quit(24)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:
