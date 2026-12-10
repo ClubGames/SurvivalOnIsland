@@ -6672,8 +6672,14 @@ func _test_v260() -> bool:
 	player.hurt_t = 0.0
 	if not player.play_gesture("wave"):
 		errs.append("игрок не смог помахать")
-	if vil != null and String(vil.model.gesture) != "wave":
-		errs.append("житель не помахал в ответ")
+	if vil != null:
+		# отвечает ближайший мирный (может оказаться не этот житель, а стражник или сосед)
+		var waved := 0
+		for a in actors:
+			if is_instance_valid(a) and a is Actor and a.model != null and String(a.model.gesture) == "wave":
+				waved += 1
+		if waved != 1:
+			errs.append("в ответ помахали %d (нужен 1)" % waved)
 	await _sim(0.7)
 	if player.gesture != "wave":
 		errs.append("эмоция игрока прервалась сама")
