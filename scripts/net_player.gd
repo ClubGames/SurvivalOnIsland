@@ -63,6 +63,7 @@ func apply_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> 
 	sitting = (flags & 16) != 0 and not dn
 	if dn != downed:
 		downed = dn
+		model.play_gesture("")
 		pose = "downed" if dn else "normal"
 		label.text = ("%s — ранен" % net_name) if dn else net_name
 		label.modulate = Color(1.0, 0.45, 0.4) if dn else Color(1.0, 0.95, 0.8)
@@ -72,6 +73,7 @@ func apply_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> 
 		model.set_weapon(w)
 	if now_alive != alive:
 		alive = now_alive
+		model.play_gesture("")
 		dead_t = 0.0
 		collision_layer = 2 if alive else 0
 		if alive:
@@ -105,3 +107,11 @@ func net_tick(dt: float) -> void:
 
 func tick(dt: float, _scale: float = 1.0) -> void:
 	net_tick(dt)
+
+## 0.26: игрок показал эмоцию ("" — прервал)
+func play_gesture(id: String) -> void:
+	if not alive or downed:
+		id = ""
+	model.play_gesture(id)
+	if id != "":
+		game.gesture_reply(position, id)

@@ -16,6 +16,9 @@ var weapon: Node3D
 var weapon_name := ""
 var quiver: Node3D
 var meshes: Array[MeshInstance3D] = []
+var gesture := ""             # 0.26: эмоция поверх позы (см. Gestures)
+var gesture_t := 0.0
+var thumb: MeshInstance3D     # большой палец правой руки — виден только в жестах «класс» и «плохо»
 
 const PALETTES := {
 	"villager": {"skin": Color(0.77, 0.55, 0.36), "shirts": [Color(0.85, 0.78, 0.6), Color(0.5, 0.63, 0.72), Color(0.65, 0.77, 0.54), Color(0.85, 0.63, 0.48)], "pants": Color(0.42, 0.35, 0.25)},
@@ -199,6 +202,8 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 	if dead <= 0.0 and pose != "downed" and body.rotation.x != 0.0:
 		body.rotation.x = 0.0
 		body.position.y = 0.0
+	elif dead <= 0.0 and body.rotation.x == 0.0:
+		body.position.y = 0.0     # после подскока в жесте
 	match pose:
 		"downed":
 			# раненый ползёт: лежит ничком, тянется руками вперёд, голова приподнята
@@ -259,6 +264,17 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 				arm_l.rotation = Vector3(-1.3, 0, -0.5)
 			else:
 				arm_r.rotation = Vector3(sw * 0.8 - attack * 2.2, 0, -0.05)
+	# 0.26: эмоция поверх позы (лёжа раненым и мёртвым — нет)
+	var gest_on := gesture != "" and dead <= 0.0 and pose != "downed"
+	if gest_on:
+		Gestures.apply(self, gesture, gesture_t, pose != "sit")
+	elif thumb != null and thumb.visible:
+		thumb.visible = false
+	# в жесте предмет из руки убран (как в Rust), потом возвращается
+	if weapon != null:
+		var wv := not gest_on or Gestures.envelope(gesture, gesture_t) < 0.35
+		if weapon.visible != wv:
+			weapon.visible = wv
 	# факел: пламя всегда тянется вверх, дрожит, свет мерцает (как у факела в своих руках)
 	if weapon_name == "torch" and weapon != null and weapon.is_inside_tree():
 		var tm := Time.get_ticks_msec() / 1000.0 + float(get_instance_id() % 100)
@@ -276,6 +292,35 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 		var t := minf(1.0, dead * 2.5)
 		body.rotation.x = -t * PI / 2.0
 		body.position.y = t * 0.15
+
+## Начать эмоцию ("" — прервать)
+func play_gesture(id: String) -> void:
+	gesture = id if Gestures.has(id) else ""
+	gesture_t = 0.0
+
+## Время эмоции идёт; закончилась — обычная поза
+func gesture_tick(dt: float) -> void:
+	if gesture == "":
+		return
+	gesture_t += dt
+	if gesture_t >= Gestures.dur(gesture):
+		gesture = ""
+		gesture_t = 0.0
+
+## Большой палец: 1 — вверх, −1 — вниз, 0 — спрятан
+func show_thumb(dir: int) -> void:
+	if dir == 0:
+		if thumb != null:
+			thumb.visible = false
+		return
+	if thumb == null:
+		var skin: Material = Tex.color_mat(Color(0.86, 0.68, 0.52))
+		for c in arm_r.get_children():
+			if c is MeshInstance3D and (c as MeshInstance3D).position.y < -0.4:
+				skin = (c as MeshInstance3D).material_override if (c as MeshInstance3D).material_override != null else (c as MeshInstance3D).get_active_material(0)
+		thumb = _box(Vector3(0.05, 0.05, 0.13), skin, Vector3.ZERO, arm_r)
+	thumb.visible = true
+	thumb.position = Vector3(0, -0.6, 0.11 * float(dir))
 
 func set_overlay(m: Material) -> void:
 	for mi in meshes:

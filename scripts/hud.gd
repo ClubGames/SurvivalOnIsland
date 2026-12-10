@@ -77,6 +77,7 @@ var menu_new_note: Label
 var inv_ui: InvUI
 var build_ui: BuildUI
 var markers_ui: MarkerUI
+var gesture_ui: GestureWheel      # колесо эмоций [B] (0.26)
 var village_ui: VillageUI
 var farm_ui: FarmUI
 var quest_lbl: Label
@@ -161,6 +162,8 @@ func _ready() -> void:
 	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(root)
 	_build_hud()
+	gesture_ui = GestureWheel.new(self)
+	gesture_ui.build(hud_root)
 	_build_menu()
 	_build_pause()
 	inv_ui = InvUI.new(self)
@@ -1187,6 +1190,11 @@ func effect_text(id: String) -> String:
 func update_hud(dt: float) -> void:
 	var p = game.player
 	pulse += dt
+	if gesture_ui.open:
+		if panel != "" or p == null or not p.alive or p.downed:
+			gesture_ui.close()
+		else:
+			gesture_ui.tick(dt)
 	if panel == "farm":
 		farm_ui.tick(dt)
 	if panel == "death":
@@ -1549,7 +1557,7 @@ void fragment(){
 	cc.add_child(kg)
 	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "удар, добыча, выстрел"], ["ПКМ", "прицелиться (с оружием)"], ["R", "перезарядка / поворот"],
 			["E", "действие"], ["F", "фонарик (если есть)"], ["1–6, колесо", "пояс"], ["H / G / V", "лечение / еда / вода"],
-			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
+			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["B (держать)", "эмоции"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
 		kg.add_child(_keycap(kv[0]))
 		kg.add_child(_label(kv[1], 16, C_DIM))
 	_menu_card("new")

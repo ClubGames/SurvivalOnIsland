@@ -172,6 +172,14 @@ var sit_yaw := 0.0               # куда смотрит тело сидяще
 const SIT_HIPS := 0.5            # таз позы «сидя» — на такой высоте над точкой тела
 const EYE_SIT := 1.2             # глаза сидящего над точкой тела (≈ 0.7 м над сиденьем)
 var climbing := false
+# эмоции (0.26): жест виден другим игрокам; сам игрок на время жеста смотрит на себя со стороны
+var gesture := ""
+var gesture_t := 0.0
+var gest_yaw := 0.0
+var tp_k := 0.0                  # 0 — от первого лица, 1 — камера позади (во время жеста)
+var self_body: Humanoid
+const TP_DIST := 2.6
+var _tp_was := false
 var climb_link: Dictionary = {}
 var climb_snd := 0.0
 var climb_hint := false
@@ -637,6 +645,7 @@ func can_go_down(amount: float) -> bool:
 
 func go_down() -> void:
 	downed = true
+	stop_gesture()
 	hp = 0.0
 	downs += 1
 	downs_t = 180.0
@@ -907,6 +916,11 @@ func _try_step(wish: Vector3, _dt: float) -> bool:
 
 func _die() -> void:
 	hp = 0.0
+	stop_gesture()
+	tp_k = 0.0
+	camera.position.z = 0.0
+	if self_body != null:
+		self_body.visible = false
 	alive = false
 	downed = false
 	hold_t = 0.0
@@ -961,6 +975,80 @@ func _sea_check(dt: float, ground: float) -> bool:
 		game.hud.message("Слишком далеко от берега — в глубине акулы! Плывите назад", "warn")
 		game.hud.flash_near_miss()
 	return false
+
+# ---------------- эмоции (0.26) ----------------
+## Куда повёрнуто тело (для других игроков): сидя — по сиденью, в жесте — куда смотрели в начале
+func body_yaw() -> float:
+	if seated():
+		return sit_yaw
+	return gest_yaw if gesture != "" else yaw
+
+## Показать эмоцию. false — нельзя (ранен, плывёт, в лодке, на лестнице)
+func play_gesture(id: String) -> bool:
+	if not Gestures.has(id) or not alive or downed or swimming or climbing or riding():
+		return false
+	if gesture == "":
+		gest_yaw = sit_yaw if seated() else yaw
+	gesture = id
+	gesture_t = 0.0
+	ads = false
+	if self_body == null:
+		self_body = Humanoid.new()
+		self_body.build("player", "")
+		self_body.top_level = true
+		self_body.visible = false
+		add_child(self_body)
+	game.net.send_gesture(id)
+	game.gesture_reply(position, id)
+	return true
+
+## Прервать эмоцию (шаг, выстрел, урон…)
+func stop_gesture() -> void:
+	if gesture == "":
+		return
+	gesture = ""
+	gesture_t = 0.0
+	game.net.send_gesture("")
+
+## Каждый кадр после камеры: время жеста, отмена, камера сзади и своё тело
+func _gesture_tick(dt: float, moving: bool, firing: bool) -> void:
+	if gesture != "":
+		if moving or firing or ads or downed or swimming or climbing or riding() or hurt_t > 0.0:
+			stop_gesture()
+		else:
+			gesture_t += dt
+			if gesture_t >= Gestures.dur(gesture):
+				gesture = ""
+				gesture_t = 0.0
+	tp_k = move_toward(tp_k, 1.0 if gesture != "" else 0.0, dt / 0.35)
+	if self_body == null:
+		return
+	var show := tp_k > 0.01
+	self_body.visible = show
+	if show or _tp_was:
+		vm.visible = tp_k < 0.3 and not scoped    # руки от первого лица прячем, пока камера сзади
+	_tp_was = show
+	if not show:
+		camera.position.z = 0.0
+		return
+	self_body.global_position = global_position
+	self_body.rotation = Vector3(0, body_yaw() + PI, 0)
+	self_body.gesture = gesture
+	self_body.gesture_t = gesture_t
+	self_body.animate(0.0, 0.0, "sit" if seated() else "normal", 0.0, 0.0, false)
+	# камера отъезжает назад-вверх по направлению взгляда; стена между — подходим ближе
+	var k := tp_k * tp_k * (3.0 - 2.0 * tp_k)
+	var head := Vector3(camera.position.x, camera.position.y, 0.0)
+	var back: Vector3 = camera.transform.basis.z * TP_DIST + Vector3(0, 0.35, 0)
+	var from := global_transform * head
+	var to := global_transform * (head + back)
+	var q := PhysicsRayQueryParameters3D.create(from, to)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var f := 1.0
+	if not hit.is_empty():
+		f = clampf(from.distance_to(hit["position"]) / from.distance_to(to) - 0.08, 0.1, 1.0)
+	camera.position = head + back * f * k
 
 # ---------------- сидение (0.25) ----------------
 func seated() -> bool:
@@ -1526,6 +1614,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		var tm := Time.get_ticks_msec() / 1000.0
 		roll += sin(tm * 0.9) * 0.045 + sin(tm * 2.3) * 0.015 + sin(tm * 6.0) * 0.06 * vomit_fx
 	camera.rotation = Vector3(pitch + recoil * 0.05 + vomit_fx * 0.25, 0, roll)
+	_gesture_tick(dt, moving, active and (fire_latch or Input.is_action_pressed("fire")))
 
 	# --- оружие ---
 	cool -= dt

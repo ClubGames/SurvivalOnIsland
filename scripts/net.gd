@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 18   # 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 19   # 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -439,7 +439,7 @@ func tick(dt: float) -> void:
 		var p: Player = game.player
 		var gun := not bool(Items.WEAPONS.get(p.weapon, {}).get("melee", true))
 		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0) | (8 if p.downed else 0) | (16 if p.seated() else 0)
-		rpc("p_state", p.position, (p.sit_yaw if p.seated() else p.yaw) + PI, p.speed_now, fl, p.weapon)
+		rpc("p_state", p.position, p.body_yaw() + PI, p.speed_now, fl, p.weapon)
 	if mode == "host":
 		var op: Array = []
 		for p in puppet_list():
@@ -684,6 +684,17 @@ func p_shot(muzzle: Vector3, ends: PackedVector3Array, wid: String) -> void:
 	var pp = puppets.get(id)
 	if mode == "host" and pp != null and is_instance_valid(pp) and not silent and not sup:
 		game.noise_alert(pp, pp.position)
+
+## 0.26: эмоция игрока — всем остальным (сообщения гостя другим гостям передаёт сервер)
+func send_gesture(id: String) -> void:
+	if mode != "" and ready_local:
+		rpc("p_gesture", id)
+
+@rpc("any_peer", "call_remote", "reliable")
+func p_gesture(id: String) -> void:
+	var pp = puppets.get(multiplayer.get_remote_sender_id())
+	if pp != null and is_instance_valid(pp):
+		pp.play_gesture(id if Gestures.has(id) else "")
 
 func send_swing() -> void:
 	if mode != "" and ready_local:
@@ -1514,6 +1525,14 @@ func c_test(what: String, arg: int) -> void:
 			res = pr != null and is_instance_valid(pr) and bool(pr.downed)
 			if res:
 				send_revive(s, my_name)
+		"puppet_gesture":
+			# какую эмоцию гостя сейчас видит хозяин
+			var pg = puppets.get(s)
+			res = String(pg.model.gesture) if pg != null and is_instance_valid(pg) else "нет куклы"
+		"host_gesture":
+			# хозяин показывает эмоцию — гость проверит её на кукле хозяина
+			game.player.play_gesture(String(Gestures.LIST[clampi(int(arg), 0, Gestures.LIST.size() - 1)]["id"]))
+			res = String(game.player.gesture)
 		"puppet_pos":
 			var pq = puppets.get(s)
 			res = pq.position if pq != null and is_instance_valid(pq) else Vector3.INF

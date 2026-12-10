@@ -390,6 +390,7 @@ func update_model(dt: float) -> void:
 	lean_to = move_toward(lean_to, 0.0, dt * 1.5)
 	model.rotation.z = lean
 	var ps := pose if alive or pose != "crouch" else "normal"
+	model.gesture_tick(dt)
 	model.animate(phase, speed_now, ps, attack_anim, 0.0 if alive else dead_t, aiming)
 
 ## Шаг ИИ + физика. scale > 1 для дальних NPC, обновляемых реже

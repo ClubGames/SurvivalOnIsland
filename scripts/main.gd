@@ -159,6 +159,7 @@ func _setup_input() -> void:
 	_add_action("drink", [KEY_V])
 	_add_action("inventory", [KEY_TAB, KEY_I])
 	_add_action("map", [KEY_M])
+	_add_action("gesture", [KEY_B])
 	_add_action("pause", [KEY_ESCAPE])
 	_add_action("quicksave", [KEY_F5])
 	_add_action("quickload", [KEY_F9])
@@ -207,7 +208,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var mm := event as InputEventMouseMotion
 	if mm != null:
-		if captured and hud.panel == "" and player.alive:
+		if hud.gesture_ui.open:
+			hud.gesture_ui.move(mm.relative)     # колесо эмоций: мышь выбирает жест, камера стоит
+		elif captured and hud.panel == "" and player.alive:
 			player.look(mm.relative, settings["sens"])
 		return
 	var mb := event as InputEventMouseButton
@@ -216,6 +219,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if hud.panel == "" and not captured and player.alive:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			return
+		if hud.gesture_ui.open:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_gesture_pick()
 			return
 		if hud.panel == "" and captured:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -228,6 +235,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				player.cycle_weapon(-1)
 		return
 	var key := event as InputEventKey
+	if key != null and not key.pressed and event.is_action("gesture") and hud.gesture_ui.open:
+		_gesture_pick()
+		return
 	if key == null or not key.pressed or key.echo:
 		return
 	var p := hud.panel
@@ -312,10 +322,42 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.open_craft()
 	elif event.is_action("map"):
 		hud.open_map()
+	elif event.is_action("gesture"):
+		if player.downed or player.swimming or player.climbing or player.riding():
+			hud.message("Сейчас не до эмоций", "warn")
+		else:
+			hud.gesture_ui.show_wheel()
 	else:
 		for i in range(1, 7):
 			if event.is_action("weapon_%d" % i):
 				player.select_slot(i - 1)
+
+## 0.26: кто-то рядом помахал — ближайший мирный житель машет в ответ. Вызывается на каждом компьютере
+## (у себя и при эмоции другого игрока), поэтому все видят один и тот же ответ без лишних сообщений по сети
+func gesture_reply(at: Vector3, id: String) -> void:
+	if id != "wave" and id != "friendly":
+		return
+	var best = null
+	var bd := 10.0
+	for a in actors:
+		if not is_instance_valid(a) or not (a is Actor):
+			continue
+		if a.faction != "villager" and a.faction != "trader" and a.faction != "guard":
+			continue
+		if not a.alive or a.model == null or a.model.gesture != "" or a.target != null:
+			continue
+		var d: float = a.position.distance_to(at)
+		if d < bd:
+			bd = d
+			best = a
+	if best != null:
+		best.model.play_gesture("wave")
+
+## Колесо эмоций закрыто: показать выбранный жест (его увидят и другие игроки)
+func _gesture_pick() -> void:
+	var id := hud.gesture_ui.close()
+	if id != "" and not player.play_gesture(id):
+		hud.message("Сейчас не до эмоций", "warn")
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and hud.panel == "" and not autotest and net_test == "":
@@ -6556,6 +6598,105 @@ func _test_v250() -> bool:
 	_log("V25 %s" % ("OK" if errs.is_empty() else "FAIL"))
 	return errs.is_empty()
 
+func _test_v260() -> bool:
+	var errs: Array = []
+	_revive(player.position)
+	player.hp = 100000.0
+	player.hurt_t = 0.0
+	# 1. список эмоций
+	var ids := {}
+	for g in Gestures.LIST:
+		var gid := String(g["id"])
+		if ids.has(gid) or Gestures.dur(gid) < 1.0 or not Gestures.target(gid, 1.0).has("ar"):
+			errs.append("эмоция с ошибкой: %s" % gid)
+		ids[gid] = true
+	if ids.size() < 8:
+		errs.append("мало эмоций: %d" % ids.size())
+	# 2. модель человека: жест меняет позу рук, убирает предмет из руки и сам заканчивается
+	var h := Humanoid.new()
+	h.build("villager", "spear")
+	game3d.add_child(h)
+	h.position = player.position + Vector3(0, -50, 0)
+	h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	var r0: Vector3 = h.arm_r.rotation
+	h.play_gesture("wave")
+	h.gesture_t = 1.0
+	h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	if h.arm_r.rotation.distance_to(r0) < 1.5 or h.arm_r.rotation.z > -1.5:
+		errs.append("«Привет»: рука не поднялась (%s)" % str(h.arm_r.rotation))
+	if h.weapon != null and h.weapon.visible:
+		errs.append("в жесте предмет остался в руке")
+	h.play_gesture("thumbs_up")
+	h.gesture_t = 1.0
+	h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	if h.thumb == null or not h.thumb.visible:
+		errs.append("«Класс»: не виден большой палец")
+	h.gesture_tick(5.0)
+	h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	if h.gesture != "" or (h.thumb != null and h.thumb.visible) or (h.weapon != null and not h.weapon.visible):
+		errs.append("жест не закончился сам")
+	h.queue_free()
+	# 3. колесо: сектор под указателем, выбор отпусканием
+	if GestureWheel.sector_at(Vector2(0, -120)) != 0 or GestureWheel.sector_at(Vector2(4, 6)) != -1:
+		errs.append("колесо: неверный сектор")
+	hud.gesture_ui.show_wheel()
+	hud.gesture_ui.move(Vector2(150, -40))
+	var want_sel := GestureWheel.sector_at(Vector2(150, -40))
+	await _frames(4)
+	await _shot("26_wheel")
+	var picked := hud.gesture_ui.close()
+	if want_sel < 0 or picked != String(Gestures.LIST[want_sel]["id"]):
+		errs.append("колесо: выбрано «%s»" % picked)
+	# 4. игрок машет жителю: камера сзади, своё тело видно, житель машет в ответ
+	var vil = null
+	for a in actors:
+		if a is Villager and a.alive and a.target == null:
+			vil = a
+			break
+	if vil != null:
+		var to: Vector3 = vil.position - player.position
+		to.y = 0.0
+		var dir := to.normalized() if to.length() > 0.1 else Vector3.FORWARD
+		player.position = vil.position - dir * 3.5 + Vector3(0, 0.3, 0)
+		player.velocity = Vector3.ZERO
+		player.yaw = atan2(-dir.x, -dir.z)
+		player.pitch = -0.12
+		await get_tree().physics_frame
+	else:
+		_log("V26: рядом нет жителя — без ответа")
+	# забредшие враги рядом могут ударить и прервать эмоцию — убираем
+	for a in actors:
+		if is_instance_valid(a) and not a.removed and a.alive and String(a.faction) in ["zombie", "bandit", "animal"] and a.dist_to(player.position) < 60.0:
+			a.remove()
+	actors = actors.filter(func(x): return is_instance_valid(x) and not x.removed)
+	player.hurt_t = 0.0
+	if not player.play_gesture("wave"):
+		errs.append("игрок не смог помахать")
+	if vil != null and String(vil.model.gesture) != "wave":
+		errs.append("житель не помахал в ответ")
+	await _sim(0.7)
+	if player.gesture != "wave":
+		errs.append("эмоция игрока прервалась сама")
+	if player.tp_k < 0.9 or player.self_body == null or not player.self_body.visible or player.camera.position.z < 1.0:
+		errs.append("нет вида со стороны (tp %.2f, z %.2f)" % [player.tp_k, player.camera.position.z])
+	if player.vm.visible:
+		errs.append("руки от первого лица видны во время эмоции")
+	await _shot("26_emote")
+	await _sim(3.0)
+	if player.gesture != "" or player.tp_k > 0.01 or absf(player.camera.position.z) > 0.01 or not player.vm.visible:
+		errs.append("после эмоции камера не вернулась (tp %.2f, z %.2f)" % [player.tp_k, player.camera.position.z])
+	# урон прерывает эмоцию
+	player.play_gesture("dance")
+	player.damage(1.0, Vector3.FORWARD)
+	await _sim(0.2)
+	if player.gesture != "":
+		errs.append("урон не прервал эмоцию")
+	player.hp = 100.0
+	for e in errs:
+		_log("V26 ERR " + String(e))
+	_log("V26 %s" % ("OK" if errs.is_empty() else "FAIL"))
+	return errs.is_empty()
+
 func _test_v230() -> bool:
 	var errs: Array = []
 	var keep := player.position
@@ -7897,6 +8038,20 @@ func _net_test_client() -> void:
 	await get_tree().create_timer(1.0).timeout
 	var pt: Variant = await _nt_ask("puppet_torch")
 	_nt_check(String(pt) == "torch|true|true", "хозяин видит факел гостя с огнём и светом (%s)" % str(pt))
+	# 0.26: эмоции — гость видит жест хозяина и наоборот
+	var hg: Variant = await _nt_ask("host_gesture", Gestures.index_of("victory"))
+	_nt_check(String(hg) == "victory", "хозяин показал эмоцию (%s)" % str(hg))
+	var hseen: bool = await _nt_wait(func(): return host_p != null and is_instance_valid(host_p) and String(host_p.model.gesture) == "victory", 2.5)
+	_nt_check(hseen, "гость видит эмоцию хозяина на его кукле")
+	var my_g := player.play_gesture("wave")
+	_nt_check(my_g, "гость показал эмоцию «Привет»")
+	await get_tree().create_timer(0.5).timeout
+	var pgs: Variant = await _nt_ask("puppet_gesture")
+	_nt_check(String(pgs) == "wave", "хозяин видит эмоцию гостя (%s)" % str(pgs))
+	player.stop_gesture()
+	await get_tree().create_timer(0.5).timeout
+	var pg2: Variant = await _nt_ask("puppet_gesture")
+	_nt_check(String(pg2) == "", "прерванная эмоция гостя пропала и у хозяина (%s)" % str(pg2))
 	# удар факелом гостя поджигает мертвеца (поджог считает хозяин)
 	var zid: Variant = await _nt_ask("spawn_zombie")
 	if zid is int and int(zid) >= 0:
@@ -9685,6 +9840,12 @@ func _run_autotest() -> void:
 		_log("V25 FAIL")
 		await _frames(2)
 		get_tree().quit(25)
+		return
+	var v26_ok: bool = await _test_v260()
+	if not v26_ok:
+		_log("V26 FAIL")
+		await _frames(2)
+		get_tree().quit(26)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:
