@@ -2315,6 +2315,10 @@ func _bandit_base() -> void:
 	mon["gateIn"] = wpos(0, 0, S - 4)
 	mon["cageDoor"] = wpos(cx, 0, cz + cw / 2.0 + 1.6)
 
+## 0.26.1: поворот прилавка лицом к точке (cx, cz) — обычно к площади. Прилавок открыт в свою +Z
+static func face_to(sx: float, sz: float, cx: float, cz: float) -> float:
+	return atan2(cx - sx, cz - sz)
+
 func _stall(sx: float, sz: float, ry: float, color: Color, shop: String) -> Dictionary:
 	push(Vector3(sx, 0, sz), ry)
 	var pl := M("planks")
@@ -2492,6 +2496,7 @@ func bunting(a: Vector3, b: Vector3, sag: float = 0.6) -> void:
 
 ## Полоса дорожки от a до b (координаты монумента), y — высота верха (разные, чтобы полосы не мерцали)
 func path_strip(a: Vector2, b: Vector2, wdt: float, m: Material, y: float = 0.03) -> void:
+	walk_note(a, b, wdt)
 	var v := b - a
 	var mid := (a + b) / 2.0
 	box(wdt, y, v.length(), mid.x, 0.0, mid.y, m, {"ry": atan2(v.x, v.y), "collide": false})
@@ -2501,6 +2506,12 @@ func path_strip(a: Vector2, b: Vector2, wdt: float, m: Material, y: float = 0.03
 		var pp := a.lerp(b, (i + 0.5) / maxf(1.0, int(v.length() / 1.6)))
 		var nrm := Vector2(-v.y, v.x).normalized() * (wdt / 2.0 + 0.15) * (1.0 if i % 2 else -1.0)
 		box(0.22, 0.08, 0.18, pp.x + nrm.x, 0.0, pp.y + nrm.y, M("stone"), {"ry": g.randf() * 3.0, "collide": false})
+
+## 0.26.1: запомнить дорогу/дорожку (для автотеста: на ней не должно стоять огородов и прилавков)
+func walk_note(a: Vector2, b: Vector2, wdt: float) -> void:
+	if not mon.has("walks"):
+		mon["walks"] = []
+	(mon["walks"] as Array).append([wpos(a.x, 0, a.y), wpos(b.x, 0, b.y), wdt])
 
 ## Точка у двери дома (центр, поворот, глубина) с отступом ext
 static func door_pt(hx: float, hz: float, ry: float, d: float, ext: float) -> Vector2:
@@ -2687,7 +2698,9 @@ func _village() -> void:
 	var roofs: Array = st["roofs"]
 	# 0.24: улица между воротами, мощёная площадь, дорожки к дверям
 	ground(3.6, 50, 0, 0, M("dirt"), PI / 2.0)
+	walk_note(Vector2(-25, 0), Vector2(25, 0), 3.6)
 	plaza(6.6)
+	mon["plaza"] = wpos(0, 0, 0)
 	var path_m := Tex.mat("sand", Color(0.74, 0.64, 0.5), true, 0.4)
 	var hs := [
 		[-12.0, -10.0, 0.3, 5.0, 5.0, 2.6, {"porch": true}],
@@ -2707,17 +2720,20 @@ func _village() -> void:
 	for k in 3:
 		var a := k * TAU / 3.0 + 0.9
 		bench(cos(a) * 2.8, sin(a) * 2.8, -a + PI / 2.0, 1.6)
+	# 0.26.1: прилавки — дугой с южной стороны площади, все открыты к костру (раньше смотрели наружу,
+	# а лавка фермера стояла поперёк улицы); между ними проходы, дорожки к домам свободны
 	mon["traders"] = [
-		_stall(-6, 6, 0.5, Color(0.63, 0.19, 0.19), "weapons"),
-		_stall(0, 9, 0, Color(0.19, 0.38, 0.63), "medic"),
-		_stall(6, 6, -0.5, Color(0.19, 0.63, 0.31), "food"),
+		_stall(-7.2, 5.0, face_to(-7.2, 5.0, 0, 0), Color(0.63, 0.19, 0.19), "weapons"),
+		_stall(-2.9, 8.6, face_to(-2.9, 8.6, 0, 0), Color(0.19, 0.38, 0.63), "medic"),
+		_stall(2.9, 8.6, face_to(2.9, 8.6, 0, 0), Color(0.19, 0.63, 0.31), "food"),
 	]
 	_well(-5, -4)
 	mon["well"] = wpos(-5, 0.9, -4)
 	# огороды жителей (0.22): настоящие растения, растут и собираются по часам игры (Farm.tick_fields)
 	mon["plots"] = []
 	var gi := 0
-	for g: Vector2 in [Vector2(-17, -2), Vector2(17, -1)]:
+	# 0.26.1: огороды сдвинуты с улицы (стояли прямо на дороге между воротами) на края деревни за домами
+	for g: Vector2 in [Vector2(-17.5, -5.5), Vector2(17.5, -5.5)]:
 		ground(5, 4, g.x, g.y, M("dirt"))
 		_field(g, gi)
 		fence(g.x - 2.6, g.y - 2.2, g.x + 2.6, g.y - 2.2, pl, 0.8)
@@ -2725,7 +2741,7 @@ func _village() -> void:
 		scarecrow(g.x + (0.8 if gi == 0 else -0.8), g.y - 2.9, 0.2 * (gi * 2 - 1))
 		gi += 1
 	# лавка фермера: семена, удобрения, ведро, грядка
-	mon["traders"].append(_stall(11, 2, 1.39, Color(0.72, 0.58, 0.22), "farmer"))
+	mon["traders"].append(_stall(7.2, 5.0, face_to(7.2, 5.0, 0, 0), Color(0.72, 0.58, 0.22), "farmer"))
 	_laundry(-9, -15, -4, -14)
 	woodpile(8.5, -16.5, 0.2)
 	woodpile(-16.5, 12.5, 1.2, 2)
@@ -2743,7 +2759,7 @@ func _village() -> void:
 			for k in 4:
 				bush_deco(sx * (23.6 - k * 0.1), sz * (3.3 + k * 1.15), 0.75 + (k % 2) * 0.15)
 	# деревья, клумбы, доска объявлений
-	var trees := [Vector2(-7, -20.5), Vector2(10.5, -20.5), Vector2(-19.5, -13.5), Vector2(17.5, -14.5), Vector2(-7, 18), Vector2(9, 17), Vector2(-12, 17), Vector2(17, 15)]
+	var trees := [Vector2(-7, -20.5), Vector2(10.5, -20.5), Vector2(-15.0, -17.0), Vector2(17.5, -14.5), Vector2(-7, 18), Vector2(9, 17), Vector2(-12, 17), Vector2(17, 15)]
 	for i in trees.size():
 		var tp: Vector2 = trees[i]
 		var tk := String(st["tree"])
@@ -2760,23 +2776,24 @@ func _village() -> void:
 	cart(5.6, -21.0, 0.2, Tex.mat("thatch", Color(1.1, 1.0, 0.75), true, 0.8) if kind != "palm" else null)
 	match kind:
 		"palm":
-			pavilion(-19.3, -8.3, 1.16, roofs[0])
+			pavilion(-18.2, -11.2, face_to(-18.2, -11.2, 0, 0) + PI / 2.0, roofs[0])
 			hammock(Vector2(-7, 18), Vector2(-12, 17))
-			for bp: Vector2 in [Vector2(20.0, -5.6), Vector2(20.6, -7.0)]:
+			for bp: Vector2 in [Vector2(20.8, -9.6), Vector2(19.6, -10.4)]:
 				barrel_deco(bp.x, bp.y, 0.0, Color(0.9, 0.75, 0.55))
 		_:
-			windmill(-19.5, -8.5, atan2(19.5, 8.5), walls[0] if kind == "steppe" else M("stone"))
-			hay_bale(20.2, -6.2, 0.3)
-			hay_bale(18.7, -6.9, -0.4)
+			windmill(-18.5, -11.0, atan2(18.5, 11.0), walls[0] if kind == "steppe" else M("stone"))
+			hay_bale(20.5, -9.5, 0.3)
+			hay_bale(19.2, -10.6, -0.4)
 			beehive(-20.2, 5.0)
 			beehive(-20.4, 6.4)
 			if kind == "steppe":
-				sunflowers(-17.0, 1.7, 9)
-				sunflowers(17.0, 2.6, 7)
-	crate("barrel", 9, -3)
-	crate("wood", -9, 0, 0, 0.5)
+				# между огородом и улицей
+				sunflowers(-17.5, -2.6, 9)
+				sunflowers(17.5, -2.6, 7)
+	crate("barrel", 9, -3.2)
+	crate("wood", -8.3, -3.4, 0, 0.5)     # 0.26.1: был посреди улицы
 	mon["guardPosts"] = [wpos(-21, 0, 1.2), wpos(21, 0, 1.2), wpos(0, 0, 20.5)]
-	mon["homePoints"] = [wpos(-4, 0, 2), wpos(4, 0, -2), wpos(-7, 0, -8), wpos(7, 0, -6), wpos(0, 0, -12), wpos(-9, 0, 4), wpos(9, 0, 3), wpos(2, 0, 14)]
+	mon["homePoints"] = [wpos(-4, 0, 2), wpos(4, 0, -2), wpos(-7, 0, -8), wpos(7, 0, -6), wpos(0, 0, -12), wpos(-6, 0, 2.6), wpos(9.5, 0, 2.2), wpos(2, 0, 14)]
 	view(Vector3(-22.0, 1.7, 0.0), Vector3(-10.0, 1.5, -6.0))
 	view(Vector3(3.0, 1.7, -6.0), Vector3(0.0, 1.8, -16.0))
 
@@ -2835,6 +2852,9 @@ func _fishing_village() -> void:
 	var roofs: Array = st["roofs"]
 	ground(3.5, 30, 0, -4, M("dirt"))
 	ground(30, 3.0, 0, 2, M("dirt"))
+	walk_note(Vector2(0, -19), Vector2(0, 11), 3.5)
+	walk_note(Vector2(-15, 2), Vector2(15, 2), 3.0)
+	mon["plaza"] = wpos(0, 0, -3)
 	# 0.24: крашеные дома (красный, охра, голубой, белый, зелёный), белые наличники, ставни, цветы
 	house(-14, -4, PI / 2.0, 5.0, 5.0, 2.6, walls[0], roofs[0], _vhouse(st, 0, {"porch": true}))
 	house(14, -3, -PI / 2.0, 5.0, 5.0, 2.6, walls[1], roofs[1], _vhouse(st, 1, {"chimney": true}))
@@ -2867,10 +2887,12 @@ func _fishing_village() -> void:
 	for k in 3:
 		var a := k * TAU / 3.0 + 0.9
 		bench(cos(a) * 2.8, -3 + sin(a) * 2.8, -a + PI / 2.0, 1.6)
+	# 0.26.1: прилавки по обе стороны дороги к причалу, лицом к площади (раньше смотрели в море,
+	# аптекарь перегораживал дорогу к причалу, а фермер стоял на улице)
 	mon["traders"] = [
-		_stall(-6, 5, 0.4, Color(0.63, 0.19, 0.19), "weapons"),
-		_stall(0, 8, 0, Color(0.19, 0.38, 0.63), "medic"),
-		_stall(6, 5, -0.4, Color(0.19, 0.63, 0.31), "food"),
+		_stall(-6.5, 6.5, face_to(-6.5, 6.5, 0, -3), Color(0.63, 0.19, 0.19), "weapons"),
+		_stall(6.5, 6.5, face_to(6.5, 6.5, 0, -3), Color(0.19, 0.38, 0.63), "medic"),
+		_stall(11.5, 7.2, face_to(11.5, 7.2, 0, -3), Color(0.19, 0.63, 0.31), "food"),
 	]
 	_well(-5, -9)
 	mon["well"] = wpos(-5, 0.9, -9)
@@ -2879,7 +2901,7 @@ func _fishing_village() -> void:
 	_field(Vector2(17, -11), 1)
 	fence(14.4, -13.2, 19.6, -13.2, pl, 0.8)
 	fence(14.4, -8.8, 19.6, -8.8, pl, 0.8)
-	mon["traders"].append(_stall(-11.5, 3, -1.09, Color(0.72, 0.58, 0.22), "farmer"))
+	mon["traders"].append(_stall(-11.5, 7.2, face_to(-11.5, 7.2, 0, -3), Color(0.72, 0.58, 0.22), "farmer"))
 	# сушилки рыбы, сети, перевёрнутая лодка, ловушки
 	fish_rack(-10, 12, 0.2)
 	fish_rack(-5.5, 15, -0.1)
@@ -2984,7 +3006,7 @@ func _fishing_village() -> void:
 	bunting(Vector3(-9, 3.05, 9), Vector3(9, 3.05, 9), 0.3)
 	rock_deco(-20, 20, 1.3)
 	rock_deco(20, 24, 1.0)
-	crate("barrel", 9, -3)
+	crate("barrel", 9, -4.8)     # 0.26.1: стояла на дорожке к дому
 	crate("wood", -9, 0, 0, 0.5)
 	crate("chest", px + 2.5, 58.0, deck_y, 0.4)
 	mon["guardPosts"] = [wpos(-21, 0, 1.2), wpos(21, 0, 1.2), wpos(17, 0, -14)]

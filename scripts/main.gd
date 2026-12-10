@@ -6703,6 +6703,83 @@ func _test_v260() -> bool:
 	_log("V26 %s" % ("OK" if errs.is_empty() else "FAIL"))
 	return errs.is_empty()
 
+## 0.26.1: расстояние по земле (XZ) от точки до отрезка дороги
+static func _flat_seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
+	var q := Geometry2D.get_closest_point_to_segment(Vector2(p.x, p.z), Vector2(a.x, a.z), Vector2(b.x, b.z))
+	return q.distance_to(Vector2(p.x, p.z))
+
+## 0.26.1: в деревнях огороды не на дорогах, прилавки открыты к площади и не стоят на улице
+func _test_v261() -> bool:
+	var errs: Array = []
+	var shot_v = null
+	for v in world.monuments_of("village"):
+		var nm := String(v.get("villageName", "?"))
+		var walks: Array = v.get("walks", [])
+		if walks.size() < 2 or not v.has("plaza"):
+			errs.append("%s: не записаны дороги или площадь" % nm)
+			continue
+		var bad := 0
+		for pl in v.get("plots", []):
+			for wk in walks:
+				if _flat_seg_dist(pl[0], wk[0], wk[1]) < float(wk[2]) / 2.0 + 0.3:
+					bad += 1
+					break
+		if bad > 0:
+			errs.append("%s: грядок на дорогах: %d" % [nm, bad])
+		for sp in v.get("field_spots", []):
+			for wk in walks:
+				if _flat_seg_dist(sp, wk[0], wk[1]) < float(wk[2]) / 2.0:
+					errs.append("%s: место работы на огороде — на дороге" % nm)
+					break
+		var pc: Vector3 = v["plaza"]
+		for t in v["traders"]:
+			var tp: Vector3 = t["pos"]
+			var fwd := Vector3(sin(float(t["facing"])), 0, cos(float(t["facing"])))
+			var to := Vector3(pc.x - tp.x, 0, pc.z - tp.z).normalized()
+			if fwd.dot(to) < 0.8:
+				errs.append("%s: прилавок «%s» не смотрит на площадь (%.2f)" % [nm, String(t["shop"]), fwd.dot(to)])
+			# прилавок (от задних столбов до края навеса, ширина 3.4 м) не заходит на улицу и дорожки
+			var side := Vector3(fwd.z, 0, -fwd.x)
+			var on_walk := false
+			for fz: float in [-0.4, 0.5, 1.45]:
+				for fx: float in [-1.7, 0.0, 1.7]:
+					var q := tp + fwd * (0.2 + fz) + side * fx
+					for wk in walks:
+						if _flat_seg_dist(q, wk[0], wk[1]) < float(wk[2]) / 2.0 - 0.05:
+							on_walk = true
+			if on_walk:
+				errs.append("%s: прилавок «%s» стоит на дороге" % [nm, String(t["shop"])])
+		if shot_v == null and not v.get("fishing", false):
+			shot_v = v
+	# снимки: прилавки с площади и огород с улицы
+	if shot_v != null:
+		var pc2: Vector3 = shot_v["plaza"]
+		var mid := Vector3.ZERO
+		for t in shot_v["traders"]:
+			mid += t["pos"] as Vector3
+		mid /= float((shot_v["traders"] as Array).size())
+		var back := Vector3(pc2.x - mid.x, 0, pc2.z - mid.z).normalized()
+		var cam := pc2 + back * 3.0
+		_revive(Vector3(cam.x, world.h(cam.x, cam.z), cam.z))
+		_look_at(mid + Vector3(0, 1.0, 0))
+		await _frames(6)
+		await _shot("27_stalls")
+		var fc := Vector3.ZERO
+		var plots: Array = shot_v["plots"]
+		for i in mini(20, plots.size()):
+			fc += plots[i][0] as Vector3
+		fc /= float(maxi(1, mini(20, plots.size())))
+		var dir := Vector3(pc2.x - fc.x, 0, pc2.z - fc.z).normalized()
+		var cp := fc + dir * 7.0
+		_revive(Vector3(cp.x, world.h(cp.x, cp.z), cp.z))
+		_look_at(fc)
+		await _frames(6)
+		await _shot("27_field")
+	for e in errs:
+		_log("V261 ERR " + String(e))
+	_log("V261 %s" % ("OK" if errs.is_empty() else "FAIL"))
+	return errs.is_empty()
+
 func _test_v230() -> bool:
 	var errs: Array = []
 	var keep := player.position
@@ -9852,6 +9929,12 @@ func _run_autotest() -> void:
 		_log("V26 FAIL")
 		await _frames(2)
 		get_tree().quit(26)
+		return
+	var v261_ok: bool = await _test_v261()
+	if not v261_ok:
+		_log("V261 FAIL")
+		await _frames(2)
+		get_tree().quit(27)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:
