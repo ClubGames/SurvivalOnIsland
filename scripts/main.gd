@@ -8669,6 +8669,9 @@ func _test_npc_v7() -> bool:
 		errs.append("лук не зарядился стрелой: %d -> %d" % [arrows0, player.count("arrow")])
 	var fl0 := arrows.flying.size()
 	var st0 := arrows.stuck.size()
+	# стреляем вверх, в небо: перед игроком мог оказаться стражник (стрела в нём — не «в полёте»)
+	player.pitch = 0.45
+	player.camera.rotation.x = player.pitch
 	player_shoot(Items.WEAPONS["bow"], "bow")
 	# 0.18: стрела — снаряд (летит или уже воткнулась, если цель вплотную)
 	if arrows.flying.size() <= fl0 and arrows.stuck.size() <= st0:
