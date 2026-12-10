@@ -6708,6 +6708,91 @@ static func _flat_seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
 	var q := Geometry2D.get_closest_point_to_segment(Vector2(p.x, p.z), Vector2(a.x, a.z), Vector2(b.x, b.z))
 	return q.distance_to(Vector2(p.x, p.z))
 
+## 0.26.2: что стоит на дорогах деревни. Твёрдое ищем физикой (коробка 0.4 × 1 м над землёй вдоль каждой дорожки),
+## нетвёрдое — по списку деталей без коллизии (Monuments.probe). Площадь и концы дорожек (крыльцо, ворота) не считаем.
+## Ответ — список «x, z — размер» в координатах монумента (без повторов)
+func _walk_clutter(v: Dictionary) -> Array:
+	var out: Array = []
+	var seen := {}
+	var rot := float(v["rot"])
+	var base := Vector3(float(v["x"]), 0.0, float(v["z"]))
+	var pc: Vector3 = v["plaza"]
+	var pr := 5.7 if v.get("fishing", false) else 6.8
+	var space := game3d.get_world_3d().direct_space_state
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(0.4, 1.0, 0.4)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = sh
+	q.collision_mask = 1
+	var by := float(v.get("baseY", (v["walks"][0][0] as Vector3).y))
+	var note := func(wp: Vector3, sz: String) -> void:
+		var lp := Vector3(wp.x - base.x, 0, wp.z - base.z).rotated(Vector3.UP, -rot)
+		var k := "%.0f,%.0f" % [lp.x * 2.0, lp.z * 2.0]
+		if seen.has(k) or out.size() >= 14:
+			return
+		seen[k] = true
+		out.append("(%.1f, %.1f) %s" % [lp.x, lp.z, sz])
+	for wk in v["walks"]:
+		var a: Vector3 = wk[0]
+		var b: Vector3 = wk[1]
+		var w := float(wk[2])
+		var L := Vector2(b.x - a.x, b.z - a.z).length()
+		var dir := Vector3(b.x - a.x, 0, b.z - a.z) / maxf(L, 0.01)
+		var side := Vector3(dir.z, 0, -dir.x)
+		var lat: Array = [0.0] if w < 1.4 else [0.0, w / 2.0 - 0.3, -(w / 2.0 - 0.3)]
+		var t := 1.0
+		while t < L - 1.0:
+			for o: float in lat:
+				var p := a + dir * t + side * o
+				if Vector2(p.x - pc.x, p.z - pc.z).length() < pr:
+					continue
+				var gy := maxf(by, world.h(p.x, p.z))
+				q.transform = Transform3D(Basis(), Vector3(p.x, gy + 0.78, p.z))
+				for hit in space.intersect_shape(q, 4):
+					var col = hit["collider"]
+					if col == null or not is_instance_valid(col) or col is CharacterBody3D or col is Actor:
+						continue
+					var hp := p
+					var nm2 := String(col.name)
+					var terrain_hit := false
+					if col is CollisionObject3D:
+						var own = (col as CollisionObject3D).shape_owner_get_owner((col as CollisionObject3D).shape_find_owner(int(hit["shape"])))
+						if own is Node3D:
+							hp = (own as Node3D).global_position
+							var cs := own as CollisionShape3D
+							if cs != null and (cs.shape is ConcavePolygonShape3D or cs.shape is HeightMapShape3D):
+								terrain_hit = true
+							elif cs != null and cs.shape is BoxShape3D:
+								var bs: Vector3 = (cs.shape as BoxShape3D).size
+								nm2 = "%.1f×%.1f×%.1f" % [bs.x, bs.y, bs.z]
+							elif cs != null and cs.shape is CylinderShape3D:
+								nm2 = "цил r%.2f h%.1f" % [(cs.shape as CylinderShape3D).radius, (cs.shape as CylinderShape3D).height]
+					if not terrain_hit:
+						note.call(hp, nm2)
+			t += 0.5
+		# детали без коллизии (клумбы, грядки, ковры…), если выше 0.25 м над землёй и ниже 2 м
+		for e in Monuments.probe:
+			var tr: Transform3D = e[0]
+			var sz: Vector3 = e[1]
+			var c := tr.origin
+			if Vector2(c.x - base.x, c.z - base.z).length() > 40.0:
+				continue
+			if c.y - sz.y / 2.0 > by + 2.0 or c.y + sz.y / 2.0 < by + 0.25:
+				continue
+			if Vector2(c.x - pc.x, c.z - pc.z).length() < pr:
+				continue
+			var hit_w := false
+			for fx: float in [-0.5, 0.0, 0.5]:
+				for fz: float in [-0.5, 0.0, 0.5]:
+					var cp: Vector3 = tr * Vector3(fx * sz.x, 0.0, fz * sz.z)
+					var cl := Geometry2D.get_closest_point_to_segment(Vector2(cp.x, cp.z), Vector2(a.x, a.z), Vector2(b.x, b.z))
+					var along := Vector2(cl.x - a.x, cl.y - a.z).length()
+					if along > 1.0 and along < L - 1.0 and cl.distance_to(Vector2(cp.x, cp.z)) < w / 2.0 - 0.1:
+						hit_w = true
+			if hit_w:
+				note.call(c, "без коллизии %.1f×%.1f×%.1f" % [sz.x, sz.y, sz.z])
+	return out
+
 ## 0.26.1: в деревнях огороды не на дорогах, прилавки открыты к площади и не стоят на улице
 func _test_v261() -> bool:
 	var errs: Array = []
@@ -6749,6 +6834,10 @@ func _test_v261() -> bool:
 							on_walk = true
 			if on_walk:
 				errs.append("%s: прилавок «%s» стоит на дороге" % [nm, String(t["shop"])])
+		# 0.26.2: на дорогах и дорожках вообще ничего не стоит (бочки, ящики, столбы, клумбы, деревья…)
+		var junk := _walk_clutter(v)
+		if not junk.is_empty():
+			errs.append("%s: на дорогах мешают (x, z монумента — размер): %s" % [nm, ", ".join(junk)])
 		if shot_v == null and not v.get("fishing", false):
 			shot_v = v
 	# снимки: прилавки с площади и огород с улицы
