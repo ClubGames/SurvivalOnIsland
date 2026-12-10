@@ -2495,13 +2495,14 @@ func bunting(a: Vector3, b: Vector3, sag: float = 0.6) -> void:
 		prev = p
 
 ## Полоса дорожки от a до b (координаты монумента), y — высота верха (разные, чтобы полосы не мерцали)
-func path_strip(a: Vector2, b: Vector2, wdt: float, m: Material, y: float = 0.03) -> void:
+## rng — свой генератор для камешков (null — общий генератор мира; от числа его вызовов зависит остальной мир)
+func path_strip(a: Vector2, b: Vector2, wdt: float, m: Material, y: float = 0.03, rng: RandomNumberGenerator = null) -> void:
 	walk_note(a, b, wdt)
 	var v := b - a
 	var mid := (a + b) / 2.0
 	box(wdt, y, v.length(), mid.x, 0.0, mid.y, m, {"ry": atan2(v.x, v.y), "collide": false})
 	# камешки по краям
-	var g: RandomNumberGenerator = world.rng
+	var g: RandomNumberGenerator = world.rng if rng == null else rng
 	for i in int(v.length() / 1.6):
 		var pp := a.lerp(b, (i + 0.5) / maxf(1.0, int(v.length() / 1.6)))
 		var nrm := Vector2(-v.y, v.x).normalized() * (wdt / 2.0 + 0.15) * (1.0 if i % 2 else -1.0)
@@ -2706,7 +2707,7 @@ func _village() -> void:
 		[-12.0, -10.0, 0.3, 5.0, 5.0, 2.6, {"porch": true}],
 		[12.0, -11.0, -0.3, 5.0, 5.0, 2.6, {"chimney": true}],
 		[-14.0, 8.0, PI / 2.0 + 0.2, 5.0, 4.5, 2.6, {"kind": "store"}],
-		[14.0, 9.0, -PI / 2.0, 5.0, 5.0, 2.6, {"porch": true}],
+		[15.0, 9.5, -PI / 2.0, 5.0, 5.0, 2.6, {"porch": true}],     # 0.26.2: чуть дальше — дорожка от веранды проходит за прилавком фермера
 		[0.0, -18.0, 0.0, 7.0, 5.0, 2.8, {"chimney": true, "porch": true}],
 	]
 	for i in hs.size():
@@ -2714,8 +2715,23 @@ func _village() -> void:
 		var ho: Dictionary = h[6]
 		house(h[0], h[1], h[2], h[3], h[4], h[5], walls[i % walls.size()], roofs[i % roofs.size()], _vhouse(st, i, ho))
 		var dp := door_pt(h[0], h[1], h[2], h[4], 2.1 if ho.get("porch", false) else 0.4)
-		var to := Vector2(dp.x, signf(dp.y) * 1.7) if absf(dp.x) > 7.0 else dp.normalized() * 6.5
-		path_strip(dp, to, 1.4, path_m, 0.03 + i * 0.002)
+		# 0.26.2: от двери сначала прямо (вдоль дорожки вдоль фасада раньше стояли столбы веранды и угол стены),
+		# потом к улице
+		var nrm := Vector2(sin(h[2]), cos(h[2]))
+		var dp2 := dp + nrm * 0.8
+		var to := Vector2(dp2.x, signf(dp2.y) * 1.7) if absf(dp2.x) > 7.0 else dp2.normalized() * 6.5
+		# общий генератор мира тратим столько же раз, сколько на прежнюю дорожку (иначе сдвинется весь остальной мир
+		# и старые сохранения), а камешки новых дорожек — от своего генератора
+		var to0 := Vector2(dp.x, signf(dp.y) * 1.7) if absf(dp.x) > 7.0 else dp.normalized() * 6.5
+		for _k in int((to0 - dp).length() / 1.6):
+			world.rng.randf()
+		var prng := RandomNumberGenerator.new()
+		prng.seed = absi(int(dp.x * 131.0 + dp.y * 17.0)) + 7
+		if nrm.dot((to - dp).normalized()) > 0.9:
+			path_strip(dp, to, 1.4, path_m, 0.03 + i * 0.002, prng)
+		else:
+			path_strip(dp, dp2 + nrm * 0.7, 1.4, path_m, 0.03 + i * 0.002, prng)
+			path_strip(dp2, to, 1.4, path_m, 0.031 + i * 0.002, prng)
 	fire(0, 0)
 	for k in 3:
 		var a := k * TAU / 3.0 + 0.9
@@ -2850,9 +2866,10 @@ func _fishing_village() -> void:
 	var st := _vstyle()
 	var walls: Array = st["walls"]
 	var roofs: Array = st["roofs"]
-	ground(3.5, 30, 0, -4, M("dirt"))
+	# 0.26.2: дорога к причалу кончается у веранды дома (раньше уходила под веранду)
+	ground(3.5, 26.3, 0, -2.15, M("dirt"))
 	ground(30, 3.0, 0, 2, M("dirt"))
-	walk_note(Vector2(0, -19), Vector2(0, 11), 3.5)
+	walk_note(Vector2(0, -15.3), Vector2(0, 11), 3.5)
 	walk_note(Vector2(-15, 2), Vector2(15, 2), 3.0)
 	mon["plaza"] = wpos(0, 0, -3)
 	# 0.24: крашеные дома (красный, охра, голубой, белый, зелёный), белые наличники, ставни, цветы
