@@ -78,6 +78,9 @@ var inv_ui: InvUI
 var build_ui: BuildUI
 var markers_ui: MarkerUI
 var gesture_ui: GestureWheel      # колесо эмоций [B] (0.26)
+var phrase_ui: GestureWheel       # колесо быстрых фраз [T] (0.27)
+var chat_ui: ChatUI               # чат [Enter] (0.27)
+var _hint_at := {}                # подсказка -> когда показывали (чтобы не сыпать одно и то же)
 var village_ui: VillageUI
 var farm_ui: FarmUI
 var quest_lbl: Label
@@ -112,6 +115,7 @@ var menu_net_status: Label
 var pause_btns := {}
 var pause_net_lbl: Label
 var pause_host_btn: Button
+var pause_team_box: VBoxContainer     # 0.27: команда — кто в ней, позвать, принять, выйти
 var death_btns := {}
 var note_title: Label            # записка / журнал (сюжет 0.20)
 var note_text: Label
@@ -164,6 +168,10 @@ func _ready() -> void:
 	_build_hud()
 	gesture_ui = GestureWheel.new(self)
 	gesture_ui.build(hud_root)
+	chat_ui = ChatUI.new(self)
+	chat_ui.build(hud_root)
+	phrase_ui = GestureWheel.new(self, ChatUI.PHRASES, "Быстрые фразы", "T")
+	phrase_ui.build(hud_root)
 	_build_menu()
 	_build_pause()
 	inv_ui = InvUI.new(self)
@@ -974,6 +982,14 @@ func message(text: String, kind: String = "info") -> void:
 		msg_box.remove_child(c)
 		c.queue_free()
 
+## Сообщение, которое не повторяется чаще раза в 4 секунды (бьёте товарища, Tab в чате без команды…)
+func hint_once(key: String, text: String, kind: String = "info") -> void:
+	var now := Time.get_ticks_msec()
+	if now - int(_hint_at.get(key, -100000)) < 4000:
+		return
+	_hint_at[key] = now
+	message(text, kind)
+
 func hurt(amount: float, _dir: Vector3) -> void:
 	hurt_v = minf(1.0, hurt_v + amount / 35.0 + 0.2)
 
@@ -1195,6 +1211,14 @@ func update_hud(dt: float) -> void:
 			gesture_ui.close()
 		else:
 			gesture_ui.tick(dt)
+	if phrase_ui.open:
+		if panel != "" or p == null or not p.alive:
+			phrase_ui.close()
+		else:
+			phrase_ui.tick(dt)
+	if chat_ui.open and panel != "":
+		chat_ui.close()
+	chat_ui.tick(dt)
 	if panel == "farm":
 		farm_ui.tick(dt)
 	if panel == "death":
@@ -1557,7 +1581,7 @@ void fragment(){
 	cc.add_child(kg)
 	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "удар, добыча, выстрел"], ["ПКМ", "прицелиться (с оружием)"], ["R", "перезарядка / поворот"],
 			["E", "действие"], ["F", "фонарик (если есть)"], ["1–6, колесо", "пояс"], ["H / G / V", "лечение / еда / вода"],
-			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["B (держать)", "эмоции"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
+			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["B (держать)", "эмоции"], ["T (держать)", "быстрые фразы"], ["Enter", "чат"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
 		kg.add_child(_keycap(kv[0]))
 		kg.add_child(_label(kv[1], 16, C_DIM))
 	_menu_card("new")
@@ -1741,6 +1765,9 @@ func _build_pause() -> void:
 	pause_net_lbl = _label("", 14, C_DIM)
 	pause_net_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(pause_net_lbl)
+	pause_team_box = VBoxContainer.new()
+	pause_team_box.add_theme_constant_override("separation", 4)
+	vb.add_child(pause_team_box)
 	vb.add_child(_sep())
 	pause_btns["menu"] = _button("Сохранить и выйти в меню", Callable(game, "back_to_menu"), 16)
 	vb.add_child(pause_btns["menu"])
@@ -1771,6 +1798,39 @@ func refresh_pause() -> void:
 	else:
 		head = "Вы в игре у %s. Игра не ставится на паузу." % net.host_name
 	pause_net_lbl.text = "%s\nИгроки (%d/%d): %s" % [head, names.size(), Net.MAX_PLAYERS, ", ".join(PackedStringArray(names))]
+	refresh_team_box()
+
+## 0.27: команда в меню паузы. В команде общие двери, спальники и снос построек, нет урона друг по другу,
+## товарищи видны на карте и компасе со здоровьем
+func refresh_team_box() -> void:
+	for c in pause_team_box.get_children():
+		pause_team_box.remove_child(c)
+		c.queue_free()
+	var net: Net = game.net
+	pause_team_box.visible = net.mode != ""
+	if net.mode == "":
+		return
+	var t := net.team_of(net.my_name)
+	var head := _label("Команда: %s" % (", ".join(PackedStringArray(net.team_members(t))) if t != 0 else "вы пока одни"), 15, C_GOOD if t != 0 else C_TEXT, f_bold)
+	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pause_team_box.add_child(head)
+	if net.has_invite():
+		pause_team_box.add_child(_button("Вступить в команду %s" % net.invite_from, _team_btn.bind("accept", net.invite_from), 15, "Primary"))
+	for pid in net.players:
+		var nm := String(net.players[pid]["name"])
+		if nm == net.my_name or not net.players[pid]["ready"] or net.allies(nm, net.my_name):
+			continue
+		var b := _button("Позвать в команду: %s" % nm, _team_btn.bind("invite", nm), 15)
+		b.disabled = net.team_of(nm) != 0
+		b.tooltip_text = "%s уже в другой команде" % nm if b.disabled else "Свои двери, спальники и постройки станут общими, урона друг по другу не будет"
+		pause_team_box.add_child(b)
+	if t != 0:
+		pause_team_box.add_child(_button("Выйти из команды", _team_btn.bind("leave", ""), 15))
+
+func _team_btn(op: String, arg: String) -> void:
+	game.net.team_request(op, arg)
+	if op == "accept":
+		game.net.invite_from = ""
 
 func _pause_action(a: String) -> void:
 	match a:

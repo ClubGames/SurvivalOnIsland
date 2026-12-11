@@ -250,6 +250,7 @@ static func collect(g) -> Dictionary:
 	}
 	d.merge(collect_world(g, false))
 	d["net_stash"] = (g.net.stash as Dictionary).duplicate(true)
+	d["net_teams"] = (g.net.teams as Dictionary).duplicate()
 	# банды
 	var gang_list: Array = []
 	for gg in g.gangs:
@@ -532,6 +533,7 @@ static func apply(g, d: Dictionary) -> void:
 
 	apply_world(g, d, true)
 	g.net.stash = (d.get("net_stash", {}) as Dictionary).duplicate(true)
+	g.net.teams = (d.get("net_teams", {}) as Dictionary).duplicate()
 
 	# банды
 	var gangs: Array = []

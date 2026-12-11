@@ -141,10 +141,10 @@ func _fill_hammer() -> void:
 		ham_tiers.add_child(hud._label(("Дверь" if is_door else "Колючки") + " не улучшаются. Ремонт — ЛКМ киянкой.", 15, Hud.C_DIM))
 	if piece == "stairs" or fixed:
 		ham_actions.add_child(hud._button("Повернуть", _do.bind("rotate"), 16))
-	var mine: bool = String(b["owner"]) == "" or String(b["owner"]) == String(game.net.my_name)
+	var mine: bool = game.net.can_use(String(b["owner"]), String(game.net.my_name))
 	var dem: Button = hud._button("Снести", _do.bind("demolish"), 16)
 	dem.disabled = not mine
-	dem.tooltip_text = "Снести постройку (ресурсы не возвращаются). Всё, что держалось на ней, тоже рухнет." if mine else "Сносить может только строитель"
+	dem.tooltip_text = "Снести постройку (ресурсы не возвращаются). Всё, что держалось на ней, тоже рухнет." if mine else "Сносить может только строитель или его команда"
 	ham_actions.add_child(dem)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL

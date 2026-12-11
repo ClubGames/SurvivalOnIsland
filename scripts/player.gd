@@ -987,6 +987,8 @@ func body_yaw() -> float:
 func play_gesture(id: String) -> bool:
 	if not Gestures.has(id) or not alive or downed or swimming or climbing or riding():
 		return false
+	if seated() and Gestures.is_body(id):
+		return false      # на стуле не сесть на землю и не лечь
 	if gesture == "":
 		gest_yaw = sit_yaw if seated() else yaw
 	gesture = id
@@ -1013,10 +1015,13 @@ func stop_gesture() -> void:
 ## Каждый кадр после камеры: время жеста, отмена, камера сзади и своё тело
 func _gesture_tick(dt: float, moving: bool, firing: bool) -> void:
 	if gesture != "":
-		if moving or firing or ads or downed or swimming or climbing or riding() or hurt_t > 0.0:
+		if moving or firing or ads or downed or swimming or climbing or riding() or hurt_t > 0.0 or (Gestures.is_body(gesture) and velocity.y > 1.0):
 			stop_gesture()
 		else:
+			var t0 := gesture_t
 			gesture_t += dt
+			for snd in Gestures.sounds_between(gesture, t0, gesture_t):
+				game.sfx.play(snd, 0.8)      # 0.27: свои хлопки, свист, «эй!»
 			if gesture_t >= Gestures.dur(gesture):
 				gesture = ""
 				gesture_t = 0.0

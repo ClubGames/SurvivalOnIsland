@@ -14,7 +14,7 @@ const NAMES := [
 	"eat", "groan", "rise", "burn", "fire_loop", "torch_on", "step", "step_wood", "step_stone", "step_dirt",
 	"step_water", "splash", "surf", "forest_day", "forest_night", "mine", "chop", "timber", "thud", "place",
 	"hit_wood", "hit_stone", "crack", "break_wood", "break_stone", "repair", "grunt", "growl", "howl", "bell",
-	"reel", "tick", "rain_loop", "wind_loop", "thunder", "motor_loop",
+	"reel", "tick", "rain_loop", "wind_loop", "thunder", "motor_loop", "clap", "whistle", "hey",
 ]
 const LOOPS := ["surf", "forest_day", "forest_night", "fire_loop", "rain_loop", "wind_loop", "motor_loop"]
 var streams := {}
@@ -201,6 +201,9 @@ class Biquad:
 	var y1 := 0.0
 	var y2 := 0.0
 	func _init(type: String, freq: float, q: float, rate: float) -> void:
+		set_coef(type, freq, q, rate)
+	## Новые частота и добротность без сброса состояния (плавно меняющийся фильтр — форманты голоса)
+	func set_coef(type: String, freq: float, q: float, rate: float) -> void:
 		var w0 := TAU * freq / rate
 		var alpha := sin(w0) / (2.0 * q)
 		var c := cos(w0)
@@ -403,6 +406,64 @@ func _motor() -> PackedFloat32Array:
 		out[i] = f.step(saw * 0.7 * chug + (randf() * 2.0 - 1.0) * 0.18) * 0.9
 	return out
 
+## Свист «фью-фьюить»: короткий подъём, пауза, подъём и долгий спад; немного дыхания
+func _whistle() -> PackedFloat32Array:
+	var dur := 1.05
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var breath := Biquad.new("hp", 2500.0, 0.7, RATE)
+	var ph := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var f := 0.0
+		var env := 0.0
+		if t < 0.3:
+			var u := t / 0.3
+			f = lerpf(1250.0, 2650.0, u * u)
+			env = sin(PI * u)
+		elif t > 0.4:
+			var v := (t - 0.4) / (dur - 0.4)
+			f = lerpf(1350.0, 2500.0, minf(1.0, v / 0.25)) if v < 0.25 else lerpf(2500.0, 1150.0, (v - 0.25) / 0.75)
+			env = minf(1.0, v / 0.06) * pow(1.0 - v, 0.7)
+		if f > 0.0:
+			ph += f * (1.0 + 0.004 * sin(t * 38.0)) / RATE
+		out[i] = (sin(ph * TAU) * 0.42 + breath.step(randf() * 2.0 - 1.0) * 0.05) * env
+	return out
+
+## Окрик «Эй!»: голос — импульсы связок через три резонанса (форманты «э» скользят к «й»), высота чуть вверх
+func _hey() -> PackedFloat32Array:
+	var dur := 0.5
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var fe := [560.0, 1750.0, 2500.0]      # «э»
+	var fj := [300.0, 2250.0, 3000.0]      # «й»
+	var amp := [1.0, 0.55, 0.25]
+	var filt: Array = []
+	for j in 3:
+		filt.append(Biquad.new("bp", fe[j], 5.0 + j * 2.0, RATE))
+	var ph := 0.0
+	var peak := 0.001
+	for i in n:
+		var t := float(i) / RATE
+		if i % 64 == 0:
+			var k := clampf((t - 0.16) / 0.2, 0.0, 1.0)
+			for j in 3:
+				(filt[j] as Biquad).set_coef("bp", lerpf(fe[j], fj[j], k), 5.0 + j * 2.0, RATE)
+		var f0 := 175.0 + 45.0 * sin(PI * minf(1.0, t / 0.42)) + 3.0 * sin(t * 33.0)
+		ph += f0 / RATE
+		var src := pow(1.0 - fmod(ph, 1.0), 3.0) * 2.0 - 0.5 + (randf() - 0.5) * 0.15
+		var y := 0.0
+		for j in 3:
+			y += (filt[j] as Biquad).step(src) * float(amp[j])
+		var env := minf(1.0, t / 0.03) * clampf((dur - t) / 0.16, 0.0, 1.0)
+		out[i] = y * env
+		peak = maxf(peak, absf(out[i]))
+	for i in n:
+		out[i] *= 0.7 / peak
+	return out
+
 func _build_all() -> void:
 	var w := func(buf: PackedFloat32Array) -> AudioStreamWAV: return _to_wav(buf)
 	streams["pistol"] = w.call(_mix(_noise(0.25, "lp", 2800, 0.7), _tone("sine", 200, 60, 0.15, 0.4)))
@@ -448,3 +509,8 @@ func _build_all() -> void:
 	streams["motor_loop"] = _to_wav(_motor(), true)
 	streams["thunder"] = [w.call(_thunder()), w.call(_thunder())]
 	streams["place"] = w.call(_mix(_noise(0.22, "lp", 500, 0.8, 0.005, 2.0), _tone("sine", 110, 70, 0.18, 0.4)))
+	# 0.27: звуки эмоций — хлопок в ладоши, свист, окрик «эй!»
+	streams["clap"] = [w.call(_mix(_noise(0.11, "bp", 1500, 1.1, 0.0008, 1.1), _noise(0.05, "hp", 3200, 0.35, 0.0005))),
+		w.call(_mix(_noise(0.1, "bp", 1250, 1.1, 0.0008, 1.0), _noise(0.05, "hp", 2900, 0.35, 0.0005)))]
+	streams["whistle"] = w.call(_whistle())
+	streams["hey"] = w.call(_hey())

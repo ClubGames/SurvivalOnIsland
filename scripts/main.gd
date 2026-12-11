@@ -160,6 +160,7 @@ func _setup_input() -> void:
 	_add_action("inventory", [KEY_TAB, KEY_I])
 	_add_action("map", [KEY_M])
 	_add_action("gesture", [KEY_B])
+	_add_action("phrases", [KEY_T])
 	_add_action("pause", [KEY_ESCAPE])
 	_add_action("quicksave", [KEY_F5])
 	_add_action("quickload", [KEY_F9])
@@ -210,6 +211,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if mm != null:
 		if hud.gesture_ui.open:
 			hud.gesture_ui.move(mm.relative)     # колесо эмоций: мышь выбирает жест, камера стоит
+		elif hud.phrase_ui.open:
+			hud.phrase_ui.move(mm.relative)
 		elif captured and hud.panel == "" and player.alive:
 			player.look(mm.relative, settings["sens"])
 		return
@@ -224,6 +227,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				_gesture_pick()
 			return
+		if hud.phrase_ui.open:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_phrase_pick()
+			return
+		if hud.chat_ui.open:
+			return      # пишем в чат — не стреляем
 		if hud.panel == "" and captured:
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				player.press_fire()
@@ -237,6 +246,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key != null and not key.pressed and event.is_action("gesture") and hud.gesture_ui.open:
 		_gesture_pick()
+		return
+	if key != null and not key.pressed and event.is_action("phrases") and hud.phrase_ui.open:
+		_phrase_pick()
 		return
 	if key == null or not key.pressed or key.echo:
 		return
@@ -274,6 +286,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud.message("В сетевой игре загрузка недоступна — выйдите в меню", "warn")
 		else:
 			continue_game()
+		return
+	# 0.27: чат — [Enter] (можно и раненым, пока ждёте помощи)
+	if key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER:
+		if not hud.gesture_ui.open and not hud.phrase_ui.open:
+			hud.chat_ui.open_chat()
 		return
 	if not player.alive:
 		return
@@ -325,8 +342,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action("gesture"):
 		if player.downed or player.swimming or player.climbing or player.riding():
 			hud.message("Сейчас не до эмоций", "warn")
-		else:
+		elif not hud.phrase_ui.open:
 			hud.gesture_ui.show_wheel()
+	elif event.is_action("phrases"):
+		if not hud.gesture_ui.open:
+			hud.phrase_ui.show_wheel()
 	else:
 		for i in range(1, 7):
 			if event.is_action("weapon_%d" % i):
@@ -335,7 +355,7 @@ func _unhandled_input(event: InputEvent) -> void:
 ## 0.26: кто-то рядом помахал — ближайший мирный житель машет в ответ. Вызывается на каждом компьютере
 ## (у себя и при эмоции другого игрока), поэтому все видят один и тот же ответ без лишних сообщений по сети
 func gesture_reply(at: Vector3, id: String) -> void:
-	if id != "wave" and id != "friendly":
+	if id != "wave" and id != "friendly" and id != "hey":
 		return
 	var best = null
 	var bd := 10.0
@@ -357,7 +377,24 @@ func gesture_reply(at: Vector3, id: String) -> void:
 func _gesture_pick() -> void:
 	var id := hud.gesture_ui.close()
 	if id != "" and not player.play_gesture(id):
-		hud.message("Сейчас не до эмоций", "warn")
+		hud.message("Сначала встаньте со стула" if player.seated() and Gestures.is_body(id) else "Сейчас не до эмоций", "warn")
+
+## 0.27: колесо быстрых фраз закрыто — фраза уходит в чат (команде, если она есть)
+func _phrase_pick() -> void:
+	_phrase_pick_id(hud.phrase_ui.close())
+
+## 0.27: пришло сообщение чата (сеть уже решила, кому оно)
+func on_chat(from: int, nm: String, text: String, team_only: bool, ping: String, at: Vector3) -> void:
+	if hud == null or hud.chat_ui == null:
+		return
+	hud.chat_ui.add(from, nm, text, team_only, ping, at)
+
+## 0.27: состав команд изменился — подписи над товарищами, меню паузы
+func on_teams_changed() -> void:
+	for pp in net.puppet_list():
+		pp.refresh_label()
+	if hud != null and hud.panel == "pause":
+		hud.refresh_team_box()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and hud.panel == "" and not autotest and net_test == "":
@@ -475,6 +512,7 @@ func start_game() -> void:
 	else:
 		for ch in s.to_utf8_buffer():
 			sd = (sd * 31 + ch) % 2147483647
+	net.teams = {}
 	_init_game(sd)
 	# новая партия — новое сохранение, старые остаются
 	save_slot = SaveGame.new_slot_id()
@@ -1647,12 +1685,11 @@ func _drop_all_to_bag(nm: String) -> Dictionary:
 	# тело игрока остаётся лежать (0.18) — вещи в его инвентаре, даже если их не было
 	return drop_bag(player.drop_pos(), bag_items, nm, "corpse")
 
-## Спальное место принадлежит этому игроку (в одиночной игре — все)
+## Спальное место принадлежит этому игроку или его команде (в одиночной игре — все)
 func owns_spawn(d: Dictionary) -> bool:
 	if net.mode == "":
 		return true
-	var o := String(d.get("owner", ""))
-	return o == "" or o == net.my_name
+	return net.can_use(String(d.get("owner", "")), net.my_name)
 
 ## Спальные места, на которых можно возродиться: [{nid, name, dist, left}], ближние к месту гибели — первыми
 func spawn_points() -> Array:
@@ -1773,6 +1810,14 @@ func find_interact():
 			if s > bs and not blocked_view(eye, a.chest_pos(), a):
 				bs = s
 				best = a
+	# 0.27: другой игрок — позвать в команду
+	if net.mode != "":
+		for pp in net.puppet_list():
+			if pp.has_state and pp.alive and not pp.downed and not net.is_mate(pp) and pp.position.distance_to(eye) < 4.0:
+				var s3 := _score(pp.chest_pos(), eye, fwd, 3.2)
+				if s3 > bs and not blocked_view(eye, pp.chest_pos(), pp):
+					bs = s3
+					best = pp
 	# 0.25: стулья, скамьи, кресла — у них приоритет ниже ящиков и людей рядом
 	if not player.seated() and not player.riding():
 		for st in world.seats:
@@ -1821,6 +1866,12 @@ func _score(p: Vector3, eye: Vector3, fwd: Vector3, max_d: float) -> float:
 func prompt_for(it) -> String:
 	if it == null:
 		return ""
+	if it is NetPlayer:
+		if net.has_invite() and net.invite_from == String(it.net_name):
+			return "[E] Вступить в команду %s" % it.net_name
+		if net.team_of(String(it.net_name)) != 0:
+			return "%s — в другой команде" % it.net_name
+		return "[E] Позвать в команду: %s" % it.net_name
 	if it is Trader:
 		return "[E] Торговать: %s" % it.display_name
 	if it is Villager:
@@ -1895,7 +1946,7 @@ func prompt_for(it) -> String:
 			return "[E] Собрать ягоды"
 		"door":
 			var lk := String(it["lock"])
-			if lk != "" and lk != net.my_name:
+			if not net.can_use(lk, net.my_name):
 				return "Дверь заперта (%s)" % lk
 			return "[E] %s дверь" % ("Закрыть" if it["open"] else "Открыть")
 	return ""
@@ -1906,6 +1957,14 @@ func interact() -> void:
 ## Действие с объектом (E): торговец, житель, ящик, растение, дверь…
 func interact_with(it) -> void:
 	if it == null:
+		return
+	if it is NetPlayer:
+		var nm := String(it.net_name)
+		if net.has_invite() and net.invite_from == nm:
+			net.team_request("accept", nm)
+			net.invite_from = ""
+		elif net.team_of(nm) == 0:
+			net.team_request("invite", nm)
 		return
 	if it is Trader:
 		hud.open_trade(it)
@@ -3191,7 +3250,7 @@ func _physics_process(dt: float) -> void:
 			var fo := get_viewport().gui_get_focus_owner()
 			if fo is BaseButton:
 				fo.release_focus()
-		update(dt, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hud.panel == "")
+		update(dt, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and hud.panel == "" and not hud.chat_ui.open)
 	elif hud.panel != "menu":
 		# одиночная игра на паузе (карта, меню паузы, торговля и т.п.): мир стоит, интерфейс живёт
 		if CRAFT_PANELS.has(hud.panel):
@@ -6703,6 +6762,188 @@ func _test_v260() -> bool:
 	_log("V26 %s" % ("OK" if errs.is_empty() else "FAIL"))
 	return errs.is_empty()
 
+## 0.27: чат и быстрые фразы, команда (общие права, нет урона по своим, подпись со здоровьем),
+## звуки эмоций, новые жесты (свист, «эй!», честь, сесть на землю, лечь), жесты для зашедших позже
+func _test_v270() -> bool:
+	var errs: Array = []
+	_log("V27: чат, команда, эмоции со звуком")
+	hud.close_panel(true)
+	player.hurt_t = 0.0
+	for a in actors:
+		if is_instance_valid(a) and not a.removed and a.alive and String(a.faction) in ["zombie", "bandit", "animal"] and a.dist_to(player.position) < 60.0:
+			a.remove()
+	actors = actors.filter(func(x): return is_instance_valid(x) and not x.removed)
+	# 1. новые жесты и их звуки
+	for gid in ["hey", "whistle", "salute", "sit_ground", "lie"]:
+		if not Gestures.has(gid):
+			errs.append("нет жеста %s" % gid)
+	if not Gestures.is_loop("lie") or Gestures.is_loop("wave"):
+		errs.append("поза «лечь» должна держаться, «привет» — нет")
+	var claps := Gestures.sounds_between("clap", 0.0, Gestures.dur("clap")).size()
+	if claps < 4 or claps > 8:
+		errs.append("хлопков за жест: %d" % claps)
+	if Gestures.sounds_between("clap", 1.0, 1.0).size() != 0 or Gestures.sounds_between("hey", 0.0, 1.0) != ["hey"] or Gestures.sounds_between("whistle", 0.5, 2.0).size() != 0:
+		errs.append("звуки жестов не по времени")
+	for snd in ["clap", "whistle", "hey"]:
+		if not sfx.streams.has(snd):
+			errs.append("нет звука %s" % snd)
+	# 2. модель: сидит на земле (бёдра низко, колени согнуты), лежит (тело горизонтально), потом встаёт как было
+	var h := Humanoid.new()
+	h.build("player", "")
+	game3d.add_child(h)
+	h.position = player.position + Vector3(0, -50, 0)
+	h.play_gesture("sit_ground")
+	h.gesture_t = 2.0
+	h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	if h.hips.position.y > 0.3 or h.knee_l.rotation.x < 1.5 or h.leg_l.position.y > 0.3:
+		errs.append("сесть на землю: бёдра %.2f, колено %.2f" % [h.hips.position.y, h.knee_l.rotation.x])
+	h.gesture_tick(500.0)
+	if h.gesture != "sit_ground":
+		errs.append("поза «сесть» закончилась сама")
+	h.play_gesture("lie")
+	h.gesture_t = 2.0
+	h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	if h.body.rotation.x > -1.4 or h.body.position.z < 0.5:
+		errs.append("лечь: поворот тела %.2f, сдвиг %.2f" % [h.body.rotation.x, h.body.position.z])
+	h.play_gesture("")
+	h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	if absf(h.body.rotation.x) > 0.01 or h.body.position.length() > 0.01 or absf(h.hips.position.y - Humanoid.HIP_Y) > 0.01:
+		errs.append("после позы тело не вернулось (%.2f, %s)" % [h.body.rotation.x, str(h.body.position)])
+	h.play_gesture("salute")
+	h.gesture_t = 1.2
+	h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	var hand: Vector3 = h.arm_r.global_transform * Vector3(0, -0.62, 0)
+	var head: Vector3 = h.head_pivot.global_position
+	if hand.y < head.y - 0.05 or hand.distance_to(head) > 0.6:
+		errs.append("честь: рука не у головы (%.2f м)" % hand.distance_to(head))
+	h.queue_free()
+	# 3. колесо эмоций и колесо фраз
+	if GestureWheel.sector_at(Vector2(0, -120), ChatUI.PHRASES.size()) != 0:
+		errs.append("колесо фраз: неверный сектор")
+	hud.gesture_ui.show_wheel()
+	hud.gesture_ui.move(Vector2(-160, -60))
+	await _frames(4)
+	await _shot("27_wheel")
+	hud.gesture_ui.close()
+	hud.phrase_ui.show_wheel()
+	hud.phrase_ui.move(Vector2(0, -150))
+	await _frames(4)
+	await _shot("27_phrases")
+	var ph := hud.phrase_ui.close()
+	if ph != "help":
+		errs.append("колесо фраз: выбрано «%s»" % ph)
+	_phrase_pick_id(ph)
+	var last := String(hud.chat_ui.history.back()) if not hud.chat_ui.history.is_empty() else ""
+	if last != "%s: Помогите!" % net.my_name:
+		errs.append("быстрая фраза не попала в чат («%s»)" % last)
+	# 4. чат: Enter открывает строку, сообщение уходит, команды отвечают
+	hud.chat_ui.open_chat()
+	await _frames(2)
+	if not hud.chat_ui.open or not hud.chat_ui.input.has_focus():
+		errs.append("чат не открылся или строка без фокуса")
+	hud.chat_ui.input.text = "Есть кто на [b]острове[/b]?"
+	await _frames(2)
+	await _shot("27_chat")
+	hud.chat_ui._submit(hud.chat_ui.input.text)
+	if hud.chat_ui.open:
+		errs.append("чат не закрылся после отправки")
+	last = String(hud.chat_ui.history.back()) if not hud.chat_ui.history.is_empty() else ""
+	if last != "%s: Есть кто на [b]острове[/b]?" % net.my_name:
+		errs.append("сообщение не в чате («%s»)" % last)
+	var n_hist: int = hud.chat_ui.history.size()
+	hud.chat_ui._submit("/помощь")
+	if hud.chat_ui.history.size() != n_hist:
+		errs.append("команда чата ушла как сообщение")
+	hud.chat_ui._submit("   ")
+	if hud.chat_ui.history.size() != n_hist:
+		errs.append("пустое сообщение ушло в чат")
+	# 5. команда: свои могут сносить, открывать запертое, спать на чужих спальниках; чужие — нет
+	var keep_teams: Dictionary = net.teams.duplicate()
+	net.teams = {"Аня": 1, "Боря": 1, "Вера": 2}
+	if not net.allies("Аня", "Боря") or net.allies("Аня", "Вера") or net.allies("Гена", "Вера") or not net.allies("Гена", "Гена"):
+		errs.append("свои/чужие по команде")
+	if not net.can_use("Аня", "Боря") or net.can_use("Аня", "Вера") or not net.can_use("", "Вера"):
+		errs.append("права команды на постройки")
+	if net.team_members(1) != ["Аня", "Боря"]:
+		errs.append("состав команды: %s" % str(net.team_members(1)))
+	# товарищ: зелёная подпись со здоровьем, урона по нему нет; облачко с репликой гаснет
+	var np := NetPlayer.new()
+	var fwd := player.forward()
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var at := player.position + fwd * 3.0
+	at.y = world.h(at.x, at.z)
+	net.teams = {net.my_name: 3, "Друг": 3}
+	np.setup_net(self, 78, "Друг", at)
+	np.apply_state(at, atan2(fwd.x, fwd.z), 0.0, 1, "")
+	np.set_net_hp(64)
+	if not np.label.text.contains("64%") or np.label.modulate.g < 0.9 or np.label.modulate.r > 0.8:
+		errs.append("подпись товарища: «%s»" % np.label.text)
+	hud._hint_at.erase("ff")
+	np.take_damage(20.0, player, fwd)
+	if not hud._hint_at.has("ff"):
+		errs.append("удар по товарищу не остановлен")
+	np.say("Привет, я тут!")
+	if np.bubble == null or not np.bubble.visible or np.bubble.text != "Привет, я тут!":
+		errs.append("нет облачка над игроком")
+	# жест, который уже идёт, — тем, кто зашёл позже
+	net.puppets[78] = np
+	np.play_gesture("lie")
+	np.model.gesture_t = 40.0
+	var gst := net._gesture_states(0)
+	if not gst.has(78) or String(gst[78][0]) != "lie":
+		errs.append("хозяин не собрал идущие жесты: %s" % str(gst))
+	np.model.play_gesture("")
+	net._apply_gesture_states({78: ["sit_ground", 12.5]})
+	if String(np.model.gesture) != "sit_ground" or absf(float(np.model.gesture_t) - 12.5) > 0.01:
+		errs.append("зашедший позже не видит позу: %s %.1f" % [np.model.gesture, float(np.model.gesture_t)])
+	for i in 8:
+		np.net_tick(1.0 / 30.0)
+		await get_tree().process_frame
+	_look_at(np.chest_pos())
+	await _frames(4)
+	await _shot("27_mate")
+	np._bubble_tick(30.0)
+	if np.bubble.visible:
+		errs.append("облачко не погасло")
+	net.puppets.erase(78)
+	np.queue_free()
+	net.teams = {}
+	np = NetPlayer.new()
+	np.setup_net(self, 79, "Чужой", at)
+	np.set_net_hp(50)
+	if np.label.text != "Чужой":
+		errs.append("у чужого видно здоровье: «%s»" % np.label.text)
+	np.queue_free()
+	net.teams = keep_teams
+	# 6. игрок садится на землю и ложится: вид со стороны, поза держится, урон поднимает
+	player.velocity = Vector3.ZERO
+	player.hurt_t = 0.0
+	if not player.play_gesture("sit_ground"):
+		errs.append("игрок не смог сесть на землю")
+	await _sim(1.5)
+	if player.gesture != "sit_ground" or player.tp_k < 0.9:
+		errs.append("сидит на земле: жест «%s», вид %.2f" % [player.gesture, player.tp_k])
+	await _shot("27_sit")
+	player.play_gesture("lie")
+	await _sim(1.5)
+	if player.gesture != "lie":
+		errs.append("игрок не лёг")
+	await _shot("27_lie")
+	player.damage(1.0, Vector3.FORWARD)
+	await _sim(0.2)
+	if player.gesture != "":
+		errs.append("урон не поднял лежащего")
+	player.hp = 100.0
+	for e in errs:
+		_log("V27 ERR " + String(e))
+	_log("V27 %s" % ("OK" if errs.is_empty() else "FAIL"))
+	return errs.is_empty()
+
+func _phrase_pick_id(id: String) -> void:
+	if id != "":
+		hud.chat_ui.say_phrase(id)
+
 ## 0.26.1: расстояние по земле (XZ) от точки до отрезка дороги
 static func _flat_seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
 	var q := Geometry2D.get_closest_point_to_segment(Vector2(p.x, p.z), Vector2(a.x, a.z), Vector2(b.x, b.z))
@@ -8139,6 +8380,56 @@ func _nt_wait(cond: Callable, timeout: float) -> bool:
 		await get_tree().create_timer(0.1).timeout
 	return true
 
+## 0.27: чат, команда, урон по своим, жесты для зашедших позже — со стороны гостя
+func _net_test_team(host_p) -> void:
+	# чат: гость пишет — хозяин получает, гостю приходит эхо
+	net.send_chat("Привет, хозяин", false)
+	await get_tree().create_timer(0.6).timeout
+	var cl: Variant = await _nt_ask("chat_last")
+	_nt_check(String(cl) == "Гость: Привет, хозяин", "хозяин получил сообщение чата (%s)" % str(cl))
+	var echo := String(hud.chat_ui.history.back()) if not hud.chat_ui.history.is_empty() else ""
+	_nt_check(echo == "Гость: Привет, хозяин", "гостю вернулось своё сообщение (%s)" % echo)
+	# хозяин пишет — у гостя строка и облачко над хозяином
+	await _nt_ask("host_chat")
+	var got: bool = await _nt_wait(func(): return not hud.chat_ui.history.is_empty() and String(hud.chat_ui.history.back()) == "Хозяин: Привет, гость", 3.0)
+	_nt_check(got, "гость получил сообщение хозяина")
+	_nt_check(host_p != null and is_instance_valid(host_p) and host_p.bubble != null and host_p.bubble.visible and host_p.bubble.text == "Привет, гость", "над хозяином облачко с репликой")
+	# команда: гость зовёт хозяина, хозяин принимает
+	net.team_request("invite", "Хозяин")
+	await get_tree().create_timer(0.6).timeout
+	var ht: Variant = await _nt_ask("accept_invite")
+	_nt_check(ht is int and int(ht) != 0, "хозяин принял приглашение в команду (%s)" % str(ht))
+	var teamed: bool = await _nt_wait(func(): return net.allies("Гость", "Хозяин") and net.team_of("Гость") != 0, 3.0)
+	_nt_check(teamed, "гость и хозяин в одной команде (%s)" % str(net.teams))
+	await get_tree().create_timer(0.5).timeout
+	var lbl := String(host_p.label.text) if host_p != null and is_instance_valid(host_p) else ""
+	_nt_check(lbl.contains("%"), "над товарищем имя и здоровье (%s)" % lbl)
+	var tm := net.team_marks()
+	_nt_check(tm.size() == 1 and String(tm[0]["shape"]) == "mate", "товарищ на карте и компасе (%d)" % tm.size())
+	# урона по своим нет: хозяин бьёт гостя
+	player.hurt_t = 0.0
+	var hp0 := float(player.hp)
+	await _nt_ask("hit_me", 30)
+	await get_tree().create_timer(0.8).timeout
+	_nt_check(float(player.hp) > hp0 - 2.0, "товарищ по команде не ранит (hp %.0f → %.0f)" % [hp0, float(player.hp)])
+	# сообщение команде доходит до хозяина с пометкой
+	net.send_chat("тайна", true)
+	await get_tree().create_timer(0.6).timeout
+	var cl2: Variant = await _nt_ask("chat_last")
+	_nt_check(String(cl2) == "(команде) Гость: тайна", "сообщение команде (%s)" % str(cl2))
+	# жест-поза держится и хозяин знает её для тех, кто зайдёт позже
+	player.velocity = Vector3.ZERO
+	var sat := player.play_gesture("sit_ground")
+	_nt_check(sat, "гость сел на землю")
+	await get_tree().create_timer(1.0).timeout
+	var gs: Variant = await _nt_ask("gest_states")
+	_nt_check(String(gs) == "sit_ground", "хозяин отдаст позу гостя зашедшим позже (%s)" % str(gs))
+	player.stop_gesture()
+	# выход из команды: одному в команде не остаться — команда распадается
+	net.team_request("leave")
+	var left: bool = await _nt_wait(func(): return net.team_of("Гость") == 0 and net.team_of("Хозяин") == 0, 3.0)
+	_nt_check(left, "гость вышел из команды, команда распалась (%s)" % str(net.teams))
+
 ## Ответ хозяина на проверку (Net.ask)
 func _nt_ask(what: String, arg: int = 0) -> Variant:
 	net.test_replies.erase(what)
@@ -8224,6 +8515,7 @@ func _net_test_client() -> void:
 	await get_tree().create_timer(0.5).timeout
 	var pg2: Variant = await _nt_ask("puppet_gesture")
 	_nt_check(String(pg2) == "", "прерванная эмоция гостя пропала и у хозяина (%s)" % str(pg2))
+	await _net_test_team(host_p)
 	# удар факелом гостя поджигает мертвеца (поджог считает хозяин)
 	var zid: Variant = await _nt_ask("spawn_zombie")
 	if zid is int and int(zid) >= 0:
@@ -10027,6 +10319,12 @@ func _run_autotest() -> void:
 		_log("V261 FAIL")
 		await _frames(2)
 		get_tree().quit(27)
+		return
+	var v27_ok: bool = await _test_v270()
+	if not v27_ok:
+		_log("V27 FAIL")
+		await _frames(2)
+		get_tree().quit(28)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

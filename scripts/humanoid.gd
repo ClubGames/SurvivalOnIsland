@@ -199,6 +199,7 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 	if k > 0.5:
 		hips.rotation.x = (k - 0.5) * 0.22   # на бегу корпус наклонён вперёд
 	head_pivot.rotation = Vector3.ZERO
+	body.position.z = 0.0         # 0.27: лёжа в жесте тело сдвинуто вперёд
 	if dead <= 0.0 and pose != "downed" and body.rotation.x != 0.0:
 		body.rotation.x = 0.0
 		body.position.y = 0.0

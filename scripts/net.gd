@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 19   # 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 20   # 20 — чат, быстрые фразы, команды, здоровье в состоянии игрока, жесты для зашедших позже; 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -41,6 +41,14 @@ var found := {}           # "ip:port" -> {name, ip, port, n, max, day, t}
 var status := ""
 var snaps_got := 0
 var test_replies := {}    # автотест: ответы хозяина на проверки
+# 0.27: команда и чат
+const CHAT_MAX := 140
+const INVITE_MS := 90000
+var teams := {}           # имя игрока -> номер команды (одинаково у всех; меняет только хозяин, пишется в сохранение)
+var invites := {}         # хозяин: кого позвали -> [кто позвал, время, мс]
+var invite_from := ""     # меня позвали в команду (и когда)
+var invite_t := 0
+var chat_last := {}       # хозяин: peer -> время последнего сообщения (защита от потока)
 
 func _ready() -> void:
 	multiplayer.peer_connected.connect(_on_peer_connected)
@@ -155,6 +163,11 @@ func join(ip: String, port: int = PORT) -> bool:
 	return true
 
 func stop() -> void:
+	if mode == "client":
+		teams = {}        # команды живут в мире хозяина; у себя он их хранит в сохранении
+	invite_from = ""
+	invites.clear()
+	chat_last.clear()
 	if peer != null:
 		peer.close()
 	if multiplayer.multiplayer_peer != null and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
@@ -380,6 +393,8 @@ func c_loaded() -> void:
 			roster[pid] = String(players[pid]["name"])
 	data["players"] = roster
 	data["busy"] = busy.duplicate()
+	data["teams"] = teams.duplicate()
+	data["gest"] = _gesture_states(id)
 	rpc_id(id, "h_world", data)
 	var all: Array = []
 	for a in game.actors:
@@ -407,6 +422,10 @@ func h_world(data: Dictionary) -> void:
 		_add_puppet(int(pid), String(roster[pid]))
 	var bz: Dictionary = data.get("busy", {})
 	busy = bz.duplicate()
+	var tm: Dictionary = data.get("teams", {})
+	teams = tm.duplicate()
+	_apply_gesture_states(data.get("gest", {}))
+	game.on_teams_changed()
 	var you: Dictionary = data.get("you", {})
 	if not you.is_empty() and bool(you.get("alive", true)):
 		apply_player_state(you)
@@ -439,7 +458,7 @@ func tick(dt: float) -> void:
 		var p: Player = game.player
 		var gun := not bool(Items.WEAPONS.get(p.weapon, {}).get("melee", true))
 		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0) | (8 if p.downed else 0) | (16 if p.seated() else 0)
-		rpc("p_state", p.position, p.body_yaw() + PI, p.speed_now, fl, p.weapon)
+		rpc("p_state", p.position, p.body_yaw() + PI, p.speed_now, fl, p.weapon, int(ceil(p.hp)))
 	if mode == "host":
 		var op: Array = []
 		for p in puppet_list():
@@ -459,11 +478,12 @@ func tick(dt: float) -> void:
 			send_stash()
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func p_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> void:
+func p_state(p: Vector3, yw: float, spd: float, flags: int, wid: String, hp: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	var pp = puppets.get(id)
 	if pp != null and is_instance_valid(pp):
 		pp.apply_state(p, yw, spd, flags, wid)
+		pp.set_net_hp(hp)
 
 # --- NPC: появление, исчезновение, снимки ---
 func _spawn_info(a) -> Dictionary:
@@ -696,6 +716,221 @@ func p_gesture(id: String) -> void:
 	if pp != null and is_instance_valid(pp):
 		pp.play_gesture(id if Gestures.has(id) else "")
 
+## 0.27: жесты, которые идут прямо сейчас (позы «сидит», «лежит» могут длиться долго) — для зашедшего игрока.
+## {peer_id: [жест, сколько уже идёт]}; свой жест хозяин тоже кладёт (peer 1)
+func _gesture_states(except: int) -> Dictionary:
+	var out := {}
+	var me: Player = game.player
+	if me != null and me.gesture != "":
+		out[1] = [String(me.gesture), float(me.gesture_t)]
+	for pid in puppets:
+		var pp = puppets[pid]
+		if pid == except or not is_instance_valid(pp) or pp.model == null:
+			continue
+		if String(pp.model.gesture) != "":
+			out[int(pid)] = [String(pp.model.gesture), float(pp.model.gesture_t)]
+	return out
+
+func _apply_gesture_states(gs: Dictionary) -> void:
+	for k in gs:
+		var pp = puppets.get(int(k))
+		var e: Array = gs[k]
+		if pp == null or not is_instance_valid(pp) or e.size() < 2 or not Gestures.has(String(e[0])):
+			continue
+		pp.model.play_gesture(String(e[0]))
+		pp.model.gesture_t = float(e[1])
+		pp.snd_t = float(e[1])     # звуки, что уже прозвучали, не повторяем
+
+# ================= чат и быстрые фразы (0.27) =================
+## Отправить сообщение: всем или только своей команде. ping — значок места (быстрые фразы «Помогите!», «Враги!»)
+func send_chat(text: String, team_only: bool, ping: String = "") -> void:
+	text = text.strip_edges().replace("\n", " ").left(CHAT_MAX)
+	if text == "":
+		return
+	var at: Vector3 = game.player.position if game.player != null else Vector3.ZERO
+	if mode == "":
+		game.on_chat(1, my_name, text, false, ping, at)
+	elif mode == "host":
+		_route_chat(1, my_name, text, team_only, ping, at)
+	elif ready_local:
+		rpc_id(1, "c_chat", text, team_only, ping, at)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_chat(text: String, team_only: bool, ping: String, at: Vector3) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if mode != "host" or not players.has(id) or not players[id]["ready"]:
+		return
+	var now := Time.get_ticks_msec()
+	if now - int(chat_last.get(id, -100000)) < 350:
+		return
+	chat_last[id] = now
+	_route_chat(id, String(players[id]["name"]), text.strip_edges().left(CHAT_MAX), team_only, ping.left(12), at)
+
+## Хозяин рассылает: всем готовым игрокам или только товарищам отправителя (и ему самому — эхо)
+func _route_chat(from: int, nm: String, text: String, team_only: bool, ping: String, at: Vector3) -> void:
+	if team_of(nm) == 0:
+		team_only = false
+	for pid in players:
+		if not players[pid]["ready"]:
+			continue
+		if team_only and not allies(nm, String(players[pid]["name"])):
+			continue
+		if pid == 1:
+			game.on_chat(from, nm, text, team_only, ping, at)
+		else:
+			rpc_id(int(pid), "h_chat", from, nm, text, team_only, ping, at)
+
+@rpc("authority", "call_remote", "reliable")
+func h_chat(from: int, nm: String, text: String, team_only: bool, ping: String, at: Vector3) -> void:
+	game.on_chat(from, nm, text, team_only, ping, at)
+
+# ================= команда (0.27) =================
+## Номер команды игрока (0 — не в команде)
+func team_of(nm: String) -> int:
+	return int(teams.get(nm, 0))
+
+## Свои: тот же игрок или одна команда
+func allies(a: String, b: String) -> bool:
+	if a == b:
+		return true
+	var ta := team_of(a)
+	return ta != 0 and ta == team_of(b)
+
+## Можно ли пользоваться вещью хозяина owner: дверью с его замком, спальником, сносом его постройки
+func can_use(owner: String, who: String) -> bool:
+	return owner == "" or allies(owner, who)
+
+## Другой игрок — мой товарищ по команде
+func is_mate(pp) -> bool:
+	if pp == null or not is_instance_valid(pp) or not (pp is NetPlayer):
+		return false
+	var nm := String(pp.net_name)
+	return nm != my_name and team_of(my_name) != 0 and allies(my_name, nm)
+
+## Имена в команде (по номеру), по алфавиту
+func team_members(t: int) -> Array:
+	var out: Array = []
+	if t == 0:
+		return out
+	for nm in teams:
+		if int(teams[nm]) == t:
+			out.append(String(nm))
+	out.sort()
+	return out
+
+func pid_of(nm: String) -> int:
+	for pid in players:
+		if String(players[pid]["name"]) == nm and players[pid]["ready"]:
+			return int(pid)
+	return 0
+
+## Меня позвали в команду, и приглашение ещё в силе
+func has_invite() -> bool:
+	return invite_from != "" and Time.get_ticks_msec() - invite_t < INVITE_MS and pid_of(invite_from) != 0
+
+## Значки товарищей для карты, компаса и экрана: имя и здоровье; вблизи их видно и так (подпись над головой)
+func team_marks() -> Array:
+	var out: Array = []
+	if mode == "" or team_of(my_name) == 0:
+		return out
+	for pp in puppet_list():
+		if not pp.has_state or not pp.alive or pp.downed or not is_mate(pp):
+			continue
+		out.append({"x": pp.position.x, "z": pp.position.z, "y": pp.position.y, "shape": "mate", "col": 3,
+			"name": "%s · %d%%" % [pp.net_name, int(pp.net_hp)], "ev": true, "near": 22.0})
+	return out
+
+## Игрок просит: "invite" (позвать arg), "accept" (вступить к arg), "leave" (выйти). Решает хозяин
+func team_request(op: String, arg: String = "") -> void:
+	if mode == "":
+		game.hud.message("Команда собирается только в сетевой игре", "warn")
+		return
+	if mode == "host":
+		_team_op(my_name, op, arg)
+	elif ready_local:
+		rpc_id(1, "c_team", op, arg.left(20))
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_team(op: String, arg: String) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if mode != "host" or not players.has(id) or not players[id]["ready"]:
+		return
+	_team_op(String(players[id]["name"]), op, arg.left(20))
+
+func _team_op(who: String, op: String, arg: String) -> void:
+	match op:
+		"invite":
+			if arg == who or pid_of(arg) == 0:
+				msg_to_name(who, "Игрока «%s» нет в игре" % arg, "warn")
+				return
+			if allies(who, arg):
+				msg_to_name(who, "%s уже в вашей команде" % arg, "info")
+				return
+			if team_of(arg) != 0:
+				msg_to_name(who, "%s уже в другой команде — пусть сначала выйдет из неё" % arg, "warn")
+				return
+			invites[arg] = [who, Time.get_ticks_msec()]
+			msg_to_name(who, "Вы позвали %s в команду — ждём ответа" % arg, "info")
+			msg_to_name(arg, "%s зовёт вас в команду: подойдите и нажмите [E] или примите в меню паузы" % who, "good")
+			var tp := pid_of(arg)
+			if tp == 1:
+				_got_invite(who)
+			elif tp != 0:
+				rpc_id(tp, "h_invite", who)
+		"accept":
+			var inv: Array = invites.get(who, [])
+			if inv.is_empty() or String(inv[0]) != arg or Time.get_ticks_msec() - int(inv[1]) > INVITE_MS:
+				msg_to_name(who, "Приглашение устарело — попросите позвать ещё раз", "warn")
+				return
+			invites.erase(who)
+			if allies(who, arg):
+				return
+			if team_of(who) != 0:
+				_team_op(who, "leave", "")
+			var t := team_of(arg)
+			if t == 0:
+				t = 1
+				for nm in teams:
+					t = maxi(t, int(teams[nm]) + 1)
+				teams[arg] = t
+			teams[who] = t
+			_team_changed()
+			var all := team_members(t)
+			for nm in all:
+				msg_to_name(nm, ("Вы в команде: %s. Свои двери, спальники и постройки теперь общие, урона друг по другу нет" % ", ".join(PackedStringArray(all))) if nm == who else ("%s теперь в вашей команде" % who), "good")
+		"leave":
+			var t2 := team_of(who)
+			if t2 == 0:
+				msg_to_name(who, "Вы не в команде", "info")
+				return
+			teams.erase(who)
+			var rest := team_members(t2)
+			if rest.size() == 1:
+				teams.erase(rest[0])     # один в команде не остаётся
+			_team_changed()
+			msg_to_name(who, "Вы вышли из команды", "info")
+			for nm in rest:
+				msg_to_name(nm, "%s вышел из команды%s" % [who, " — команда распалась" if rest.size() == 1 else ""], "warn")
+
+func _team_changed() -> void:
+	_to_ready("h_teams", [teams])
+	game.on_teams_changed()
+
+@rpc("authority", "call_remote", "reliable")
+func h_teams(t: Dictionary) -> void:
+	teams = t.duplicate()
+	game.on_teams_changed()
+
+@rpc("authority", "call_remote", "reliable")
+func h_invite(from: String) -> void:
+	_got_invite(from)
+
+func _got_invite(from: String) -> void:
+	invite_from = from
+	invite_t = Time.get_ticks_msec()
+	game.sfx.play("bell", 0.35)
+	game.on_teams_changed()
+
 func send_swing() -> void:
 	if mode != "" and ready_local:
 		rpc("p_swing")
@@ -717,6 +952,10 @@ func send_hit(pid: int, amount: float, from: Vector3, attacker: String) -> void:
 func n_hit(amount: float, from: Vector3, attacker: String) -> void:
 	var p: Player = game.player
 	if p == null or not p.alive:
+		return
+	# 0.27: свои по команде друг друга не ранят (имя совпадает с отправителем — бил игрок, а не NPC хозяина)
+	var sid := multiplayer.get_remote_sender_id()
+	if attacker != "" and attacker != my_name and players.has(sid) and String(players[sid]["name"]) == attacker and allies(attacker, my_name):
 		return
 	if attacker != "":
 		p.last_attacker = attacker
@@ -1525,6 +1764,20 @@ func c_test(what: String, arg: int) -> void:
 			res = pr != null and is_instance_valid(pr) and bool(pr.downed)
 			if res:
 				send_revive(s, my_name)
+		"chat_last":
+			# 0.27: последняя строка чата у хозяина
+			var hist: Array = game.hud.chat_ui.history
+			res = String(hist.back()) if not hist.is_empty() else ""
+		"host_chat":
+			send_chat("Привет, гость", false)
+			res = true
+		"accept_invite":
+			if has_invite():
+				team_request("accept", invite_from)
+			res = team_of(my_name)
+		"gest_states":
+			var gst := _gesture_states(0)
+			res = String((gst[s] as Array)[0]) if gst.has(s) else ""
 		"puppet_gesture":
 			# какую эмоцию гостя сейчас видит хозяин
 			var pg = puppets.get(s)

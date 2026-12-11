@@ -1005,14 +1005,14 @@ static func apply_op(g, b: Dictionary, op: String, arg: Variant, who: String) ->
 				return "Эту деталь нельзя повернуть"
 			place_node(b)
 		"demolish":
-			if String(b["owner"]) != "" and String(b["owner"]) != who:
-				return "Сносить может только строитель (%s)" % String(b["owner"])
+			if not g.net.can_use(String(b["owner"]), who):
+				return "Сносить может только строитель (%s) или его команда" % String(b["owner"])
 			destroy(g, b)
 			return ""
 		"toggle":
 			if piece != "door":
 				return ""
-			if String(b["lock"]) != "" and String(b["lock"]) != who:
+			if not g.net.can_use(String(b["lock"]), who):     # 0.27: замок пускает и команду хозяина
 				g.sound_at("click", b["pos"], 0.08)
 				return "Заперто (%s)" % String(b["lock"])
 			b["open"] = not bool(b["open"])
