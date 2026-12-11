@@ -6828,6 +6828,20 @@ func _test_v260() -> bool:
 		var to: Vector3 = vil.position - player.position
 		to.y = 0.0
 		var dir := to.normalized() if to.length() > 0.1 else Vector3.FORWARD
+		# встаём так, чтобы за спиной было свободно (камера сзади не упиралась в дом или забор)
+		for k in 12:
+			var dk := dir.rotated(Vector3.UP, float(k) * TAU / 12.0)
+			var sp: Vector3 = vil.position - dk * 3.5
+			sp.y = world.h(sp.x, sp.z)
+			if absf(sp.y - vil.position.y) > 0.8:
+				continue
+			var eye := sp + Vector3(0, 1.6, 0)
+			var rq := PhysicsRayQueryParameters3D.create(eye, eye - dk * (Player.TP_DIST + 0.6) + Vector3(0, 0.4, 0))
+			var ex26: Array[RID] = [player.get_rid()]
+			rq.exclude = ex26
+			if game3d.get_world_3d().direct_space_state.intersect_ray(rq).is_empty():
+				dir = dk
+				break
 		player.position = vil.position - dir * 3.5 + Vector3(0, 0.3, 0)
 		player.velocity = Vector3.ZERO
 		player.yaw = atan2(-dir.x, -dir.z)
