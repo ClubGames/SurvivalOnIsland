@@ -7173,6 +7173,14 @@ func _test_v280() -> bool:
 	player.stop_gesture()
 	player.hurt_t = 0.0
 	player.hp = 100000.0
+	# пустой инвентарь: прошлые проверки забивают его под завязку, а нам нужно брать нефть, бензин, металлолом
+	var keep_main: Array = player.main
+	var keep_belt: Array = player.belt
+	var keep_sel := int(player.sel)
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.sel = 0
+	player.changed()
 	for a in actors:
 		if is_instance_valid(a) and not a.removed and a.alive and String(a.faction) in ["zombie", "bandit", "animal"] and a.dist_to(player.position) < 80.0:
 			a.remove()
@@ -7391,12 +7399,15 @@ func _test_v280() -> bool:
 			var cbase: Vector3 = car["base"]
 			boat_damage(car, 99999.0, "тест")
 			var near_bag := false
-			for it in world.interactables:
+			for it in world.interactables.duplicate():
 				if String(it.get("name", "")).begins_with("Обломки") and (it["pos"] as Vector3).distance_to(cbase) < 4.0:
 					near_bag = true
+					remove_interactable(it)      # ящик с обломками стоит на дороге — мотоциклу ехать тем же путём
 			if deploys.has(car) or not near_bag:
 				errs.append("разбитый пикап: остался %s, груз рядом %s" % [str(deploys.has(car)), str(near_bag)])
 		# мотоцикл: быстрее пикапа
+		await get_tree().physics_frame
+		await get_tree().physics_frame
 		if player.count("gasoline") > 0:
 			player.take("gasoline", player.count("gasoline"))
 		player.position = cpos + Basis(Vector3.UP, crot) * Vector3(3.0, 0.3, 0)
@@ -7464,6 +7475,10 @@ func _test_v280() -> bool:
 	player.position = keep
 	player.velocity = Vector3.ZERO
 	player.hp = 100.0
+	player.main = keep_main
+	player.belt = keep_belt
+	player.sel = keep_sel
+	player.changed()
 	if errs.is_empty():
 		_log("V28 OK")
 		return true
