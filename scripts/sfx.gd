@@ -14,7 +14,7 @@ const NAMES := [
 	"eat", "groan", "rise", "burn", "fire_loop", "torch_on", "step", "step_wood", "step_stone", "step_dirt",
 	"step_water", "splash", "surf", "forest_day", "forest_night", "mine", "chop", "timber", "thud", "place",
 	"hit_wood", "hit_stone", "crack", "break_wood", "break_stone", "repair", "grunt", "growl", "howl", "bell",
-	"reel", "tick", "rain_loop", "wind_loop", "thunder", "motor_loop", "clap", "whistle", "hey",
+	"reel", "tick", "rain_loop", "wind_loop", "thunder", "motor_loop", "clap", "whistle", "hey", "horn", "horn_bike",
 ]
 const LOOPS := ["surf", "forest_day", "forest_night", "fire_loop", "rain_loop", "wind_loop", "motor_loop"]
 var streams := {}
@@ -406,6 +406,23 @@ func _motor() -> PackedFloat32Array:
 		out[i] = f.step(saw * 0.7 * chug + (randf() * 2.0 - 1.0) * 0.18) * 0.9
 	return out
 
+## Автомобильный сигнал (0.28): два близких тона с «квакающим» фильтром; у мотоцикла — один, выше и короче
+func _horn(f1: float, f2: float, dur: float) -> PackedFloat32Array:
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var flt := Biquad.new("bp", 1300.0, 1.4, RATE)
+	var p1 := 0.0
+	var p2 := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		p1 += f1 / RATE
+		p2 += f2 / RATE
+		var sq := (1.0 if fmod(p1, 1.0) < 0.5 else -1.0) * 0.5 + ((1.0 if fmod(p2, 1.0) < 0.5 else -1.0) * 0.5 if f2 > 0.0 else 0.0)
+		var env := minf(1.0, t / 0.015) * clampf((dur - t) / 0.05, 0.0, 1.0)
+		out[i] = flt.step(sq) * 0.55 * env
+	return out
+
 ## Свист «фью-фьюить»: короткий подъём, пауза, подъём и долгий спад; немного дыхания
 func _whistle() -> PackedFloat32Array:
 	var dur := 1.05
@@ -514,3 +531,5 @@ func _build_all() -> void:
 		w.call(_mix(_noise(0.1, "bp", 1250, 1.1, 0.0008, 1.0), _noise(0.05, "hp", 2900, 0.35, 0.0005)))]
 	streams["whistle"] = w.call(_whistle())
 	streams["hey"] = w.call(_hey())
+	streams["horn"] = w.call(_horn(405.0, 500.0, 0.6))
+	streams["horn_bike"] = w.call(_horn(640.0, 0.0, 0.32))

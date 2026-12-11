@@ -396,7 +396,7 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 			Deploy.set_lit(g, dp, true, true)
 		if dp.has("plants"):
 			Farm.unpack(dp, dd.get("farm", {}))
-		if Deploy.is_boat(String(dd["kind"])):
+		if Deploy.is_ride(String(dd["kind"])):
 			dp["hp"] = float(dd.get("hp", dp["hp"]))
 			dp["fuel"] = float(dd.get("fuel", 0.0))
 	# дома

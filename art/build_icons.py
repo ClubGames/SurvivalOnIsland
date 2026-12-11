@@ -58,6 +58,8 @@ ORDER = [
     "seed_healberry", "seed_sweetcorn", "seed_silkcotton", "potato", "corn", "pumpkin", "flax_fiber", "heal_berry", "sweet_corn",
     "baked_potato", "grilled_corn", "baked_pumpkin", "veg_stew", "pumpkin_soup", "corn_bread", "berry_mors",
     "compost", "manure", "bucket", "bucket_fresh", "bucket_salt", "planter", "composter",
+    # 0.28: транспорт и нефть
+    "crude_oil", "gasoline", "engine", "motorbike", "car", "refinery", "pumpjack",
 ]
 
 

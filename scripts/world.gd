@@ -64,6 +64,8 @@ const COLLECT := {
 	"resin": {"name": "Потёки смолы", "item": "resin", "amount": [2, 4], "respawn": 420.0},
 	"resin_drip": {"name": "Смола на стволе", "item": "resin", "amount": [1, 3], "respawn": 600.0},
 	"driftwood": {"name": "Плавник", "item": "wood", "amount": [30, 50], "respawn": 360.0},
+	# 0.28: нефтяной выход — чёрная лужа, где нефть сочится из земли (пустыня, пляжи, равнины)
+	"oil_seep": {"name": "Нефтяной выход", "item": "crude_oil", "amount": [3, 6], "respawn": 300.0},
 }
 ## Находки, появившиеся в 0.18: в отпечатке мира старых сохранений их не было (uid_sig_legacy)
 const COLLECT_018 := ["banana", "cactus_fruit", "pine_nuts", "herbs", "resin", "driftwood", "resin_drip"]
@@ -73,6 +75,7 @@ var islets: Array = []
 ## Сюжет (0.20): точки, которые монументы отметили для вещей сюжета (журнал, передатчик, лампы, генератор)
 var story_spots := {}
 var seats: Array = []          # 0.25: места, где можно сесть (стулья, скамьи, кресла) — {type, pos, yaw, both, name}
+var oil_spots: Array = []     # 0.28: нефтяные выходы (записи из interactables)
 var n_uid_019 := 0        # сколько объектов мира было в 0.19: объекты островков и сюжета идут после них
 
 func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
@@ -127,6 +130,8 @@ func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
 		var lsa: Array = ls
 		lsa[0].crate_at(lsa[1], lsa[2], lsa[3])
 	late_spawns.clear()
+	# 0.28: нефтяные выходы — тоже в самом конце и своим генератором случайных чисел
+	scatter_oil()
 	for i in range(n_uid_019, interactables.size()):
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()
@@ -1163,11 +1168,92 @@ func _collect_mesh(kind: String) -> Mesh:
 			var drift := Tex.mat("bark", Color(0.78, 0.74, 0.66), false, 1.0)
 			parts.append([Models.cyl(0.07, 0.1, 1.5, 7), Transform3D(Basis(Vector3.UP, 0.4) * Basis(Vector3.FORWARD, PI / 2.0), Vector3(0, 0.08, 0)), drift])
 			parts.append([Models.cyl(0.03, 0.05, 0.6, 6), Transform3D(Basis(Vector3.UP, 1.4) * Basis(Vector3.FORWARD, PI / 2.0 - 0.3), Vector3(0.2, 0.12, 0.15)), drift])
+		"oil_seep":
+			# блестящая чёрная лужа из нескольких пятен и измазанные нефтью камни
+			var oil := Tex.color_mat(Color(0.015, 0.015, 0.02), {"roughness": 0.03, "metallic": 0.35})
+			parts.append([Models.sphere(1.0, 18, 6), Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 0.035, 0.8)), Vector3(0, 0.02, 0)), oil])
+			for i in 4:
+				var a := i * TAU / 4.0 + r.randf() * 0.8
+				var rr := r.randf_range(0.35, 0.6)
+				parts.append([Models.sphere(rr, 12, 5), Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 0.05, 0.85)), Vector3(cos(a) * 0.95, 0.025, sin(a) * 0.75)), oil])
+			var tar := Tex.mat("rock", Color(0.2, 0.18, 0.17), false, 1.0, {"roughness": 0.35, "metallic": 0.2})
+			for i in 3:
+				var a2 := i * 2.1 + 0.5
+				var sz := r.randf_range(0.14, 0.24)
+				parts.append([Models.sphere(sz, 8, 5), Transform3D(Basis.from_euler(Vector3(r.randf(), r.randf() * TAU, 0)).scaled(Vector3(1.3, 0.7, 1.0)), Vector3(cos(a2) * 1.25, sz * 0.3, sin(a2) * 1.0)), tar])
 		_:
 			parts.append([Models.sphere(0.16, 10, 7), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1.1, 1)), Vector3(0, 0.15, 0)), Tex.mat("bark", Color(0.45, 0.3, 0.15), false, 1.0)])
 	var m := Models.merge(parts)
 	collect_meshes[kind] = m
 	return m
+
+## 0.28: нефтяные выходы. Свой генератор (не трогает rng мира): прежние объекты и отпечатки сохранений те же
+const OIL_N := 26
+func scatter_oil() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_v * 7919 + 280
+	var placed: Array = []
+	for t in 8000:
+		if placed.size() >= OIL_N:
+			break
+		var a := r.randf() * TAU
+		var d := sqrt(r.randf()) * Terrain.ISLAND_RADIUS * 0.97
+		var x := cos(a) * d
+		var z := sin(a) * d
+		var hh := h(x, z)
+		if hh < 0.8 or terrain.slope(x, z) > 0.12 or _mon_gap(x, z) < 16.0:
+			continue
+		var b := terrain.biome(x, z)
+		if b != Terrain.B_DESERT and b != Terrain.B_PLAINS and b != Terrain.B_BEACH:
+			continue
+		# в пустыне выходов больше: на пляжах и равнинах половину мест пропускаем
+		if b != Terrain.B_DESERT and r.randf() < 0.5:
+			continue
+		var far := true
+		for q in placed:
+			if (q as Vector2).distance_to(Vector2(x, z)) < 70.0:
+				far = false
+				break
+		if not far:
+			continue
+		placed.append(Vector2(x, z))
+		add_oil(x, z, r.randf() * TAU)
+
+## Нефтяной выход: тёмное пятно на земле остаётся всегда (по нему место видно и после сбора), лужа — подбирается
+func add_oil(x: float, z: float, rot: float) -> void:
+	var hh := h(x, z)
+	var n := terrain.normal(x, z)
+	var bas := Basis(Quaternion(Vector3.UP, n)) * Basis(Vector3.UP, rot)
+	var stain := MeshInstance3D.new()
+	stain.mesh = Models.cyl(1.9, 2.1, 0.02, 18)
+	stain.material_override = Tex.mat("sand", Color(0.22, 0.18, 0.14), true, 0.5, {"roughness": 1.0})
+	stain.position = Vector3(x, hh + 0.005, z)
+	stain.basis = bas.scaled(Vector3(1.0, 1.0, 0.8))
+	stain.visibility_range_end = 220.0
+	stain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(stain)
+	var mi := MeshInstance3D.new()
+	mi.mesh = _collect_mesh("oil_seep")
+	mi.position = Vector3(x, hh, z)
+	mi.basis = bas
+	mi.visibility_range_end = 220.0
+	root.add_child(mi)
+	var c: Dictionary = COLLECT["oil_seep"]
+	interactables.append({"type": "collect", "kind": "oil_seep", "item": c["item"], "name": c["name"], "amount": c["amount"], "respawn": c["respawn"],
+		"node": mi, "pos": mi.position + Vector3(0, 0.25, 0), "has": true, "timer": 0.0})
+	oil_spots.append(interactables[interactables.size() - 1])
+
+## Ближайший нефтяной выход в радиусе r ({} — нет). Собранная лужа тоже считается: нефть там есть
+func oil_near(p: Vector3, r: float) -> Dictionary:
+	var best := {}
+	var bd := r
+	for o in oil_spots:
+		var op: Vector3 = o["pos"]
+		var dd := Vector2(op.x - p.x, op.z - p.z).length()
+		if dd <= bd:
+			bd = dd
+			best = o
+	return best
 
 ## Мелкий ресурс на земле: подбирается без инструмента и появляется снова
 func add_collect(kind: String, x: float, z: float) -> void:

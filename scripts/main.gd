@@ -308,6 +308,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			interact()
 	elif player.downed and (event.is_action("inventory") or event.is_action("craft") or event.is_action("heal") or event.is_action("eat") or event.is_action("drink")):
 		hud.message("Вы ранены: можно только ползти и стрелять. Удерживайте [E], чтобы %s" % ("подняться с аптечкой" if player.count("medkit") > 0 else "сдаться"), "warn")
+	elif event.is_action("crouch") and player.driving():
+		player.drive_tp = not player.drive_tp     # 0.28: вид из кабины или сзади
+	elif event.is_action("reload") and player.driving():
+		player.horn()
 	elif event.is_action("reload"):
 		if player.ghost != null or player.bghost != null:
 			player.place_rot += PI / 2.0
@@ -1083,6 +1087,11 @@ func _try_gather(def: Dictionary) -> void:
 		Building.melee_hit(self, (col as Node).get_meta("build"), def, player.weapon, point)
 		player.wear_held(1.0)
 		return
+	if col is Node and (col as Node).has_meta("deploy") and player.weapon == "hammer":
+		var vd := Deploy.from_node(deploys, col as Node)
+		if not vd.is_empty() and Deploy.is_vehicle(String(vd["kind"])):
+			repair_vehicle(vd, point)
+			return
 	if col is Node and (col as Node).has_meta("harvest"):
 		e = (col as Node).get_meta("harvest")
 	else:
@@ -1904,6 +1913,8 @@ func prompt_for(it) -> String:
 		"plant":
 			return "[E] Собрать: %s" % it["name"]
 		"collect":
+			if String(it.get("kind", "")) == "oil_seep":
+				return "[E] Набрать нефть: %s" % String(it["name"]).to_lower()
 			if it.get("grown", false):
 				return "[E] Собрать: %s" % String(it["name"]).to_lower()
 			return "[E] Подобрать: %s" % it["name"]
@@ -1928,6 +1939,17 @@ func prompt_for(it) -> String:
 					var bhp := roundi(float(it.get("hp", 0.0)) / float(Deploy.BOAT_HP[String(it["kind"])]) * 100.0)
 					return "[E] Сесть: %s (%d%%%s)" % [String(it["name"]).to_lower(), bhp,
 						(", топливо %d с" % ceili(float(it.get("fuel", 0.0)))) if String(it["kind"]) == "motor_boat" else ""]
+				"car", "motorbike":
+					var vr := String(it.get("rider", ""))
+					if vr != "":
+						return "%s — за рулём %s" % [it["name"], vr]
+					var vhp := roundi(float(it.get("hp", 0.0)) / Deploy.ride_hp(String(it["kind"])) * 100.0)
+					return "[E] Сесть за руль: %s (%d%%, бензин %d с)%s" % [String(it["name"]).to_lower(), vhp, ceili(float(it.get("fuel", 0.0))),
+						" · киянкой — ремонт" if vhp < 100 else ""]
+				"refinery":
+					return "[E] Перегонный куб%s" % (" — работает" if it.get("lit", false) else " — нефть в бензин")
+				"pumpjack":
+					return "[E] Нефтекачалка — нефти: %d%s" % [Inv.count(it["items"], "crude_oil"), "" if bool(it.get("oil_ok", true)) else " (нефти под ней нет)"]
 				"rain_barrel":
 					return "[E] Бочка для дождя — воды: %d" % Inv.count(it["items"], "water")
 				"planter":
@@ -2032,7 +2054,7 @@ func interact_with(it) -> void:
 		"door":
 			build_op(it, "toggle", "")
 		"deploy":
-			if Deploy.is_boat(String(it["kind"])):
+			if Deploy.is_ride(String(it["kind"])):
 				player.mount(it)
 			elif String(it["kind"]).begins_with("workbench"):
 				hud.open_craft(it)
@@ -2389,7 +2411,8 @@ func deploy_block_reason(pos: Vector3, kind: String, remote: bool = false, rot: 
 	for d in deploys:
 		var db: Vector3 = d["base"]
 		var dk := String(d["kind"])
-		if c2.distance_to(Vector2(db.x, db.z)) > 3.0:
+		# машины длинные: с ними пересечение возможно и дальше трёх метров между центрами
+		if c2.distance_to(Vector2(db.x, db.z)) > maxf(3.0, half.length() + Deploy.half_size(dk).length() + 0.1):
 			continue
 		var dh: float = (Deploy.SIZES[dk] as Vector3).y
 		if db.y + dh <= pos.y + 0.05 or pos.y + hgt <= db.y + 0.05:
@@ -2618,15 +2641,16 @@ func _right_click() -> void:
 			hud.build_ui.open_hammer(b)
 
 func pickup_deploy(d: Dictionary) -> void:
-	if Deploy.is_boat(String(d["kind"])):
+	if Deploy.is_ride(String(d["kind"])):
+		var car := Deploy.is_vehicle(String(d["kind"]))
 		if is_same(player.boat, d):
-			hud.message("Сначала сойдите на берег, потом забирайте лодку", "warn")
+			hud.message("Сначала выйдите из машины" if car else "Сначала сойдите на берег, потом забирайте лодку", "warn")
 			return
 		if String(d.get("rider", "")) != "":
-			hud.message("В лодке сидит %s" % String(d["rider"]), "warn")
+			hud.message("%s: внутри %s" % [String(d["name"]), String(d["rider"])], "warn")
 			return
 		if player.position.distance_to(d["base"]) > 6.0:
-			hud.message("Подойдите к лодке ближе", "warn")
+			hud.message("Подойдите ближе", "warn")
 			return
 	if d.has("items") and not Inv.is_empty(d["items"]):
 		hud.message("Сначала освободите %s" % String(d["name"]).to_lower(), "warn")
@@ -2670,14 +2694,20 @@ func boat_damage(d: Dictionary, amount: float, why: String = "") -> void:
 	d["hp"] = maxf(0.0, float(d.get("hp", 0.0)) - amount)
 	if float(d["hp"]) > 0.0:
 		if amount >= 5.0 and is_same(player.boat, d):
-			hud.message("%s: прочность %d%%" % [String(d["name"]), roundi(float(d["hp"]) / float(Deploy.BOAT_HP[String(d["kind"])]) * 100.0)], "warn")
+			hud.message("%s: прочность %d%%" % [String(d["name"]), roundi(float(d["hp"]) / Deploy.ride_hp(String(d["kind"])) * 100.0)], "warn")
 		return
-	# лодка разбита: седок — в воду, груз — в мешок на ближайшем берегу
+	# лодка разбита: седок — в воду, груз — в мешок на ближайшем берегу (машина: груз — рядом с обломками)
 	var mine := is_same(player.boat, d)
 	if mine:
-		player.dismount(false)
-		hud.message("%s! Плывите к берегу" % (why if why != "" else "Лодка разбита"), "warn")
-		sfx.play("break_wood")
+		if Deploy.is_vehicle(String(d["kind"])):
+			player.dismount(true)
+			hud.message("%s! Машина разбита — груз остался в обломках" % (why if why != "" else String(d["name"])), "warn")
+			sfx.play("break_stone")
+			fx.impact((d["base"] as Vector3) + Vector3(0, 0.8, 0), Color(0.3, 0.3, 0.3), 16)
+		else:
+			player.dismount(false)
+			hud.message("%s! Плывите к берегу" % (why if why != "" else "Лодка разбита"), "warn")
+			sfx.play("break_wood")
 	if net.mode == "client":
 		net.send_boat(d, true)        # хозяин увидит прочность 0 и уберёт лодку
 		return
@@ -2689,9 +2719,88 @@ func boat_wreck_host(d: Dictionary) -> void:
 		return
 	var base: Vector3 = d["base"]
 	if d.has("items") and not Inv.is_empty(d["items"]):
-		var shore := _nearest_shore(base)
+		var shore := _nearest_shore(base) if Deploy.is_boat(String(d["kind"])) else base + Vector3(0, 0.2, 0)
 		drop_bag(shore, Inv.copy(d["items"]), "Обломки: %s" % String(d["name"]).to_lower())
 	remove_deploy(d)
+
+## 0.28: ремонт машины киянкой — 20% прочности за удар, металлолом по 10 (пикап) или 6 (мотоцикл)
+func repair_vehicle(d: Dictionary, point: Vector3) -> void:
+	var mx := Deploy.ride_hp(String(d["kind"]))
+	var hp := float(d.get("hp", 0.0))
+	if String(d.get("rider", "")) != "":
+		hud.message("%s в пути — чинят на стоянке" % String(d["name"]), "warn")
+		return
+	if hp >= mx - 0.5:
+		fx.impact(point, Color(0.9, 0.9, 0.85), 4)
+		sfx.play("hit", 0.35)
+		hud.message("%s цел" % String(d["name"]), "info")
+		return
+	var cost := 10 if String(d["kind"]) == "car" else 6
+	if player.count("metal_frag") < cost:
+		hud.message("Для ремонта нужно: металлолом ×%d" % cost, "warn")
+		return
+	player.take("metal_frag", cost)
+	hud.inventory_changed()
+	d["hp"] = minf(mx, hp + mx * 0.2)
+	fx.impact(point, Color(1.0, 0.9, 0.6), 8)
+	sfx.play("repair", 0.8)
+	player.vm.hit_kick(0.7)
+	player.wear_held(1.0)
+	hud.message("%s: прочность %d%%" % [String(d["name"]), roundi(float(d["hp"]) / mx * 100.0)], "good")
+	net.send_boat(d, true)
+	world.mark(d)
+
+## Машина по сети: сразу в точку (стоит на месте или слишком далеко от прежней)
+func snap_vehicle(d: Dictionary, pos: Vector3, rot: float) -> void:
+	var gr := Vehicles.ground(self, String(d["kind"]), pos, rot)
+	Vehicles.move(d, pos, rot, float(gr["pitch"]), float(gr["roll"]))
+	d["net_to"] = pos
+	d["net_rot"] = rot
+
+## Каждый кадр: чужие машины плавно доезжают до присланной точки, крутят колёсами, ночью светят фарами;
+## мотор чужой машины слышно рядом. Нефтекачалки качают (нефть кладёт хозяин)
+func _tick_vehicles(dt: float) -> void:
+	var host := net.mode != "client" and not client_world
+	var night := is_night() or sky.daylight < 0.3
+	var near_motor := 0.0
+	var near_pitch := 1.0
+	for d in deploys:
+		var kind := String(d["kind"])
+		if kind == "pumpjack":
+			if Vehicles.tick_pump(self, d, dt, host):
+				hud.container_changed(d)
+				world.mark(d)
+			continue
+		if not Deploy.is_vehicle(kind):
+			continue
+		var mine := player != null and is_same(player.boat, d)
+		var rider := String(d.get("rider", ""))
+		Vehicles.set_lights(d, rider != "" and night)
+		if mine or not d.has("net_to"):
+			continue
+		var to: Vector3 = d["net_to"]
+		var base: Vector3 = d["base"]
+		var rot := float(d["rot"])
+		var k := minf(1.0, dt * 10.0)
+		var np := base.lerp(to, k)
+		var nr := rot + Actor.wrap_angle(float(d["net_rot"]) - rot) * k
+		var moved := Vector2(np.x - base.x, np.z - base.z)
+		var fwd := Vector2(-sin(nr), -cos(nr))
+		var dist := moved.dot(fwd)
+		if moved.length() > 0.0005 or absf(nr - rot) > 0.0005:
+			var gr := Vehicles.ground(self, kind, np, nr)
+			Vehicles.move(d, np, nr, float(gr["pitch"]), float(gr["roll"]))
+			Vehicles.spin_wheels(d, dist, clampf(Actor.wrap_angle(float(d["net_rot"]) - rot) * 4.0, -0.45, 0.45))
+		if rider != "" and player != null:
+			var pd := player.position.distance_to(np)
+			if pd < 45.0:
+				var spd := moved.length() / maxf(dt, 0.001)
+				var g := (1.0 - pd / 45.0) * (0.22 + clampf(spd / 18.0, 0.0, 1.0) * 0.3)
+				if g > near_motor:
+					near_motor = g
+					near_pitch = (0.75 if kind == "car" else 1.05) + clampf(spd / 18.0, 0.0, 1.0) * 0.8
+	if player != null and not player.riding():
+		sfx.set_motor(near_motor, near_pitch)
 
 ## Ближайшая к точке суша (кольцами до 120 м); нет — сама точка
 func _nearest_shore(p: Vector3) -> Vector3:
@@ -3282,6 +3391,7 @@ func update(dt: float, input_active: bool) -> void:
 	story.tick(dt)
 	_biome_tick(dt)
 	_tick_crafting(dt)
+	_tick_vehicles(dt)
 	Farm.tick_fields(self, dt)
 	weather.tick_local(dt, player.camera, player.position)
 	sky.update(hour)
@@ -3318,7 +3428,9 @@ func update(dt: float, input_active: bool) -> void:
 	events.tick_visual(dt)
 	if hud.panel == "":
 		var hp_txt := hold_prompt()
-		if player.riding():
+		if player.driving():
+			hp_txt = "[E] Выйти · [Tab] %s · [R] Сигнал · [C] Вид · пробел — тормоз" % ("Кузов" if String(player.boat["kind"]) == "car" else "Сумка")
+		elif player.riding():
 			hp_txt = "[E] Сойти %s · [Tab] Груз" % ("на берег" if _boat_near_land(player.boat) else "в воду")
 		elif player.seated() and hp_txt == "":
 			hp_txt = "[E] Встать (или прыжок, шаг) · сидя быстрее восстанавливаются силы и здоровье"
@@ -7035,6 +7147,364 @@ func _walk_clutter(v: Dictionary) -> Array:
 	return out
 
 ## 0.26.1: в деревнях огороды не на дорогах, прилавки открыты к площади и не стоят на улице
+## 0.28: транспорт и нефть — нефтяные выходы, перегонный куб, нефтекачалка, пикап и мотоцикл
+func _test_v280() -> bool:
+	var errs: Array = []
+	_log("V28: нефть, бензин, пикап и мотоцикл")
+	hud.close_panel(true)
+	if player.riding():
+		player.dismount(false)
+	if player.seated():
+		player.stand_up()
+	player.stop_gesture()
+	player.hurt_t = 0.0
+	player.hp = 100000.0
+	for a in actors:
+		if is_instance_valid(a) and not a.removed and a.alive and String(a.faction) in ["zombie", "bandit", "animal"] and a.dist_to(player.position) < 80.0:
+			a.remove()
+	actors = actors.filter(func(x): return is_instance_valid(x) and not x.removed)
+	# 1. предметы, рецепты, иконки, ветка изучений, звуки
+	for id in ["crude_oil", "gasoline", "engine", "motorbike", "car", "refinery", "pumpjack"]:
+		if not Items.ITEMS.has(id) or not Icons.has(id):
+			errs.append("нет предмета или иконки: " + id)
+	for rid in ["engine", "motorbike", "car", "refinery", "pumpjack"]:
+		if not Crafting.RECIPES.has(rid):
+			errs.append("нет рецепта: " + rid)
+	for tid in ["engine", "motorbike", "car", "pumpjack"]:
+		if Crafting.tech_level_of(tid) != 2:
+			errs.append("%s не в ветке верстака 2" % tid)
+	if not Deploy.is_vehicle("car") or not Deploy.is_vehicle("motorbike") or Deploy.is_vehicle("motor_boat") or not Deploy.is_ride("raft"):
+		errs.append("неверно определены машины и лодки")
+	if Crafting.SMELT.has("crude_oil") or not Deploy.is_fire("refinery"):
+		errs.append("нефть должна перегоняться только в кубе")
+	for snd in ["horn", "horn_bike"]:
+		if not sfx.streams.has(snd):
+			errs.append("нет звука " + snd)
+	# 2. нефтяные выходы: есть на острове, нефть набирается руками
+	var oils: Array = world.oil_spots
+	_log("V28: нефтяных выходов %d" % oils.size())
+	if oils.size() < 10:
+		errs.append("мало нефтяных выходов: %d" % oils.size())
+	var seep: Dictionary = {}
+	for o in oils:
+		if bool(o["has"]) and world.interactables.has(o):
+			seep = o
+			break
+	if seep.is_empty():
+		errs.append("нет доступного нефтяного выхода")
+	else:
+		var c0 := player.count("crude_oil")
+		if not prompt_for(seep).contains("нефть"):
+			errs.append("подсказка у лужи: «%s»" % prompt_for(seep))
+		_take_or_request(seep)
+		if player.count("crude_oil") < c0 + 3 or bool(seep["has"]):
+			errs.append("нефть не набралась: %d → %d" % [c0, player.count("crude_oil")])
+	# 3. перегонный куб: дрова + нефть → бензин и уголь
+	var keep := player.position
+	var fs := _flat_spot(keep, 120.0, 6.0)
+	if fs == Vector3.INF:
+		fs = keep
+	fs.y = world.h(fs.x, fs.z)
+	player.position = fs + Vector3(-4.0, 0.3, 6.0)
+	player.velocity = Vector3.ZERO
+	var nd := deploys.size()
+	place_deploy("refinery", fs + Vector3(-3.0, 0, -3.0), 0.0, true)
+	var rf: Dictionary = deploys.back() if deploys.size() > nd else {}
+	if rf.is_empty() or String(rf["kind"]) != "refinery":
+		errs.append("перегонный куб не поставился")
+	else:
+		rf["items"][0] = Inv.new_stack("wood", 10)
+		rf["items"][1] = Inv.new_stack("crude_oil", 3)
+		set_furnace_lit(rf, true)
+		for i in 5:
+			_tick_crafting(Vehicles.REFINE_TICK + 0.01)
+		var gas := Inv.count(rf["items"], "gasoline")
+		_log("V28 куб: бензина %d, нефти %d, угля %d, горит %s" % [gas, Inv.count(rf["items"], "crude_oil"), Inv.count(rf["items"], "charcoal"), str(rf.get("lit", false))])
+		if gas != 3 or Inv.count(rf["items"], "crude_oil") != 0 or Inv.count(rf["items"], "charcoal") < 3:
+			errs.append("куб: бензина %d из 3, нефти осталось %d" % [gas, Inv.count(rf["items"], "crude_oil")])
+	# 4. нефтекачалка: у выхода качает, вдали — нет
+	if not oils.is_empty():
+		var op: Vector3 = (oils[0] as Dictionary)["pos"]
+		var pj := spawn_deploy_local("pumpjack", Vector3(op.x + 3.0, world.h(op.x + 3.0, op.z), op.z), 0.0)
+		var far_p := Vector3(fs.x + 9.0, fs.y, fs.z + 9.0)
+		var pj2: Dictionary = {}
+		if world.oil_near(far_p, Vehicles.PUMP_R).is_empty():
+			pj2 = spawn_deploy_local("pumpjack", far_p, 0.0)
+		_tick_vehicles(Vehicles.PUMP_TICK + 0.5)
+		_tick_vehicles(0.5)
+		var n1 := Inv.count(pj["items"], "crude_oil")
+		var n2 := Inv.count(pj2["items"], "crude_oil") if not pj2.is_empty() else 0
+		_log("V28 качалка: у выхода %d, вдали %d" % [n1, n2])
+		if n1 < 1 or n2 != 0:
+			errs.append("качалка: у выхода %d, вдали %d" % [n1, n2])
+		if not prompt_for(pj).contains("Нефтекачалка"):
+			errs.append("подсказка качалки: «%s»" % prompt_for(pj))
+		var beam: Node3D = (pj["model"] as Node3D).get_node_or_null("Beam")
+		if beam == null or absf(beam.rotation.x) < 0.001:
+			errs.append("коромысло качалки не ходит")
+		remove_deploy(pj)
+		if not pj2.is_empty():
+			remove_deploy(pj2)
+	# 5. пикап: ставится, заводится, едет, тормозит, бьётся о препятствие, чинится
+	var cs := _vehicle_lane(keep)
+	if cs.is_empty():
+		_log("V28: нет ровной дороги для машины — езда не проверена")
+	else:
+		var cpos: Vector3 = cs["pos"]
+		var crot: float = cs["rot"]
+		player.position = cpos + Basis(Vector3.UP, crot) * Vector3(3.0, 0.3, 0)
+		player.velocity = Vector3.ZERO
+		nd = deploys.size()
+		place_deploy("car", cpos, crot, true)
+		var car: Dictionary = deploys.back() if deploys.size() > nd else {}
+		if car.is_empty() or String(car["kind"]) != "car":
+			errs.append("пикап не поставился")
+		else:
+			if not prompt_for(car).contains("за руль"):
+				errs.append("подсказка у пикапа: «%s»" % prompt_for(car))
+			player.give("gasoline", 3, true)
+			var g0 := player.count("gasoline")
+			var ok_m := player.mount(car)
+			if not ok_m or not player.driving() or String(car["rider"]) != net.my_name:
+				errs.append("не сел за руль")
+			var b0: Vector3 = car["base"]
+			var vmax := 0.0
+			Input.action_press("move_forward")
+			for i in 240:
+				player.tick(1.0 / 60.0, true)
+				vmax = maxf(vmax, absf(player.boat_speed))
+			Input.action_release("move_forward")
+			var moved := Vector2((car["base"] as Vector3).x - b0.x, (car["base"] as Vector3).z - b0.z).length()
+			var seat_d := player.position.distance_to(car["base"])
+			var stat := player.boat_status()
+			_log("V28 пикап: проехал %.1f м, скорость до %.1f м/с, бензин %d → %d, бак %.1f с, водитель в %.2f м, «%s»" % [moved, vmax, g0, player.count("gasoline"), float(car["fuel"]), seat_d, stat])
+			if moved < 15.0 or vmax < 8.0 or player.count("gasoline") != g0 - 1 or seat_d > 2.0 or not stat.contains("км/ч"):
+				errs.append("пикап: проехал %.1f м, до %.1f м/с, бензин %d → %d" % [moved, vmax, g0, player.count("gasoline")])
+			# на склоне машина повторяет рельеф: колёса на земле
+			var gr := Vehicles.ground(self, "car", car["base"], float(car["rot"]))
+			if absf(float((car["base"] as Vector3).y) - float(gr["y"])) > 0.5:
+				errs.append("пикап висит над землёй: %.2f" % (float((car["base"] as Vector3).y) - float(gr["y"])))
+			# на ходу не выйти, после тормоза — можно
+			player.boat_speed = 10.0
+			player.leave_boat()
+			if not player.riding():
+				errs.append("вышел из машины на ходу")
+			Input.action_press("jump")
+			for i in 90:
+				player.tick(1.0 / 60.0, true)
+			Input.action_release("jump")
+			if absf(player.boat_speed) > 0.5:
+				errs.append("тормоз не остановил машину: %.1f м/с" % player.boat_speed)
+			# вид сзади и вид из кабины
+			player.drive_tp = true
+			for i in 30:
+				player.tick(1.0 / 60.0, true)
+			if player.tp_k < 0.99 or player.camera.position.length() < 2.0 or player.vm.visible:
+				errs.append("камера за рулём: tp %.2f, отъезд %.1f, руки видно %s" % [player.tp_k, player.camera.position.length(), str(player.vm.visible)])
+			player.pitch = -0.25
+			for i in 6:
+				player.tick(1.0 / 60.0, true)
+			await _frames(4)
+			await _shot("28_car")
+			player.drive_tp = false
+			for i in 30:
+				player.tick(1.0 / 60.0, true)
+			if player.tp_k > 0.01:
+				errs.append("вид из кабины не включился")
+			await _frames(4)
+			await _shot("28_cab")
+			player.drive_tp = true
+			# удар: стена из печи прямо перед капотом
+			var cb: Vector3 = car["base"]
+			var cf := Vector3(-sin(float(car["rot"])), 0, -cos(float(car["rot"])))
+			var wp := cb + cf * 4.6
+			wp.y = world.h(wp.x, wp.z)
+			var wall := spawn_deploy_local("furnace", wp, float(car["rot"]))
+			await get_tree().physics_frame
+			await get_tree().physics_frame
+			var hp0 := float(car["hp"])
+			player.boat_speed = 15.0
+			Input.action_press("move_forward")
+			for i in 40:
+				player.tick(1.0 / 60.0, true)
+			Input.action_release("move_forward")
+			var dist_w := Vector2(wp.x - (car["base"] as Vector3).x, wp.z - (car["base"] as Vector3).z).length()
+			_log("V28 удар: прочность %.0f → %.0f, до препятствия %.1f м, скорость %.1f" % [hp0, float(car["hp"]), dist_w, player.boat_speed])
+			if float(car["hp"]) >= hp0 - 1.0 or dist_w < 1.5:
+				errs.append("пикап проехал сквозь препятствие или не повредился (%.0f → %.0f, %.1f м)" % [hp0, float(car["hp"]), dist_w])
+			remove_deploy(wall)
+			for i in 10:
+				player.tick(1.0 / 60.0, true)
+			# выйти: рядом с машиной, не внутри
+			player.boat_speed = 0.0
+			player.leave_boat()
+			var out_d := Vector2(player.position.x - (car["base"] as Vector3).x, player.position.z - (car["base"] as Vector3).z).length()
+			if player.riding() or String(car["rider"]) != "" or out_d < 1.0 or out_d > 4.5:
+				errs.append("выход из машины: едет %s, отошёл на %.1f м" % [str(player.riding()), out_d])
+			# ремонт киянкой
+			player.give("metal_frag", 50, true)
+			var hp1 := float(car["hp"])
+			repair_vehicle(car, car["pos"])
+			if float(car["hp"]) <= hp1 or float(car["hp"]) > Vehicles.max_hp("car"):
+				errs.append("ремонт пикапа: %.0f → %.0f" % [hp1, float(car["hp"])])
+			# сохранение: прочность и бак
+			var sw := SaveGame.collect_world(self, false)
+			var saved := false
+			for sd in sw["deploys"]:
+				if String(sd["kind"]) == "car" and float(sd["fuel"]) > 0.0 and absf(float(sd["hp"]) - float(car["hp"])) < 0.1:
+					saved = true
+			if not saved:
+				errs.append("пикап не сохранился с баком и прочностью")
+			# по сети: чужая машина плавно доезжает до присланной точки, ночью у неё горят фары
+			var tgt: Vector3 = (car["base"] as Vector3) + cf * 5.0
+			tgt.y = world.h(tgt.x, tgt.z)
+			var keep_h := hour
+			hour = 23.0
+			net._apply_boat(Net.key_of(car), tgt, float(car["rot"]), "Вася", 50.0, float(car["hp"]))
+			var mid := (car["base"] as Vector3).distance_to(tgt)
+			for i in 30:
+				_tick_vehicles(0.05)
+			var left := (car["base"] as Vector3).distance_to(tgt)
+			var lights: Node3D = (car["model"] as Node3D).get_node_or_null("Lights")
+			_log("V28 чужая машина: до точки %.1f → %.2f м, фары %s" % [mid, left, str(lights != null and lights.visible)])
+			if left > 0.3 or mid < 4.0 or lights == null or not lights.visible:
+				errs.append("чужая машина: до точки %.2f м, фары %s" % [left, str(lights != null and lights.visible)])
+			net._apply_boat(Net.key_of(car), car["base"], float(car["rot"]), "", 50.0, float(car["hp"]))
+			_tick_vehicles(0.05)
+			hour = keep_h
+			# разбитая машина: груз — рядом с обломками
+			Inv.add(car["items"], "wood", 10)
+			var cbase: Vector3 = car["base"]
+			boat_damage(car, 99999.0, "тест")
+			var near_bag := false
+			for it in world.interactables:
+				if String(it.get("name", "")).begins_with("Обломки") and (it["pos"] as Vector3).distance_to(cbase) < 4.0:
+					near_bag = true
+			if deploys.has(car) or not near_bag:
+				errs.append("разбитый пикап: остался %s, груз рядом %s" % [str(deploys.has(car)), str(near_bag)])
+		# мотоцикл: быстрее пикапа
+		if player.count("gasoline") > 0:
+			player.take("gasoline", player.count("gasoline"))
+		player.position = cpos + Basis(Vector3.UP, crot) * Vector3(3.0, 0.3, 0)
+		player.velocity = Vector3.ZERO
+		nd = deploys.size()
+		place_deploy("motorbike", cpos, crot, true)
+		var bike: Dictionary = deploys.back() if deploys.size() > nd else {}
+		if bike.is_empty() or String(bike["kind"]) != "motorbike":
+			errs.append("мотоцикл не поставился")
+		else:
+			bike["items"][0] = Inv.new_stack("gasoline", 1)
+			player.mount(bike)
+			var bb0: Vector3 = bike["base"]
+			var bmax := 0.0
+			Input.action_press("move_forward")
+			for i in 240:
+				player.tick(1.0 / 60.0, true)
+				bmax = maxf(bmax, absf(player.boat_speed))
+			Input.action_release("move_forward")
+			var bmoved := Vector2((bike["base"] as Vector3).x - bb0.x, (bike["base"] as Vector3).z - bb0.z).length()
+			_log("V28 мотоцикл: проехал %.1f м, скорость до %.1f м/с, бензин из сумки %d, бак %.1f" % [bmoved, bmax, Inv.count(bike["items"], "gasoline"), float(bike["fuel"])])
+			if bmoved < 15.0 or Inv.count(bike["items"], "gasoline") != 0 or float(bike["fuel"]) <= 0.0:
+				errs.append("мотоцикл: проехал %.1f м, бензин из сумки %d" % [bmoved, Inv.count(bike["items"], "gasoline")])
+			Input.action_press("move_left")
+			for i in 20:
+				player.tick(1.0 / 60.0, true)
+			Input.action_release("move_left")
+			await _frames(4)
+			await _shot("28_bike")
+			player.boat_speed = 0.0
+			player.leave_boat()
+			if player.riding():
+				errs.append("не слез с мотоцикла")
+			pickup_deploy(bike)
+			if deploys.has(bike) or player.count("motorbike") < 1:
+				errs.append("мотоцикл не забирается в инвентарь")
+		# машины и нефть со стороны: куб, качалка, пикап, мотоцикл, лужа
+		if shots_dir != "" and not rf.is_empty():
+			var sp: Vector3 = rf["base"]
+			var c2 := spawn_deploy_local("car", sp + Vector3(4.0, 0, 1.0), 0.6)
+			var m2 := spawn_deploy_local("motorbike", sp + Vector3(1.5, 0, 3.2), -0.4)
+			var p2 := spawn_deploy_local("pumpjack", sp + Vector3(-3.5, 0, 1.0), 1.4)
+			for dd in [c2, m2, p2]:
+				var bp: Vector3 = dd["base"]
+				bp.y = world.h(bp.x, bp.z)
+				dd["base"] = bp
+				(dd["node"] as Node3D).position = bp
+				(dd["node"] as Node3D).basis = Deploy.ground_basis(self, String(dd["kind"]), bp, float(dd["rot"]))
+			player.position = sp + Vector3(1.0, 0.3, 10.0)
+			_look_at(sp + Vector3(0.5, 0.8, 1.0))
+			await _frames(6)
+			await _shot("28_garage")
+			for dd2 in [c2, m2, p2]:
+				remove_deploy(dd2)
+	if not rf.is_empty() and deploys.has(rf):
+		remove_deploy(rf)
+	if not seep.is_empty() and shots_dir != "":
+		var sq: Vector3 = seep["pos"]
+		world.set_plant(seep, true)
+		seep["has"] = true
+		player.position = Vector3(sq.x + 4.0, world.h(sq.x + 4.0, sq.z + 3.0) + 0.3, sq.z + 3.0)
+		_look_at(sq)
+		await _frames(6)
+		await _shot("28_oil")
+	player.position = keep
+	player.velocity = Vector3.ZERO
+	player.hp = 100.0
+	if errs.is_empty():
+		_log("V28 OK")
+		return true
+	for e in errs:
+		_log("V28 ОШИБКА: " + str(e))
+	return false
+
+## Нет ли рядом ничего с коллизией, кроме рельефа: деревьев, камней, построек
+func _lane_clear(c: Vector3, r: float) -> bool:
+	var q := PhysicsShapeQueryParameters3D.new()
+	var sh := SphereShape3D.new()
+	sh.radius = r
+	q.shape = sh
+	q.transform = Transform3D(Basis.IDENTITY, c)
+	q.collision_mask = 1
+	var ex: Array[RID] = [player.get_rid()]
+	q.exclude = ex
+	for hit in game3d.get_world_3d().direct_space_state.intersect_shape(q, 8):
+		var cn = hit.get("collider")
+		if cn is Node and (cn as Node).has_meta("terrain"):
+			continue
+		return false
+	return true
+
+## Ровная дорога для машины: точка и направление, где 40 м впереди суша, пологий склон, нет деревьев и камней
+func _vehicle_lane(c: Vector3) -> Dictionary:
+	for t in 400:
+		var cc := c if t < 200 else Vector3.ZERO
+		var rr := 150.0 if t < 200 else Terrain.ISLAND_RADIUS * 0.8
+		var x := cc.x + randf_range(-rr, rr)
+		var z := cc.z + randf_range(-rr, rr)
+		var hh := world.h(x, z)
+		if hh < 1.5 or hh > 40.0 or not world.near_monument(x, z, 30.0).is_empty():
+			continue
+		for k in 8:
+			var rot := float(k) * TAU / 8.0
+			var fwd := Vector3(-sin(rot), 0, -cos(rot))
+			var ok := true
+			var prev := hh
+			for s in range(0, 13):
+				var q := Vector3(x, 0, z) + fwd * float(s) * 4.0
+				var qh := world.h(q.x, q.z)
+				if qh < 0.8 or absf(qh - prev) > 1.0 or world.terrain.slope(q.x, q.z) > 0.12 or not Building.cell_at(self, Vector3(q.x, qh, q.z), 3.0).is_empty():
+					ok = false
+					break
+				if not _lane_clear(Vector3(q.x, qh + 1.0, q.z), 3.2):
+					ok = false
+					break
+				prev = qh
+			if ok:
+				var p := Vector3(x, 0, z)
+				p.y = float(Vehicles.ground(self, "car", p, rot)["y"])
+				return {"pos": p, "rot": rot}
+	return {}
+
 func _test_v261() -> bool:
 	var errs: Array = []
 	var shot_v = null
@@ -8430,6 +8900,53 @@ func _net_test_team(host_p) -> void:
 	var left: bool = await _nt_wait(func(): return net.team_of("Гость") == 0 and net.team_of("Хозяин") == 0, 3.0)
 	_nt_check(left, "гость вышел из команды, команда распалась (%s)" % str(net.teams))
 
+## 0.28: гость ставит мотоцикл и едет — хозяин видит водителя, машину в пути и сидящую куклу
+func _net_test_vehicle() -> void:
+	var lane := _vehicle_lane(player.position)
+	if lane.is_empty():
+		_nt("нет ровной дороги — проверка мотоцикла пропущена")
+		return
+	var keep_p := player.position
+	var lp: Vector3 = lane["pos"]
+	var lr: float = lane["rot"]
+	player.position = lp + Basis(Vector3.UP, lr) * Vector3(3.0, 0.3, 0)
+	player.velocity = Vector3.ZERO
+	var placed := place_deploy("motorbike", lp, lr)
+	var got: bool = await _nt_wait(func(): return deploys.size() == 1 and String(deploys[0]["kind"]) == "motorbike", 5.0)
+	_nt_check(placed and got, "мотоцикл появился у гостя")
+	if not got:
+		player.position = keep_p
+		return
+	var bike: Dictionary = deploys[0]
+	player.give("gasoline", 2, true)
+	_nt_check(player.mount(bike), "гость сел на мотоцикл")
+	var b0: Vector3 = bike["base"]
+	Input.action_press("move_forward")
+	for i in 150:
+		player.tick(1.0 / 60.0, true)
+	Input.action_release("move_forward")
+	Input.action_press("jump")
+	for i in 90:
+		player.tick(1.0 / 60.0, true)
+	Input.action_release("jump")
+	player.boat_speed = 0.0
+	net.send_boat(bike, true)
+	var moved := Vector2((bike["base"] as Vector3).x - b0.x, (bike["base"] as Vector3).z - b0.z).length()
+	_nt_check(moved > 8.0, "гость проехал %.1f м" % moved)
+	await get_tree().create_timer(1.2).timeout
+	var hv: Variant = await _nt_ask("veh")
+	var ok_h: bool = hv is Array and (hv as Array).size() == 3 and String(hv[0]) == "Гость" and (hv[1] as Vector3).distance_to(bike["base"]) < 3.0 and bool(hv[2])
+	_nt_check(ok_h, "хозяин видит гостя за рулём там же, кукла сидит (%s)" % str(hv))
+	player.leave_boat()
+	await get_tree().create_timer(1.0).timeout
+	var hv2: Variant = await _nt_ask("veh")
+	_nt_check(hv2 is Array and String(hv2[0]) == "" and not bool(hv2[2]), "гость слез — у хозяина мотоцикл свободен (%s)" % str(hv2))
+	pickup_deploy(bike)
+	var gone: bool = await _nt_wait(func(): return deploys.is_empty(), 4.0)
+	_nt_check(gone and player.count("motorbike") >= 1, "мотоцикл забран обратно")
+	player.position = keep_p
+	player.velocity = Vector3.ZERO
+
 ## Ответ хозяина на проверку (Net.ask)
 func _nt_ask(what: String, arg: int = 0) -> Variant:
 	net.test_replies.erase(what)
@@ -8620,6 +9137,7 @@ func _net_test_client() -> void:
 		pickup_deploy(deploys[0])
 		await get_tree().create_timer(1.5).timeout
 		_nt_check(deploys.is_empty() and player.count("box") == box0 + 1, "ящик подобран обратно")
+	await _net_test_vehicle()
 	# дом: клиент ставит фундамент, хозяин его подтверждает и рассылает; улучшение и снос
 	var fs := _flat_spot(player.position, 150.0, 3.0)
 	if fs == Vector3.INF:
@@ -10325,6 +10843,12 @@ func _run_autotest() -> void:
 		_log("V27 FAIL")
 		await _frames(2)
 		get_tree().quit(28)
+		return
+	var v28_ok: bool = await _test_v280()
+	if not v28_ok:
+		_log("V28 FAIL")
+		await _frames(2)
+		get_tree().quit(29)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

@@ -5,18 +5,21 @@ extends RefCounted
 const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
 	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник",
 	"raft": "Плот", "motor_boat": "Моторная лодка", "rain_barrel": "Бочка для дождя",
-	"planter": "Грядка", "composter": "Компостер"}
+	"planter": "Грядка", "composter": "Компостер",
+	"car": "Пикап", "motorbike": "Мотоцикл", "refinery": "Перегонный куб", "pumpjack": "Нефтекачалка"}
 const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
 	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1),
 	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4),
 	"raft": Vector3(2.0, 0.5, 3.0), "motor_boat": Vector3(1.7, 0.85, 4.4), "rain_barrel": Vector3(0.8, 1.0, 0.8),
-	"planter": Vector3(1.9, 0.36, 1.9), "composter": Vector3(1.0, 0.95, 1.0)}
+	"planter": Vector3(1.9, 0.36, 1.9), "composter": Vector3(1.0, 0.95, 1.0),
+	"car": Vector3(2.0, 1.6, 4.1), "motorbike": Vector3(0.8, 1.2, 2.1), "refinery": Vector3(1.4, 2.2, 1.1), "pumpjack": Vector3(1.2, 2.6, 3.2)}
 ## Спальные места: на них можно возродиться после смерти; число — перезарядка в секундах после возрождения
 const SPAWN_COOL := {"sleeping_bag": 120.0, "bed": 60.0}
 
 static func is_spawn(kind: String) -> bool:
 	return SPAWN_COOL.has(kind)
-const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12, "wall_lamp": 1, "raft": 4, "motor_boat": 8, "rain_barrel": 4, "composter": 6}
+const SLOTS := {"box": 18, "furnace": 6, "campfire": 4, "cupboard": 12, "wall_lamp": 1, "raft": 4, "motor_boat": 8, "rain_barrel": 4, "composter": 6,
+	"car": 12, "motorbike": 2, "refinery": 6, "pumpjack": 6}
 
 ## Лодки (0.20): плот на вёслах и моторная лодка (мотор на ламповом масле или скипидаре).
 ## Спускаются на воду, начало координат — у ватерлинии, нос смотрит в −Z
@@ -24,6 +27,16 @@ const BOAT_HP := {"raft": 120.0, "motor_boat": 320.0}
 
 static func is_boat(kind: String) -> bool:
 	return BOAT_HP.has(kind)
+
+## 0.28: машины (пикап, мотоцикл) — см. Vehicles. «На чём едут»: лодка или машина — общая часть (седок, бак, прочность)
+static func is_vehicle(kind: String) -> bool:
+	return Vehicles.is_vehicle(kind)
+
+static func is_ride(kind: String) -> bool:
+	return is_boat(kind) or Vehicles.is_vehicle(kind)
+
+static func ride_hp(kind: String) -> float:
+	return float(BOAT_HP[kind]) if is_boat(kind) else Vehicles.max_hp(kind)
 
 ## Шкаф строителя (0.15.2): пока в нём есть дерево, камень или металл, все детали дома в радиусе
 ## CUP_R понемногу чинятся сами — за счёт ресурса своего материала (как ремонт киянкой).
@@ -95,7 +108,7 @@ static func tick_cupboard(game, d: Dictionary, dt: float) -> int:
 
 ## Печь и костёр: горят на дровах (слот 0), печь плавит руду и жарит еду, костёр только жарит
 static func is_fire(kind: String) -> bool:
-	return kind == "furnace" or kind == "campfire"
+	return kind == "furnace" or kind == "campfire" or kind == "refinery"
 
 ## Настенный светильник (0.18): висит на стене, горит на ламповом масле (один слот), светит, но не греет и не жарит
 static func is_lamp(kind: String) -> bool:
@@ -152,6 +165,8 @@ static func model(kind: String) -> Node3D:
 		return Farm.planter_model()
 	if kind == "composter":
 		return Farm.composter_model()
+	if Vehicles.is_vehicle(kind) or kind == "refinery" or kind == "pumpjack":
+		return Vehicles.model(kind)
 	var g := Node3D.new()
 	var planks := Tex.mat("planks", Color(0.82, 0.66, 0.48), false, 1.5)
 	var dark_wood := Tex.mat("planks", Color(0.55, 0.42, 0.3), false, 1.5)
@@ -357,6 +372,8 @@ static func model(kind: String) -> Node3D:
 ## На полу, фундаменте и площадках монументов (земля под ними ниже) — стоит ровно. Высокие вещи
 ## (печь, шкаф) наклоняются вполовину, светильники и лодки — никогда
 static func ground_basis(game, kind: String, pos: Vector3, rot: float) -> Basis:
+	if Vehicles.is_vehicle(kind):
+		return Vehicles.ground_basis(game, kind, pos, rot)
 	var b := Basis(Vector3.UP, rot)
 	if is_lamp(kind) or is_boat(kind) or game == null or game.world == null:
 		return b
@@ -419,6 +436,13 @@ static func spawn(game, kind: String, pos: Vector3, rot: float) -> Dictionary:
 		d["fuel"] = 0.0
 		d["rider"] = ""
 		d["pos"] = pos + Vector3(0, 0.3, 0)
+	if Vehicles.is_vehicle(kind):
+		d["hp"] = Vehicles.max_hp(kind)
+		d["fuel"] = 0.0
+		d["rider"] = ""
+		d["pos"] = pos + Vector3(0, 0.9, 0)
+	if kind == "pumpjack":
+		d["t"] = 0.0
 	if kind == "rain_barrel" or kind == "composter":
 		d["t"] = 0.0
 	if Farm.is_planter(kind):
@@ -474,7 +498,7 @@ static func wb_level(kind: String) -> int:
 static func set_lit(game, d: Dictionary, on: bool, quiet: bool = false) -> void:
 	var lamp := is_lamp(String(d.get("kind", "")))
 	if on and not quiet and Inv.count(d["items"], fuel_of(String(d.get("kind", "")))) <= 0:
-		game.hud.message("Заправьте светильник ламповым маслом" if lamp else ("Нет дров в слоте топлива" if d.get("kind", "") == "campfire" else "В печи нет дров"), "warn")
+		game.hud.message("Заправьте светильник ламповым маслом" if lamp else ("Нет дров в слоте топлива" if d.get("kind", "") == "campfire" else ("В топке куба нет дров" if d.get("kind", "") == "refinery" else "В печи нет дров")), "warn")
 		on = false
 	d["lit"] = on
 	var glow: Node3D = (d["model"] as Node3D).get_node_or_null("Glow")
@@ -498,13 +522,29 @@ static func tick_furnace(game, d: Dictionary, dt: float) -> bool:
 		return false
 	d["t"] = float(d["t"]) + dt
 	var changed := false
-	while float(d["t"]) >= FURNACE_TICK:
-		d["t"] = float(d["t"]) - FURNACE_TICK
+	var refinery := String(d.get("kind", "")) == "refinery"
+	var step := Vehicles.REFINE_TICK if refinery else FURNACE_TICK
+	while float(d["t"]) >= step:
+		d["t"] = float(d["t"]) - step
 		var items: Array = d["items"]
 		if Inv.remove(items, "wood", 1) < 1:
 			set_lit(game, d, false)
 			return true
 		changed = true
+		if refinery:
+			# 0.28: перегонный куб — одна порция нефти за раз превращается в бензин
+			for j in range(1, items.size()):
+				var rs = items[j]
+				if rs == null or not Vehicles.REFINE.has(rs["id"]):
+					continue
+				if not _put(items, String(Vehicles.REFINE[rs["id"]]), 1):
+					break
+				rs["n"] = int(rs["n"]) - 1
+				if int(rs["n"]) <= 0:
+					items[j] = null
+				break
+			_put(items, "charcoal", WOOD_PER_CHARCOAL)
+			continue
 		# плавим по одной единице руды из каждой стопки
 		for i in range(items.size()):
 			var s = items[i]

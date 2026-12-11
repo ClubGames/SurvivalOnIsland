@@ -148,7 +148,16 @@ const BOAT_PADDLE := 2.0       # моторка без топлива — на �
 const BOAT_TURN := 1.25
 const BOAT_LIM := 860.0        # дальше от центра острова — открытый океан, течение не пускает
 ## топливо мотора: секунд работы на полном ходу от одной порции
-const FUEL := {"lamp_oil": 70.0, "turpentine": 40.0}
+const FUEL := {"lamp_oil": 70.0, "turpentine": 40.0, "gasoline": 120.0}
+# машины (0.28): тот же «седок» (boat), но едем по земле — см. _drive и Vehicles
+var drive_tp := true             # камера сзади (C — переключить на вид из кабины)
+var veh_vy := 0.0                # вертикальная скорость машины (прыжки с гребней)
+var steer := 0.0
+var _drv_was := false
+var _horn_t := 0.0
+var _crash_t := 0.0
+var _deep_msg_t := 0.0
+var _run_cool := {}
 var death_cause := ""
 var sea_death := false     # утащили акулы: тело и вещи выбросит на берег
 # ранение: вместо гибели игрок падает и истекает кровью — его может поднять товарищ,
@@ -981,6 +990,8 @@ func _sea_check(dt: float, ground: float) -> bool:
 func body_yaw() -> float:
 	if seated():
 		return sit_yaw
+	if driving():
+		return float(boat["rot"])
 	return gest_yaw if gesture != "" else yaw
 
 ## Показать эмоцию. false — нельзя (ранен, плывёт, в лодке, на лестнице)
@@ -994,12 +1005,7 @@ func play_gesture(id: String) -> bool:
 	gesture = id
 	gesture_t = 0.0
 	ads = false
-	if self_body == null:
-		self_body = Humanoid.new()
-		self_body.build("player", "")
-		self_body.top_level = true
-		self_body.visible = false
-		add_child(self_body)
+	_ensure_self_body()
 	game.net.send_gesture(id)
 	game.gesture_reply(position, id)
 	return true
@@ -1011,6 +1017,16 @@ func stop_gesture() -> void:
 	gesture = ""
 	gesture_t = 0.0
 	game.net.send_gesture("")
+
+## Своё тело для вида со стороны (жесты, 0.28: езда) — создаётся при первой надобности
+func _ensure_self_body() -> void:
+	if self_body != null:
+		return
+	self_body = Humanoid.new()
+	self_body.build("player", "")
+	self_body.top_level = true
+	self_body.visible = false
+	add_child(self_body)
 
 ## Каждый кадр после камеры: время жеста, отмена, камера сзади и своё тело
 func _gesture_tick(dt: float, moving: bool, firing: bool) -> void:
@@ -1025,7 +1041,10 @@ func _gesture_tick(dt: float, moving: bool, firing: bool) -> void:
 			if gesture_t >= Gestures.dur(gesture):
 				gesture = ""
 				gesture_t = 0.0
-	tp_k = move_toward(tp_k, 1.0 if gesture != "" else 0.0, dt / 0.35)
+	var drv := driving()
+	if drv:
+		_ensure_self_body()
+	tp_k = move_toward(tp_k, 1.0 if gesture != "" or (drv and drive_tp) else 0.0, dt / 0.35)
 	if self_body == null:
 		return
 	var show := tp_k > 0.01
@@ -1033,6 +1052,12 @@ func _gesture_tick(dt: float, moving: bool, firing: bool) -> void:
 	if show or _tp_was:
 		vm.visible = tp_k < 0.3 and not scoped    # руки от первого лица прячем, пока камера сзади
 	_tp_was = show
+	# 0.28: за рулём оружия в руках нет
+	if drv:
+		vm.visible = false
+	elif _drv_was:
+		vm.visible = tp_k < 0.3 and not scoped
+	_drv_was = drv
 	if not show:
 		camera.position.z = 0.0
 		return
@@ -1040,15 +1065,22 @@ func _gesture_tick(dt: float, moving: bool, firing: bool) -> void:
 	self_body.rotation = Vector3(0, body_yaw() + PI, 0)
 	self_body.gesture = gesture
 	self_body.gesture_t = gesture_t
-	self_body.animate(0.0, 0.0, "sit" if seated() else "normal", 0.0, 0.0, false)
+	self_body.animate(0.0, 0.0, "sit" if seated() or drv else "normal", 0.0, 0.0, false)
 	# камера отъезжает назад-вверх по направлению взгляда; стена между — подходим ближе
 	var k := tp_k * tp_k * (3.0 - 2.0 * tp_k)
 	var head := Vector3(camera.position.x, camera.position.y, 0.0)
 	var back: Vector3 = camera.transform.basis.z * TP_DIST + Vector3(0, 0.35, 0)
+	var excl: Array[RID] = [get_rid()]
+	if drv:
+		# машина: камера дальше и выше, сама машина вид не заслоняет
+		back = camera.transform.basis.z * float(Vehicles.VEH[String(boat["kind"])]["cam"]) + Vector3(0, 1.1, 0)
+		var vn = boat.get("node")
+		if vn is CollisionObject3D:
+			excl.append((vn as CollisionObject3D).get_rid())
 	var from := global_transform * head
 	var to := global_transform * (head + back)
 	var q := PhysicsRayQueryParameters3D.create(from, to)
-	q.exclude = [get_rid()]
+	q.exclude = excl
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	var f := 1.0
 	if not hit.is_empty():
@@ -1061,6 +1093,8 @@ func seated() -> bool:
 
 ## Где на самом деле стоит игрок (сидящий — там, откуда сел): для сохранения
 func stand_pos() -> Vector3:
+	if driving():
+		return _vehicle_exit(boat)     # 0.28: из сохранения встаём рядом с машиной, а не внутри неё
 	return sit_from if seated() else position
 
 ## Сесть на стул или скамью. false — нельзя (занято, ранен, в лодке…)
@@ -1127,7 +1161,13 @@ func riding() -> bool:
 
 ## Место в лодке (в координатах лодки): на плоту — посередине, в моторке — у мотора
 static func seat_of(kind: String) -> Vector3:
+	if Vehicles.is_vehicle(kind):
+		return Vehicles.VEH[kind]["seat"]
 	return Vector3(0, 0.2, 1.15) if kind == "motor_boat" else Vector3(0, 0.22, 0.35)
+
+## За рулём машины (не в лодке)
+func driving() -> bool:
+	return not boat.is_empty() and Vehicles.is_vehicle(String(boat.get("kind", "")))
 
 ## Сесть в лодку. false — занято или нельзя
 func mount(d: Dictionary) -> bool:
@@ -1136,7 +1176,7 @@ func mount(d: Dictionary) -> bool:
 	var rider := String(d.get("rider", ""))
 	var me: String = String(game.net.my_name)
 	if rider != "" and rider != me:
-		game.hud.message("Лодкой уже правит %s" % rider, "warn")
+		game.hud.message("%s уже правит %s" % [String(d["name"]), rider], "warn")
 		return false
 	boat = d
 	d["rider"] = me
@@ -1146,16 +1186,31 @@ func mount(d: Dictionary) -> bool:
 	swimming = false
 	_place_on_boat()
 	game.net.send_boat(d, true)
+	if Vehicles.is_vehicle(String(d["kind"])):
+		veh_vy = 0.0
+		steer = 0.0
+		yaw = float(d["rot"])
+		pitch = -0.12
+		stop_gesture()
+		game.hud.message("%s: W/S — газ и задний ход, A/D — руль, пробел — тормоз, R — сигнал, C — вид, Tab — %s, E — выйти. Едет на бензине из вашего инвентаря или из %s" % [
+			String(d["name"]), "кузов" if String(d["kind"]) == "car" else "сумка", "кузова" if String(d["kind"]) == "car" else "сумки"], "info")
+		return true
 	var motor := String(d["kind"]) == "motor_boat"
 	game.hud.message("%s: W/S — %s, A/D — поворот, E — сойти, Tab — груз%s" % [
 		String(d["name"]), "газ и задний ход" if motor else "грести вперёд и назад",
-		" (мотор берёт ламповое масло или скипидар из вашего инвентаря)" if motor else ""], "info")
+		" (мотор берёт ламповое масло, скипидар или бензин из вашего инвентаря)" if motor else ""], "info")
 	return true
 
 ## E в лодке: у берега — сойти; в открытом море — только по второму нажатию (там акулы)
 var _jump_off_t := -10.0
 func leave_boat() -> void:
 	if not riding():
+		return
+	if driving():
+		if absf(boat_speed) > 4.0:
+			game.hud.message("На ходу не выпрыгнуть — сначала притормозите (пробел)", "warn")
+			return
+		dismount()
 		return
 	var base: Vector3 = boat["base"]
 	var land := false
@@ -1183,7 +1238,11 @@ func dismount(to_land: bool = true) -> void:
 	boat_speed = 0.0
 	var base: Vector3 = d["base"]
 	var spot := Vector3.INF
-	if to_land:
+	if Vehicles.is_vehicle(String(d["kind"])):
+		spot = _vehicle_exit(d)
+		veh_vy = 0.0
+		steer = 0.0
+	elif to_land:
 		var best := INF
 		for r in [2.4, 3.2, 4.2, 5.5]:
 			for i in 16:
@@ -1216,7 +1275,7 @@ func _place_on_boat() -> void:
 
 ## Взять порцию топлива для мотора из инвентаря (масло лучше скипидара)
 func _refuel(d: Dictionary) -> bool:
-	for id in ["lamp_oil", "turpentine"]:
+	for id in ["lamp_oil", "turpentine", "gasoline"]:
 		if count(id) > 0 and take(id, 1):
 			d["fuel"] = float(d.get("fuel", 0.0)) + float(FUEL[id])
 			game.hud.message("Мотор заправлен: %s (−1)" % Items.item_name(id), "info")
@@ -1233,8 +1292,13 @@ func _ride(dt: float, walk: bool, fx: float, fz: float) -> float:
 		boat = {}
 		motor_on = false
 		g.sfx.set_motor(0.0, 1.0)
-		position.y = WATER_Y
+		if Vehicles.is_vehicle(String(d.get("kind", ""))):
+			position.y = maxf(position.y, float(g.world.h(position.x, position.z)) + 0.1)
+		else:
+			position.y = WATER_Y
 		return float(g.world.h(position.x, position.z))
+	if Vehicles.is_vehicle(String(d["kind"])):
+		return _drive(dt, walk, fx, fz)
 	crouching = true
 	var kind := String(d["kind"])
 	var motor := kind == "motor_boat"
@@ -1248,7 +1312,7 @@ func _ride(dt: float, walk: bool, fx: float, fz: float) -> float:
 			if float(d.get("fuel", 0.0)) <= 0.0:
 				if not _refuel(d) and _fuel_msg_t <= 0.0:
 					_fuel_msg_t = 8.0
-					g.hud.message("Мотор заглох: нет топлива. Нужно ламповое масло или скипидар — пока что на вёслах", "warn")
+					g.hud.message("Мотор заглох: нет топлива. Нужно ламповое масло, скипидар или бензин — пока что на вёслах", "warn")
 			if float(d.get("fuel", 0.0)) > 0.0:
 				motor_on = true
 				vmax = BOAT_SPEED
@@ -1325,10 +1389,301 @@ func boat_status() -> String:
 	if not riding():
 		return ""
 	var hp := float(boat.get("hp", 0.0))
-	var mx := float(Deploy.BOAT_HP.get(String(boat["kind"]), 100.0))
+	var mx := Deploy.ride_hp(String(boat["kind"]))
+	if driving():
+		return "%s %d%% · бензин %d с · %d км/ч" % [String(boat["name"]), roundi(hp / mx * 100.0), ceili(float(boat.get("fuel", 0.0))), roundi(absf(boat_speed) * 3.6)]
 	if String(boat["kind"]) == "motor_boat":
 		return "Лодка %d%% · топливо %d с%s" % [roundi(hp / mx * 100.0), ceili(float(boat.get("fuel", 0.0))), " · мотор" if motor_on else ""]
 	return "Плот %d%%" % roundi(hp / mx * 100.0)
+
+# ---------------- машины (0.28) ----------------
+## Заправка машины: канистра бензина из инвентаря водителя, иначе из кузова
+func _refuel_veh(d: Dictionary) -> bool:
+	var per := float(Vehicles.VEH[String(d["kind"])]["fuel"])
+	if count(Vehicles.FUEL_ID) > 0 and take(Vehicles.FUEL_ID, 1):
+		d["fuel"] = float(d.get("fuel", 0.0)) + per
+		game.hud.message("Бак заправлен: бензин (−1 из инвентаря)", "info")
+		game.hud.inventory_changed()
+		return true
+	if d.has("items") and Inv.remove(d["items"], Vehicles.FUEL_ID, 1) == 1:
+		d["fuel"] = float(d.get("fuel", 0.0)) + per
+		game.hud.message("Бак заправлен: бензин (−1 из %s)" % ("кузова" if String(d["kind"]) == "car" else "сумки"), "info")
+		game.hud.container_changed(d)
+		return true
+	return false
+
+## Езда: W/S — газ и задний ход, A/D — руль, пробел — тормоз. Машина катится по рельефу, на крутых склонах
+## буксует и скатывается, с гребней подлетает, об деревья, скалы и стены бьётся. Возвращает высоту земли
+func _drive(dt: float, walk: bool, fx: float, fz: float) -> float:
+	var g = game
+	var d := boat
+	var kind := String(d["kind"])
+	var v: Dictionary = Vehicles.VEH[kind]
+	crouching = false
+	var ctl := walk and not downed
+	var throttle := fz if ctl else 0.0
+	var steer_in := fx if ctl else 0.0
+	var braking := ctl and Input.is_action_pressed("jump")
+	var vmax := float(v["vmax"])
+	var base: Vector3 = d["base"]
+	var rot := float(d["rot"])
+	motor_on = false
+	if absf(throttle) > 0.05 and not braking:
+		if float(d.get("fuel", 0.0)) <= 0.0:
+			if not _refuel_veh(d) and _fuel_msg_t <= 0.0:
+				_fuel_msg_t = 6.0
+				g.hud.message("%s: бак пуст. Нужен бензин — в инвентаре или в %s. Бензин перегоняют из нефти в перегонном кубе" % [String(d["name"]), "кузове" if kind == "car" else "сумке"], "warn")
+		if float(d.get("fuel", 0.0)) > 0.0:
+			motor_on = true
+			d["fuel"] = maxf(0.0, float(d["fuel"]) - dt * (0.3 + 0.7 * absf(throttle)))
+	_fuel_msg_t -= dt
+	_crash_t -= dt
+	_deep_msg_t -= dt
+	var pitch_now := float(d.get("pitch", 0.0))
+	var air := float(base.y) > float(Vehicles.ground(g, kind, base, rot)["y"]) + 0.12
+	var hc: float = g.world.h(base.x, base.z)
+	var target := 0.0
+	if motor_on:
+		target = throttle * (vmax if throttle > 0.0 else float(v["rev"]))
+		if hc < -0.15:
+			target *= 0.4          # вброд — медленно
+		elif g.world.terrain.biome(base.x, base.z) == Terrain.B_BEACH or g.world.terrain.biome(base.x, base.z) == Terrain.B_DESERT:
+			target *= 0.9          # по песку чуть тяжелее
+	if not air:
+		var brk := float(v["brake"])
+		if braking:
+			boat_speed = move_toward(boat_speed, 0.0, brk * dt)
+		elif motor_on and (signf(target) == signf(boat_speed) or absf(boat_speed) < 0.4):
+			boat_speed = move_toward(boat_speed, target, float(v["acc"]) * dt * (1.0 if absf(target) > absf(boat_speed) else 0.5))
+		elif motor_on:
+			boat_speed = move_toward(boat_speed, 0.0, brk * 0.8 * dt)     # газ в обратную сторону — сперва тормозим
+		else:
+			boat_speed = move_toward(boat_speed, 0.0, 2.0 * dt)           # накатом
+		# склон: в гору тянет назад, под гору — разгоняет. Стоя без газа на пологом склоне машина не катится
+		var pull := 9.8 * sin(pitch_now) * 0.8
+		if motor_on or absf(boat_speed) > 1.2 or absf(pitch_now) > acos(float(v["climb"])):
+			boat_speed -= pull * dt
+		boat_speed = clampf(boat_speed, -vmax * 0.6, vmax * 1.15)
+	# руль: на месте не поворачивает, на большой скорости — плавнее
+	steer = move_toward(steer, steer_in, dt * 3.5)
+	var spd_k := clampf(absf(boat_speed) / 3.0, 0.0, 1.0) * (1.0 - 0.4 * clampf(absf(boat_speed) / vmax, 0.0, 1.0))
+	var turn := 0.0 if air else -steer * float(v["turn"]) * spd_k * dt * (1.0 if boat_speed >= 0.0 else -1.0)
+	rot += turn
+	yaw += turn
+	var fwd := Vector3(-sin(rot), 0, -cos(rot))
+	var np := base + fwd * boat_speed * dt
+	var dirs := 1.0 if boat_speed >= 0.0 else -1.0
+	# глубокая вода и отвесный склон впереди — как стена
+	var probe := np + fwd * float(v["len"]) * 1.3 * dirs
+	var wall := ""
+	if float(g.world.h(probe.x, probe.z)) < -0.9:
+		wall = "water"
+	elif absf(boat_speed) > 0.3 and not air:
+		var n: Vector3 = g.world.terrain.normal(probe.x, probe.z)
+		var up_hill := float(g.world.h(probe.x, probe.z)) > float(g.world.h(np.x, np.z)) + 0.05
+		if up_hill and n.y < float(v["climb"]) - 0.12:
+			wall = "slope"
+	if wall == "" and absf(boat_speed) > 0.05 and _veh_blocked(d, np, rot, base.y) and not _veh_blocked(d, base, rot, base.y):
+		wall = "hit"
+	if wall != "":
+		var impact := absf(boat_speed)
+		if wall == "water":
+			if _deep_msg_t <= 0.0:
+				_deep_msg_t = 4.0
+				g.hud.message("Дальше глубоко — машина не плавает", "warn")
+			impact = 0.0
+		if impact > float(v["crash"]) and _crash_t <= 0.0:
+			_crash_t = 0.6
+			g.sfx.play("thud", 1.0, 0.05)
+			g.sfx.play("hit", 0.7)
+			land_dip = maxf(land_dip, 0.12)
+			if kind == "motorbike" and impact > 10.0:
+				damage((impact - 10.0) * 6.0, Vector3.ZERO)
+			g.boat_damage(d, (impact - float(v["crash"])) * (7.0 if kind == "car" else 9.0), "Машина разбилась о препятствие")
+			if not riding():
+				return float(g.world.h(position.x, position.z))
+		elif impact > 2.0 and _crash_t <= 0.0:
+			_crash_t = 0.5
+			g.sfx.play("hit", 0.45)
+		boat_speed = -boat_speed * (0.2 if wall == "hit" else 0.0)
+		np = base
+	# высота: по колёсам; с гребня — полёт, приземление жёсткое — урон
+	var gr := Vehicles.ground(g, kind, np, rot)
+	var gy := float(gr["y"])
+	var y := float(base.y)
+	if y > gy + 0.08:
+		veh_vy -= 9.8 * 1.5 * dt
+		y += veh_vy * dt
+		if y <= gy:
+			if veh_vy < -7.5:
+				g.sfx.play("thud", 0.8, 0.05)
+				land_dip = maxf(land_dip, 0.15)
+				g.boat_damage(d, (-veh_vy - 7.5) * 10.0, "%s разбит при прыжке" % String(d["name"]))
+				if kind == "motorbike" and veh_vy < -10.0:
+					damage((-veh_vy - 10.0) * 5.0, Vector3.ZERO)
+				if not riding():
+					return gy
+			y = gy
+			veh_vy = 0.0
+	else:
+		veh_vy = clampf((gy - y) / maxf(dt, 0.001), -20.0, 9.0)
+		y = gy
+	var air_now := y > gy + 0.08
+	var pitch_t := float(gr["pitch"]) if not air_now else pitch_now - 0.25 * dt
+	pitch_now = lerpf(pitch_now, pitch_t, minf(1.0, dt * 9.0))
+	var roll := float(gr["roll"])
+	if kind == "motorbike":
+		roll += -steer * spd_k * 0.38      # мотоцикл наклоняется в поворот
+	d["pitch"] = pitch_now
+	var npos := Vector3(np.x, y, np.z)
+	Vehicles.move(d, npos, rot, pitch_now, roll)
+	Vehicles.spin_wheels(d, boat_speed * dt, -steer * 0.45)
+	if absf(boat_speed) > 5.0:
+		_veh_run_over(d, fwd * dirs)
+	var seat_v: Vector3 = v["seat"]
+	position = npos + Basis.from_euler(Vector3(pitch_now, rot, roll)) * seat_v
+	velocity = Vector3.ZERO
+	# мотор: тихий холостой ход, пока в баке есть бензин; под газом громче и выше
+	var fuel_left := float(d.get("fuel", 0.0)) > 0.0 or count(Vehicles.FUEL_ID) > 0
+	if fuel_left:
+		var pk := 0.75 if kind == "car" else 1.05
+		g.sfx.set_motor(0.16 + (0.42 if motor_on else 0.0) * maxf(absf(throttle), 0.3), pk + absf(boat_speed) / vmax * 0.85)
+	else:
+		g.sfx.set_motor(0.0, 1.0)
+	_horn_t -= dt
+	_boat_send_t -= dt
+	if _boat_send_t <= 0.0:
+		_boat_send_t = 0.1
+		g.net.send_boat(d, false)
+	if hc > -0.6:
+		last_shore = position
+	shore_d = 0.0
+	return gy
+
+## Мешает ли что-то (дерево, скала, стена, другая постройка) машине в точке p. Низкие кочки и сам рельеф не считаются
+func _veh_blocked(d: Dictionary, p: Vector3, rot: float, base_y: float) -> bool:
+	var kind := String(d["kind"])
+	var sz: Vector3 = Deploy.SIZES[kind]
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(sz.x - 0.12, maxf(0.35, sz.y - 0.7), sz.z - 0.12)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = sh
+	q.transform = Transform3D(Basis(Vector3.UP, rot), Vector3(p.x, base_y + 0.6 + sh.size.y * 0.5, p.z))
+	q.collision_mask = 1
+	var excl: Array[RID] = [get_rid()]
+	var nd = d.get("node")
+	if nd is CollisionObject3D:
+		excl.append((nd as CollisionObject3D).get_rid())
+	q.exclude = excl
+	for hit in get_world_3d().direct_space_state.intersect_shape(q, 8):
+		var c = hit.get("collider")
+		if c is Node and (c as Node).has_meta("terrain"):
+			continue
+		return true
+	return false
+
+## Свободно ли место для игрока (капсула) с ногами в точке p
+func _capsule_free(p: Vector3, skip: Dictionary) -> bool:
+	var sh := CapsuleShape3D.new()
+	sh.radius = 0.36
+	sh.height = 1.7
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = sh
+	q.transform = Transform3D(Basis.IDENTITY, p + Vector3(0, 0.95, 0))
+	q.collision_mask = 1
+	var excl: Array[RID] = [get_rid()]
+	var nd = skip.get("node")
+	if nd is CollisionObject3D:
+		excl.append((nd as CollisionObject3D).get_rid())
+	q.exclude = excl
+	for hit in get_world_3d().direct_space_state.intersect_shape(q, 4):
+		var c = hit.get("collider")
+		if c is Node and (c as Node).has_meta("terrain"):
+			continue
+		if nd != null and is_same(c, nd):
+			continue
+		return false
+	return true
+
+## Куда выйти из машины: слева, справа, сзади, спереди — где свободно; иначе — на крышу
+func _vehicle_exit(d: Dictionary) -> Vector3:
+	var base: Vector3 = d["base"]
+	var b := Basis(Vector3.UP, float(d["rot"]))
+	var sz: Vector3 = Deploy.SIZES[String(d["kind"])]
+	var side := sz.x * 0.5 + 0.6
+	var cands := [Vector3(-side, 0, 0), Vector3(side, 0, 0), Vector3(-side, 0, sz.z * 0.35), Vector3(side, 0, -sz.z * 0.35),
+		Vector3(0, 0, sz.z * 0.5 + 0.7), Vector3(0, 0, -sz.z * 0.5 - 0.7)]
+	for c in cands:
+		var q: Vector3 = base + b * (c as Vector3)
+		var hh: float = game.world.h(q.x, q.z)
+		if hh < -0.9 or absf(hh - base.y) > 1.6:
+			continue
+		var feet := Vector3(q.x, hh + 0.05, q.z)
+		if _capsule_free(feet, d):
+			return feet
+	return base + Vector3(0, sz.y + 0.1, 0)
+
+## Наезд: зверь, зомби, бандит или чужой игрок перед капотом получает удар по скорости (раз в секунду на каждого)
+func _veh_run_over(d: Dictionary, fwd: Vector3) -> void:
+	var g = game
+	var kind := String(d["kind"])
+	var v: Dictionary = Vehicles.VEH[kind]
+	var base: Vector3 = d["base"]
+	var c := base + fwd * float(v["len"]) * 1.1
+	var reach := 1.5 if kind == "car" else 0.9
+	var now := float(g.elapsed)
+	for a in g.actors + g.net.puppet_list():
+		if not is_instance_valid(a) or not a.alive or a.faction == "trader" or a.faction == "villager" or a.faction == "guard":
+			continue
+		var ap: Vector3 = a.position
+		if absf(ap.y - base.y) > 2.0 or Vector2(ap.x - c.x, ap.z - c.z).length() > reach:
+			continue
+		var id: int = a.get_instance_id()
+		if now - float(_run_cool.get(id, -10.0)) < 1.0:
+			continue
+		_run_cool[id] = now
+		g.damage_actor(a, absf(boat_speed) * (5.0 if kind == "car" else 3.0), self, fwd)
+		g.sfx.play("hit", 0.9)
+		g.fx.impact(ap + Vector3(0, 1.0, 0), Color(0.6, 0.1, 0.08), 8)
+		boat_speed *= 0.75 if kind == "car" else 0.55
+	if _run_cool.size() > 64:
+		_run_cool.clear()
+
+## Сигнал (R за рулём): слышат все рядом
+func horn() -> void:
+	if not driving() or _horn_t > 0.0:
+		return
+	_horn_t = 0.7
+	game.sfx.play("horn_bike" if String(boat["kind"]) == "motorbike" else "horn", 0.9, 0.02)
+	game.net.send_horn(position, String(boat["kind"]))
+
+## Где поставить машину: на земле перед игроком, не в воде, не на крутом склоне; нос — куда смотрит игрок
+func _vehicle_spot(kind: String, rot: float) -> Dictionary:
+	var o := eye_pos()
+	var fwd := forward()
+	var flat := Vector3(fwd.x, 0, fwd.z).normalized()
+	var sz: Vector3 = Deploy.SIZES[kind]
+	var dist := sz.x * 0.5 + 2.2
+	var c := position + flat * dist
+	var r: Dictionary = game._ray(o, o + fwd * 7.0, 1)
+	if not r.is_empty():
+		var hp3: Vector3 = r["position"]
+		var fd := Vector2(hp3.x - position.x, hp3.z - position.z).length()
+		if fd > dist and fd < 7.0:
+			c = Vector3(hp3.x, 0, hp3.z)
+	var gr := Vehicles.ground(game, kind, c, rot)
+	var pos := Vector3(c.x, float(gr["y"]), c.z)
+	if not Building.cell_at(game, pos, 0.75).is_empty():
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Машину ставят на землю, а не на пол дома"}
+	for cc in Deploy.corners(pos, kind, rot) + [Vector2(pos.x, pos.z)]:
+		if float(game.world.h((cc as Vector2).x, (cc as Vector2).y)) < -0.4:
+			return {"pos": pos, "rot": rot, "ok": false, "why": "В воде нельзя — нужна суша"}
+	if absf(float(gr["pitch"])) > 0.35 or absf(float(gr["roll"])) > 0.3:
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Слишком круто — найдите место поровнее"}
+	if _veh_blocked({"kind": kind}, pos, rot, pos.y - 0.4):
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Мешает дерево, камень или стена"}
+	var why: String = game.deploy_block_reason(pos, kind, false, rot)
+	return {"pos": pos, "rot": rot, "ok": why == "", "why": why}
 
 ## Где спустить лодку на воду: точка на воде перед игроком, достаточно глубоко под всем корпусом
 func _boat_spot(kind: String, rot: float) -> Dictionary:
@@ -1430,7 +1785,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		moving = false      # сидя не идём (встать — новое нажатие шага, см. _sit_tick)
 	# прицеливание: ПКМ с огнестрелом (не во время перезарядки, плавания и на лестнице)
 	ads = (force_ads or (active and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))) and not bool(Items.WEAPONS[weapon]["melee"]) \
-		and reloading <= 0.0 and not swimming and not climbing
+		and reloading <= 0.0 and not swimming and not climbing and not driving()
 	ads_k = move_toward(ads_k, 1.0 if ads else 0.0, dt / 0.18)
 	var sprint := walk and Input.is_action_pressed("sprint") and moving and fz > 0.0 and stamina > 1.0 and not crouching and not ads
 	var speed := 2.6 if swimming else (2.2 if crouching else (7.2 if sprint else 4.4))
@@ -1606,7 +1961,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 			g.sfx.play(_step_sound(ground), 0.6 * (0.55 if crouching else 1.0))
 
 	# камера: высота глаз + плавное догоняние (ступеньки) + проседание при приземлении + покачивание
-	eye_h = lerpf(eye_h, EYE_DOWN if downed else (EYE_SIT if seated() else (EYE_CROUCH if crouching else EYE)), minf(1.0, dt * (4.0 if downed else 10.0)))
+	eye_h = lerpf(eye_h, EYE_DOWN if downed else (EYE_SIT if seated() or driving() else (EYE_CROUCH if crouching else EYE)), minf(1.0, dt * (4.0 if downed else 10.0)))
 	cam_off = clampf(cam_off, -0.45, 0.45)
 	cam_off = move_toward(cam_off, 0.0, dt * (0.4 + absf(cam_off) * 12.0))
 	land_dip = move_toward(land_dip, 0.0, dt * (0.25 + land_dip * 4.0))
@@ -1636,7 +1991,9 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		auto_reload_t -= dt
 		if auto_reload_t < 0.0:
 			reload()
-	var trigger: bool = active and (fire_latch or (Input.is_action_pressed("fire") and (def["melee"] or weapon == "pistol")))
+	if driving():
+		fire_latch = false      # руки на руле
+	var trigger: bool = active and not driving() and (fire_latch or (Input.is_action_pressed("fire") and (def["melee"] or weapon == "pistol")))
 	if downed and def["melee"]:
 		trigger = false     # лёжа можно только стрелять
 		fire_latch = false
@@ -1947,6 +2304,8 @@ func deploy_spot(kind: String) -> Dictionary:
 	var rot := yaw + PI + place_rot
 	if Deploy.is_boat(kind):
 		return _boat_spot(kind, yaw + place_rot)
+	if Vehicles.is_vehicle(kind):
+		return _vehicle_spot(kind, yaw + place_rot)
 	var r: Dictionary = game._ray(o, o + fwd * 5.0, 1)
 	if r.is_empty():
 		return {"pos": o + fwd * 3.0, "rot": rot, "ok": false, "why": "Слишком далеко"}
@@ -1979,6 +2338,8 @@ func deploy_spot(kind: String) -> Dictionary:
 			var q := Vector3(c.x, pos.y, c.y)
 			if Building.cell_at(game, q, 0.12).is_empty() and float(game.world.h(c.x, c.y)) < pos.y - 0.3:
 				return {"pos": pos, "rot": rot, "ok": false, "why": "Край висит в воздухе"}
+	if kind == "pumpjack" and game.world.oil_near(pos, Vehicles.PUMP_R).is_empty():
+		return {"pos": pos, "rot": rot, "ok": false, "why": "Ставьте рядом с нефтяным выходом — чёрной лужей в пустыне, на пляже или равнине"}
 	var why: String = game.deploy_block_reason(pos, kind, false, rot)
 	return {"pos": pos, "rot": rot, "ok": why == "", "why": why}
 

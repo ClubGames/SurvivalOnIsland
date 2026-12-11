@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 20   # 20 — чат, быстрые фразы, команды, здоровье в состоянии игрока, жесты для зашедших позже; 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 21   # 21 — машины и мотоциклы (езда, сигнал), нефть, перегонный куб, нефтекачалка; 20 — чат, быстрые фразы, команды, здоровье в состоянии игрока, жесты для зашедших позже; 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -457,7 +457,7 @@ func tick(dt: float) -> void:
 		state_t = STATE_DT
 		var p: Player = game.player
 		var gun := not bool(Items.WEAPONS.get(p.weapon, {}).get("melee", true))
-		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0) | (8 if p.downed else 0) | (16 if p.seated() else 0)
+		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0) | (8 if p.downed else 0) | (16 if p.seated() or p.driving() else 0)
 		rpc("p_state", p.position, p.body_yaw() + PI, p.speed_now, fl, p.weapon, int(ceil(p.hp)))
 	if mode == "host":
 		var op: Array = []
@@ -1216,7 +1216,7 @@ func h_deploy(d: Dictionary) -> void:
 		Farm.unpack(dp, d.get("farm", {}))
 	if bool(d.get("lit", false)):
 		Deploy.set_lit(game, dp, true, true)
-	if Deploy.is_boat(String(d["kind"])):
+	if Deploy.is_ride(String(d["kind"])):
 		dp["hp"] = float(d.get("hp", dp["hp"]))
 		dp["fuel"] = float(d.get("fuel", 0.0))
 
@@ -1234,12 +1234,19 @@ func send_boat(d: Dictionary, reliable: bool) -> void:
 
 func _apply_boat(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> Dictionary:
 	var d := find_it(key)
-	if d.is_empty() or not Deploy.is_boat(String(d.get("kind", ""))):
+	if d.is_empty() or not Deploy.is_ride(String(d.get("kind", ""))):
 		return {}
 	# своей лодкой правлю я сам — чужие сообщения о ней не применяем
 	if game.player != null and is_same(game.player.boat, d):
 		return d
-	Deploy.move_boat(d, pos, rot)
+	if Deploy.is_vehicle(String(d["kind"])):
+		# 0.28: машина едет быстро — не прыгаем в новую точку, а плавно доезжаем (main._tick_vehicles)
+		d["net_to"] = pos
+		d["net_rot"] = rot
+		if rider == "" or (d["base"] as Vector3).distance_to(pos) > 12.0:
+			game.snap_vehicle(d, pos, rot)
+	else:
+		Deploy.move_boat(d, pos, rot)
 	d["rider"] = rider
 	d["fuel"] = fuel
 	d["hp"] = hp
@@ -1263,6 +1270,22 @@ func c_boat_u(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp
 	var d := _apply_boat(key, pos, rot, rider.left(40), fuel, hp)
 	if not d.is_empty():
 		_to_ready("h_boat_u", [key, pos, rot, rider.left(40), fuel, hp], multiplayer.get_remote_sender_id())
+
+## 0.28: сигнал машины — слышат все рядом
+func send_horn(pos: Vector3, kind: String) -> void:
+	var nm := "horn_bike" if kind == "motorbike" else "horn"
+	if mode == "host":
+		_to_ready("h_sfx", [nm, pos, 0.03, 1.0, 0.0])
+	elif mode == "client":
+		rpc_id(1, "c_horn", pos, nm)
+
+@rpc("any_peer", "call_remote", "unreliable")
+func c_horn(pos: Vector3, nm: String) -> void:
+	if mode != "host" or (nm != "horn" and nm != "horn_bike"):
+		return
+	if game.player != null:
+		game.sfx.at(nm, pos.distance_to(game.player.position), 0.03, 1.0)
+	_to_ready("h_sfx", [nm, pos, 0.03, 1.0, 0.0], multiplayer.get_remote_sender_id())
 
 ## Хозяин: по лодке гостя ударила акула — прочность считает тот, кто правит
 func send_boat_hit(d: Dictionary, amount: float, why: String) -> void:
@@ -1462,8 +1485,8 @@ func c_pickup_deploy(key: int) -> void:
 	var d := find_it(key)
 	if d.is_empty() or String(d["type"]) != "deploy":
 		return
-	if Deploy.is_boat(String(d["kind"])) and (String(d.get("rider", "")) != "" or is_same(game.player.boat, d)):
-		rpc_id(s, "h_msg", "В лодке кто-то сидит", "warn")
+	if Deploy.is_ride(String(d["kind"])) and (String(d.get("rider", "")) != "" or is_same(game.player.boat, d)):
+		rpc_id(s, "h_msg", "%s: внутри кто-то есть" % String(d["name"]), "warn")
 		return
 	if d.has("items") and not Inv.is_empty(d["items"]):
 		rpc_id(s, "h_msg", "Сначала освободите %s" % String(d["name"]).to_lower(), "warn")
@@ -1820,6 +1843,13 @@ func c_test(what: String, arg: int) -> void:
 					game.actors.erase(a)   # сразу из списка: иначе следующий тик NPC наткнётся на удалённого
 					res = true
 					break
+		"veh":
+			# 0.28: [водитель, где машина (куда доезжает), сидит ли кукла гостя]
+			var pv = puppets.get(s)
+			res = []
+			for dv in game.deploys:
+				if Deploy.is_vehicle(String(dv["kind"])):
+					res = [String(dv.get("rider", "")), dv.get("net_to", dv["base"]), pv != null and is_instance_valid(pv) and bool(pv.sitting)]
 		"burning":
 			res = false
 			for a in game.actors:

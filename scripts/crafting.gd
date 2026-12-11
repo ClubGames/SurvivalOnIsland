@@ -81,6 +81,12 @@ const RECIPES := {
 	"gears": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 40, "cost": {"metal_frag": 30, "scrap": 5}},
 	"spring": {"cat": "resources", "out": 1, "time": 10.0, "wb": 2, "bp": 50, "cost": {"metal_frag": 45}},
 	"pipe": {"cat": "resources", "out": 1, "time": 12.0, "wb": 2, "bp": 60, "cost": {"metal_frag": 55}},
+	# 0.28: транспорт и нефть. Перегонный куб — без чертежа (бензин нужен и моторке)
+	"refinery": {"cat": "deploy", "out": 1, "time": 20.0, "wb": 1, "bp": 0, "cost": {"metal_frag": 120, "stones": 150, "wood": 50}},
+	"engine": {"cat": "resources", "out": 1, "time": 30.0, "wb": 2, "bp": 100, "cost": {"metal_frag": 150, "gears": 3, "pipe": 2, "spring": 2}},
+	"pumpjack": {"cat": "deploy", "out": 1, "time": 30.0, "wb": 2, "bp": 120, "cost": {"engine": 1, "metal_frag": 200, "wood": 150, "pipe": 2}},
+	"motorbike": {"cat": "deploy", "out": 1, "time": 45.0, "wb": 2, "bp": 180, "cost": {"engine": 1, "metal_frag": 200, "pipe": 2, "cloth": 15, "rope": 2}},
+	"car": {"cat": "deploy", "out": 1, "time": 60.0, "wb": 2, "bp": 280, "cost": {"engine": 1, "metal_frag": 450, "gears": 2, "pipe": 3, "wood": 100, "cloth": 25}},
 }
 
 ## Рецепты, которые до ветки изучений были известны сразу: старым сохранениям они выдаются при загрузке
@@ -100,6 +106,7 @@ const TECH := {
 	],
 	2: [
 		["gears", 50, [], 1, 0], ["spring", 65, ["gears"], 2, 0], ["pipe", 80, ["spring"], 3, 0], ["motor_boat", 150, ["pipe"], 4, 0],
+		["engine", 100, ["pipe"], 4, 1], ["motorbike", 180, ["engine"], 5, 1], ["car", 280, ["motorbike"], 6, 1], ["pumpjack", 120, ["engine"], 5, 0],
 		["ammo_rifle", 125, [], 1, 2], ["rifle", 320, ["ammo_rifle", "spring"], 3, 2],
 		["att_laser", 90, [], 1, 4], ["att_holo", 130, ["att_laser"], 2, 4], ["att_silencer", 160, ["att_holo"], 3, 4],
 	],
