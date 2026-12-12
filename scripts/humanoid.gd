@@ -1,6 +1,9 @@
 class_name Humanoid
 extends Node3D
-## Процедурная модель человека/зомби из боксов с анимацией в коде. Лицом смотрит в +Z.
+## Процедурная модель человека/зомби с анимацией в коде. Лицом смотрит в +Z.
+## 0.29: реалистичные пропорции и детали — лицо (глаза, нос, брови, уши, губы), причёски и бороды,
+## кисти с пальцами, обувь с подошвой, одежда по ролям. Детали каждой части тела сливаются в один меш
+## (несколько поверхностей — по материалам), а одинаковая геометрия кэшируется между моделями.
 
 var body: Node3D
 var hips: Node3D
@@ -19,16 +22,184 @@ var meshes: Array[MeshInstance3D] = []
 var gesture := ""             # 0.26: эмоция поверх позы (см. Gestures)
 var gesture_t := 0.0
 var thumb: MeshInstance3D     # большой палец правой руки — виден только в жестах «класс» и «плохо»
+var hand_m: Material          # материал кистей (кожа или перчатки) — для пальца в жестах
+var look := {}                # 0.29: внешность (пол, причёска, рукава…) — для тестов и отладки
+
+var _acc := {}                # узел → детали [ключ формы, меш, Transform3D, материал], до слияния
+var _acc_order: Array = []
+static var _shapes := {}      # ключ формы → меш (масштаб «запечён» с правильными нормалями)
+static var _segs := {}        # подпись части тела → слитый ArrayMesh (без материалов)
 
 const PALETTES := {
-	"villager": {"skin": Color(0.77, 0.55, 0.36), "shirts": [Color(0.85, 0.78, 0.6), Color(0.5, 0.63, 0.72), Color(0.65, 0.77, 0.54), Color(0.85, 0.63, 0.48)], "pants": Color(0.42, 0.35, 0.25)},
-	"trader": {"skin": Color(0.69, 0.48, 0.3), "shirts": [Color(0.35, 0.49, 0.6)], "pants": Color(0.3, 0.24, 0.16)},
+	"villager": {"skin": Color(0.77, 0.55, 0.36), "shirts": [Color(0.85, 0.78, 0.6), Color(0.5, 0.63, 0.72), Color(0.65, 0.77, 0.54), Color(0.85, 0.63, 0.48), Color(0.78, 0.74, 0.7)], "pants": Color(0.42, 0.35, 0.25)},
+	"trader": {"skin": Color(0.69, 0.48, 0.3), "shirts": [Color(0.86, 0.84, 0.76), Color(0.72, 0.8, 0.86)], "pants": Color(0.3, 0.24, 0.16)},
 	"bandit": {"skin": Color(0.82, 0.63, 0.48), "shirts": [Color(0.17, 0.17, 0.17), Color(0.23, 0.2, 0.15), Color(0.25, 0.19, 0.19)], "pants": Color(0.16, 0.19, 0.23)},
-	"player": {"skin": Color(0.86, 0.66, 0.5), "shirts": [Color(0.22, 0.42, 0.62), Color(0.62, 0.36, 0.16), Color(0.3, 0.5, 0.28), Color(0.55, 0.2, 0.42)], "pants": Color(0.3, 0.3, 0.26)},
+	"player": {"skin": Color(0.86, 0.66, 0.5), "shirts": [Color(0.22, 0.42, 0.62), Color(0.62, 0.36, 0.16), Color(0.3, 0.5, 0.28), Color(0.55, 0.2, 0.42), Color(0.45, 0.45, 0.48)], "pants": Color(0.3, 0.3, 0.26)},
 	"guard": {"skin": Color(0.74, 0.52, 0.34), "shirts": [Color(0.3, 0.42, 0.24), Color(0.36, 0.44, 0.28)], "pants": Color(0.33, 0.26, 0.18)},
-	"zombie": {"skin": Color(0.44, 0.56, 0.35), "shirts": [Color(0.35, 0.32, 0.28), Color(0.29, 0.35, 0.42), Color(0.42, 0.29, 0.23), Color(0.47, 0.44, 0.38)], "pants": Color(0.23, 0.23, 0.27)},
+	"zombie": {"skin": Color(0.5, 0.58, 0.42), "shirts": [Color(0.35, 0.32, 0.28), Color(0.29, 0.35, 0.42), Color(0.42, 0.29, 0.23), Color(0.47, 0.44, 0.38)], "pants": Color(0.23, 0.23, 0.27)},
 }
+const SKINS := [Color(0.94, 0.78, 0.66), Color(0.88, 0.68, 0.53), Color(0.78, 0.57, 0.4), Color(0.64, 0.44, 0.29), Color(0.45, 0.31, 0.21)]
+const HAIRS := [Color(0.09, 0.07, 0.05), Color(0.22, 0.14, 0.08), Color(0.42, 0.28, 0.15), Color(0.72, 0.57, 0.33), Color(0.55, 0.53, 0.5), Color(0.4, 0.15, 0.07)]
+const IRIS := [Color(0.28, 0.17, 0.08), Color(0.22, 0.38, 0.58), Color(0.27, 0.42, 0.26), Color(0.12, 0.08, 0.05)]
+const FEM := {"villager": 0.45, "trader": 0.3, "bandit": 0.2, "player": 0.35, "guard": 0.15, "zombie": 0.4}
 
+# ---------------- формы и слияние ----------------
+
+static func _k(v: float) -> String:
+	return str(snappedf(v, 0.0001))
+
+## Примитив с «запечённым» масштабом: вершины растянуты, нормали пересчитаны (обратно-транспонированно)
+static func _bake(pm: PrimitiveMesh, s: Vector3) -> Mesh:
+	if s.is_equal_approx(Vector3.ONE):
+		return pm
+	var a := pm.get_mesh_arrays()
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+	var t: PackedFloat32Array = a[Mesh.ARRAY_TANGENT]
+	var inv := Vector3(1.0 / s.x, 1.0 / s.y, 1.0 / s.z)
+	var has_t := t.size() == v.size() * 4
+	for i in v.size():
+		v[i] = v[i] * s
+		var nn := n[i] * inv
+		n[i] = nn.normalized() if nn.length_squared() > 0.0 else Vector3.UP
+		if has_t:
+			var tv := (Vector3(t[i * 4], t[i * 4 + 1], t[i * 4 + 2]) * s).normalized()
+			t[i * 4] = tv.x
+			t[i * 4 + 1] = tv.y
+			t[i * 4 + 2] = tv.z
+	a[Mesh.ARRAY_VERTEX] = v
+	a[Mesh.ARRAY_NORMAL] = n
+	if has_t:
+		a[Mesh.ARRAY_TANGENT] = t
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	return am
+
+func _put(par: Node3D, key: String, mesh: Mesh, m: Material, pos: Vector3, b: Basis) -> void:
+	if not _acc.has(par):
+		_acc[par] = []
+		_acc_order.append(par)
+	(_acc[par] as Array).append([key, mesh, Transform3D(b, pos), m])
+
+## Эллипсоид (полусфера — купол вверх от основания) с полуосями r
+func _sp(par: Node3D, m: Material, pos: Vector3, r: Vector3, rot := Vector3.ZERO, hemi := false) -> void:
+	var key := "s%s,%s,%s,%d" % [_k(r.x), _k(r.y), _k(r.z), int(hemi)]
+	var mesh: Mesh = _shapes.get(key)
+	if mesh == null:
+		var sm := SphereMesh.new()
+		sm.radius = 1.0
+		sm.height = 1.0 if hemi else 2.0
+		sm.is_hemisphere = hemi
+		sm.radial_segments = 14
+		sm.rings = 10 if hemi else 7
+		mesh = _bake(sm, r)
+		_shapes[key] = mesh
+	_put(par, key, mesh, m, pos, Basis.from_euler(rot))
+
+## Цилиндр/конус вдоль Y; sz — сплющивание по Z (овальное сечение)
+func _cy(par: Node3D, m: Material, pos: Vector3, rt: float, rb: float, h: float, rot := Vector3.ZERO, sz := 1.0, seg := 12) -> void:
+	var key := "c%s,%s,%s,%s,%d" % [_k(rt), _k(rb), _k(h), _k(sz), seg]
+	var mesh: Mesh = _shapes.get(key)
+	if mesh == null:
+		var cm := CylinderMesh.new()
+		cm.top_radius = rt
+		cm.bottom_radius = rb
+		cm.height = h
+		cm.radial_segments = seg
+		cm.rings = 1
+		mesh = _bake(cm, Vector3(1, 1, sz))
+		_shapes[key] = mesh
+	_put(par, key, mesh, m, pos, Basis.from_euler(rot))
+
+func _bx(par: Node3D, m: Material, pos: Vector3, size: Vector3, rot := Vector3.ZERO) -> void:
+	var key := "b%s,%s,%s" % [_k(size.x), _k(size.y), _k(size.z)]
+	var mesh: Mesh = _shapes.get(key)
+	if mesh == null:
+		var bm := BoxMesh.new()
+		bm.size = size
+		mesh = bm
+		_shapes[key] = mesh
+	_put(par, key, mesh, m, pos, Basis.from_euler(rot))
+
+## Капсула вдоль Y (h — полная длина), scl — растяжение до поворота
+func _cap(par: Node3D, m: Material, pos: Vector3, r: float, h: float, rot := Vector3.ZERO, scl := Vector3.ONE) -> void:
+	var key := "p%s,%s,%s,%s,%s" % [_k(r), _k(h), _k(scl.x), _k(scl.y), _k(scl.z)]
+	var mesh: Mesh = _shapes.get(key)
+	if mesh == null:
+		var cm := CapsuleMesh.new()
+		cm.radius = r
+		cm.height = maxf(h, r * 2.0)
+		cm.radial_segments = 12
+		cm.rings = 4
+		mesh = _bake(cm, scl)
+		_shapes[key] = mesh
+	_put(par, key, mesh, m, pos, Basis.from_euler(rot))
+
+## Тор в плоскости XZ (воротник, манжеты, обод шлема)
+func _tor(par: Node3D, m: Material, pos: Vector3, rin: float, rout: float, rot := Vector3.ZERO, scl := Vector3.ONE) -> void:
+	var key := "t%s,%s,%s,%s,%s" % [_k(rin), _k(rout), _k(scl.x), _k(scl.y), _k(scl.z)]
+	var mesh: Mesh = _shapes.get(key)
+	if mesh == null:
+		var tm := TorusMesh.new()
+		tm.inner_radius = rin
+		tm.outer_radius = rout
+		tm.rings = 16
+		tm.ring_segments = 6
+		mesh = _bake(tm, scl)
+		_shapes[key] = mesh
+	_put(par, key, mesh, m, pos, Basis.from_euler(rot))
+
+## Треугольная призма (плавники, уши, зубы): треугольник в XY, вершина смещена l2r, толщина по Z
+func _pr(par: Node3D, m: Material, pos: Vector3, size: Vector3, l2r: float, b: Basis) -> void:
+	var key := "r%s,%s,%s,%s" % [_k(size.x), _k(size.y), _k(size.z), _k(l2r)]
+	var mesh: Mesh = _shapes.get(key)
+	if mesh == null:
+		var pm := PrismMesh.new()
+		pm.size = size
+		pm.left_to_right = l2r
+		mesh = pm
+		_shapes[key] = mesh
+	_put(par, key, mesh, m, pos, b)
+
+## Слить накопленные детали: на каждый узел один MeshInstance3D, поверхности — по материалам
+func _flush() -> void:
+	if _segs.size() > 800:
+		_segs.clear()
+	for par in _acc_order:
+		var parts: Array = _acc[par]
+		var mats: Array = []
+		var slots := PackedInt32Array()
+		var sig := PackedStringArray()
+		for p in parts:
+			var si := mats.find(p[3])
+			if si < 0:
+				si = mats.size()
+				mats.append(p[3])
+			slots.append(si)
+			var xf: Transform3D = p[2]
+			sig.append("%d:%s:%s" % [si, p[0], str(xf)])
+		var key := ";".join(sig)
+		var mesh: ArrayMesh = _segs.get(key)
+		if mesh == null:
+			mesh = ArrayMesh.new()
+			for si in mats.size():
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				for i in parts.size():
+					if slots[i] == si:
+						st.append_from(parts[i][1], 0, parts[i][2])
+				st.commit(mesh)
+			_segs[key] = mesh
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		for si in mats.size():
+			mi.set_surface_override_material(si, mats[si])
+		(par as Node3D).add_child(mi)
+		meshes.append(mi)
+	_acc.clear()
+	_acc_order.clear()
+
+# отдельные детали (колчан, палец в жестах; ими же пользуются старые модели)
 func _box(size: Vector3, m: Material, pos: Vector3, parent: Node3D) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -55,73 +226,412 @@ func _cyl(rt: float, rb: float, h: float, m: Material, pos: Vector3, parent: Nod
 	meshes.append(mi)
 	return mi
 
+static func _cloth(c: Color) -> Material:
+	return Tex.mat("cloth", c, false, 1.0)
+
+static func _leather(c: Color) -> Material:
+	return Tex.mat("leather", c, false, 1.0, {"roughness": 0.72})
+
+static func _pick(a: Array):
+	return a[randi() % a.size()]
+
+# ---------------- внешность ----------------
+
 func build(kind: String, weapon_id: String = "") -> Humanoid:
+	if not PALETTES.has(kind):
+		kind = "villager"
 	var pal: Dictionary = PALETTES[kind]
-	var skin_m := Tex.color_mat(pal["skin"])
-	var shirts: Array = pal["shirts"]
-	var shirt_m := Tex.mat("cloth", shirts[randi() % shirts.size()], false, 1.0)
-	var pants_m := Tex.mat("cloth", pal["pants"], false, 1.0)
-	body = Node3D.new(); add_child(body)
-	hips = Node3D.new(); hips.position.y = 0.95; body.add_child(hips)
-	_box(Vector3(0.5, 0.66, 0.28), shirt_m, Vector3(0, 0.33, 0), hips)
-	head_pivot = Node3D.new(); head_pivot.position.y = 0.7; hips.add_child(head_pivot)
-	_box(Vector3(0.32, 0.34, 0.32), skin_m, Vector3(0, 0.17, 0), head_pivot)
-	var face := MeshInstance3D.new()
-	var q := QuadMesh.new(); q.size = Vector2(0.32, 0.34)
-	face.mesh = q
-	var fm := StandardMaterial3D.new()
-	fm.albedo_texture = Tex.face(kind)
-	fm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	fm.roughness = 0.9
-	face.material_override = fm
-	face.position = Vector3(0, 0.17, 0.162)
-	head_pivot.add_child(face)
-	meshes.append(face)
-
-	arm_l = _make_arm(1.0, shirt_m, skin_m)
-	arm_r = _make_arm(-1.0, shirt_m, skin_m)
-	leg_l = _make_leg(1.0, pants_m)
-	leg_r = _make_leg(-1.0, pants_m)
-
+	var zomb := kind == "zombie"
+	var fem := randf() < float(FEM.get(kind, 0.4))
+	var skin_c: Color = (pal["skin"] as Color) * (0.9 + 0.06 * float(randi() % 4)) if zomb else _pick(SKINS)
+	skin_c.a = 1.0
+	var hair_c: Color = _pick(HAIRS)
+	if zomb:
+		hair_c = hair_c.lerp(Color(0.3, 0.3, 0.28), 0.5)
+	var top_c: Color = _pick(pal["shirts"])
+	var L := {
+		"kind": kind, "fem": fem, "zombie": zomb,
+		"sx": 0.205 if fem else 0.225,
+		"skin": Tex.color_mat(skin_c, {"roughness": 0.62}),
+		"hair": Tex.color_mat(hair_c, {"roughness": 0.85}),
+		"top": _cloth(top_c), "sleeve_l": null, "sleeve_r": null,
+		"pants": _cloth(pal["pants"]), "pants_shin_l": null, "pants_shin_r": null,
+		"boot": _leather(Color(0.36, 0.25, 0.17)), "boot_l": null, "boot_r": null,
+		"sole": Tex.color_mat(Color(0.1, 0.09, 0.08), {"roughness": 0.85}),
+		"belt": _leather(Color(0.3, 0.2, 0.12)),
+		"metal": Tex.color_mat(Color(0.62, 0.6, 0.55), {"roughness": 0.4, "metallic": 0.5}),
+		"sleeves": "long", "hairstyle": "short", "beard": false, "tall_boots": false,
+		"cargo": false, "buttons": true, "belt_on": true,
+	}
+	L["hands"] = L["skin"]
+	if fem:
+		L["hairstyle"] = _pick(["long", "long", "bun", "short"])
+	else:
+		L["hairstyle"] = _pick(["short", "short", "buzz", "bald"]) if kind != "player" else _pick(["short", "buzz"])
+		L["beard"] = randi() % 3 == 0 and kind != "player" and not zomb
 	match kind:
 		"villager":
-			if randf() < 0.7:
-				var hat := Tex.mat("thatch", Color(1, 0.95, 0.8), false, 1.0)
-				_cyl(0.34, 0.36, 0.03, hat, Vector3(0, 0.35, 0), head_pivot, 12)
-				_cyl(0.0, 0.2, 0.18, hat, Vector3(0, 0.44, 0), head_pivot, 10)
-			else:
-				_box(Vector3(0.34, 0.08, 0.34), Tex.color_mat(Color(0.16, 0.1, 0.06)), Vector3(0, 0.36, 0), head_pivot)
-		"guard":
-			# кожаный шлем, наплечный ремень и жилет
-			var leather := Tex.mat("leather", Color.WHITE, false, 1.0, {"roughness": 0.75})
-			_cyl(0.19, 0.2, 0.14, leather, Vector3(0, 0.34, 0), head_pivot, 10)
-			_box(Vector3(0.36, 0.04, 0.36), leather, Vector3(0, 0.29, 0), head_pivot)
-			_box(Vector3(0.52, 0.42, 0.3), leather, Vector3(0, 0.4, 0), hips)
-			_box(Vector3(0.54, 0.08, 0.32), Tex.color_mat(Color(0.2, 0.14, 0.08)), Vector3(0, 0.05, 0), hips)
+			L["sleeves"] = _pick(["short", "long", "rolled"])
+			L["boot"] = _leather(_pick([Color(0.36, 0.25, 0.17), Color(0.25, 0.18, 0.12)]))
 		"trader":
-			var hat_m := Tex.mat("leather", Color(0.98, 1.0, 0.95), false, 1.0, {"roughness": 0.8})
-			_cyl(0.32, 0.32, 0.03, hat_m, Vector3(0, 0.35, 0), head_pivot, 14)
-			_cyl(0.19, 0.2, 0.18, hat_m, Vector3(0, 0.44, 0), head_pivot, 14)
-			_box(Vector3(0.42, 0.5, 0.22), Tex.mat("canvas", Color(0.6, 0.45, 0.25), false, 1.0), Vector3(0, 0.35, -0.25), hips)
-			_box(Vector3(0.52, 0.06, 0.3), Tex.color_mat(Color(0.54, 0.42, 0.23)), Vector3(0, 0.05, 0), hips)
+			L["sleeves"] = "rolled"
 		"bandit":
-			var red := Tex.mat("cloth", Color(0.56, 0.1, 0.1), false, 1.0)
-			_box(Vector3(0.35, 0.1, 0.35), red, Vector3(0, 0.33, 0), head_pivot)
-			_box(Vector3(0.12, 0.08, 0.2), red, Vector3(0, 0.3, -0.22), head_pivot)
-			_box(Vector3(0.54, 0.08, 0.32), Tex.color_mat(Color(0.23, 0.16, 0.1)), Vector3(0, 0.05, 0), hips)
-			var strap := _box(Vector3(0.08, 0.75, 0.31), Tex.color_mat(Color(0.29, 0.23, 0.16)), Vector3(0, 0.33, 0), hips)
-			strap.rotation.z = 0.7
+			L["top"] = _leather(top_c.lightened(0.15))
+			L["hands"] = _leather(Color(0.14, 0.12, 0.1))
+			L["boot"] = _leather(Color(0.14, 0.12, 0.1))
+			L["buttons"] = false
+		"guard":
+			L["tall_boots"] = true
+			L["boot"] = _leather(Color(0.25, 0.17, 0.1))
 		"player":
-			# рюкзак и кепка — так выглядят другие игроки в сетевой игре
-			_box(Vector3(0.4, 0.46, 0.2), Tex.mat("canvas", Color(0.36, 0.33, 0.22), false, 1.0), Vector3(0, 0.34, -0.24), hips)
-			_box(Vector3(0.34, 0.08, 0.34), Tex.color_mat(Color(0.18, 0.2, 0.22)), Vector3(0, 0.36, 0), head_pivot)
-			_box(Vector3(0.3, 0.03, 0.14), Tex.color_mat(Color(0.18, 0.2, 0.22)), Vector3(0, 0.33, 0.22), head_pivot)
+			L["cargo"] = true
+			L["buttons"] = false
+			L["boot"] = _leather(Color(0.22, 0.22, 0.22))
 		"zombie":
-			_box(Vector3(0.2, 0.15, 0.02), skin_m, Vector3(0.1, 0.2, 0.145), hips)
-			_box(Vector3(0.12, 0.2, 0.02), Tex.color_mat(Color(0.35, 0.1, 0.1)), Vector3(-0.12, 0.45, 0.145), hips)
+			L["sleeves"] = "short"
+			L["sleeve_l"] = L["skin"]     # один рукав оторван
+			L["hairstyle"] = _pick(["buzz", "bald", "long" if fem else "patchy", "patchy"])
+			if randi() % 2 == 0:
+				L["pants_shin_r"] = L["skin"]     # штанина разорвана
+			if randi() % 2 == 0:
+				L["boot_l"] = L["skin"]           # потерял ботинок
+			L["belt_on"] = randi() % 2 == 0
+	for k in ["sleeve_l", "sleeve_r"]:
+		if L[k] == null:
+			L[k] = L["top"]
+	for k in ["pants_shin_l", "pants_shin_r"]:
+		if L[k] == null:
+			L[k] = L["pants"]
+	for k in ["boot_l", "boot_r"]:
+		if L[k] == null:
+			L[k] = L["boot"]
+	look = {"kind": kind, "fem": fem, "hairstyle": L["hairstyle"], "beard": L["beard"], "sleeves": L["sleeves"]}
+	hand_m = L["hands"]
 
+	body = Node3D.new(); add_child(body)
+	# телосложение: рост и ширина немного разные у каждого
+	var wk := (0.94 + 0.03 * float(randi() % 3)) if fem else (0.97 + 0.04 * float(randi() % 3))
+	var hk := (0.95 + 0.02 * float(randi() % 3)) if fem else (0.98 + 0.02 * float(randi() % 4))
+	body.scale = Vector3(wk, hk, wk)
+	hips = Node3D.new(); hips.position.y = HIP_Y; body.add_child(hips)
+	head_pivot = Node3D.new(); head_pivot.position.y = 0.7; hips.add_child(head_pivot)
+	_torso(L)
+	_head(L)
+	arm_l = _make_arm(1.0, L)
+	arm_r = _make_arm(-1.0, L)
+	leg_l = _make_leg(1.0, L)
+	leg_r = _make_leg(-1.0, L)
+	_outfit(L)
+	_flush()
 	set_weapon(weapon_id)
 	return self
+
+## Туловище: таз, талия, грудная клетка, плечевой пояс, шея, воротник, ремень, пуговицы
+func _torso(L: Dictionary) -> void:
+	var h := hips
+	var fem: bool = L["fem"]
+	var top: Material = L["top"]
+	var sx: float = L["sx"]
+	_sp(h, L["pants"], Vector3(0, 0.03, -0.005), Vector3(0.172 if fem else 0.163, 0.13, 0.12))
+	_cy(h, top, Vector3(0, 0.215, 0), 0.134 if fem else 0.152, 0.158 if fem else 0.162, 0.27, Vector3.ZERO, 0.72)
+	_sp(h, top, Vector3(0, 0.425, 0), Vector3(0.163, 0.158, 0.108) if fem else Vector3(0.178, 0.17, 0.115))
+	if fem:
+		for s in [-1.0, 1.0]:
+			_sp(h, top, Vector3(s * 0.06, 0.4, 0.072), Vector3(0.055, 0.05, 0.045))
+	# плечи — от сустава до сустава, лопатки и трапеция к шее
+	_cap(h, top, Vector3(0, 0.55, -0.008), 0.064, sx * 2.0 + 0.06, Vector3(0, 0, PI / 2.0), Vector3(1, 1, 1.32))
+	_cy(h, top, Vector3(0, 0.6, -0.01), 0.056, 0.12, 0.08, Vector3.ZERO, 0.74)
+	_cy(h, L["skin"], Vector3(0, 0.68, 0.0), 0.046, 0.052, 0.14)
+	if L["kind"] != "player":
+		_tor(h, top, Vector3(0, 0.628, 0.006), 0.046, 0.068, Vector3(0.22, 0, 0), Vector3(1, 1, 1.12))
+	if L["belt_on"]:
+		_cy(h, L["belt"], Vector3(0, 0.085, 0), 0.168, 0.168, 0.05, Vector3.ZERO, 0.74)
+		_bx(h, L["metal"], Vector3(0, 0.085, 0.127), Vector3(0.05, 0.036, 0.012))
+	if L["buttons"]:
+		for y in [0.17, 0.26, 0.35, 0.44]:
+			_cy(h, L["metal"], Vector3(0, y, _front_z(y, fem) + 0.002), 0.008, 0.008, 0.006, Vector3(PI / 2.0, 0, 0), 1.0, 6)
+
+## Передняя поверхность туловища на высоте y (для пуговиц, ремней, лямок)
+static func _front_z(y: float, fem: bool) -> float:
+	var ab := 0.0
+	if y >= 0.08 and y <= 0.35:
+		ab = lerpf(0.158 if fem else 0.162, 0.134 if fem else 0.152, (y - 0.08) / 0.27) * 0.72
+	var cy := (y - 0.425) / (0.158 if fem else 0.17)
+	var ch := 0.0
+	if absf(cy) < 1.0:
+		ch = (0.108 if fem else 0.115) * sqrt(1.0 - cy * cy)
+	return maxf(ab, ch)
+
+## Голова: шея, череп, челюсть, нос, глаза с радужкой, брови, уши, губы, причёска и борода
+func _head(L: Dictionary) -> void:
+	var hp := head_pivot
+	var sk: Material = L["skin"]
+	var fem: bool = L["fem"]
+	var zomb: bool = L["zombie"]
+	var hair: Material = L["hair"]
+	var sw := 0.092 if fem else 0.098
+	_cy(hp, sk, Vector3(0, 0.005, 0.004), 0.045, 0.05, 0.12)
+	_sp(hp, sk, Vector3(0, 0.138, -0.008), Vector3(sw, 0.113, 0.108))
+	_sp(hp, sk, Vector3(0, 0.078, 0.022), Vector3(0.068, 0.055, 0.074) if fem else Vector3(0.078, 0.062, 0.08))
+	_sp(hp, sk, Vector3(0, 0.062, 0.07), Vector3(0.026, 0.022, 0.022) if fem else Vector3(0.03, 0.025, 0.024))
+	# нос: спинка и кончик
+	_cap(hp, sk, Vector3(0, 0.128, 0.102), 0.011, 0.046, Vector3(-0.32, 0, 0))
+	_sp(hp, sk, Vector3(0, 0.109, 0.11), Vector3(0.016, 0.014, 0.016))
+	var white := Tex.color_mat(Color(0.93, 0.92, 0.88) if not zomb else Color(0.85, 0.8, 0.45), {"roughness": 0.3})
+	var iris: Material
+	if zomb:
+		iris = Tex.color_mat(Color(0.95, 0.85, 0.2), {"emission": Color(0.7, 0.55, 0.05), "emission_energy": 0.8})
+	else:
+		iris = Tex.color_mat(_pick(IRIS), {"roughness": 0.25})
+	for s in [-1.0, 1.0]:
+		_sp(hp, white, Vector3(s * 0.036, 0.148, 0.086), Vector3(0.015, 0.014, 0.014))
+		_sp(hp, iris, Vector3(s * 0.036, 0.148, 0.097), Vector3(0.0085, 0.0085, 0.005))
+		# верхнее веко даёт тень над глазом
+		_sp(hp, sk, Vector3(s * 0.036, 0.157, 0.088), Vector3(0.018, 0.007, 0.014), Vector3(0.25, 0, 0))
+		if not zomb:
+			_bx(hp, hair, Vector3(s * 0.037, 0.169, 0.093), Vector3(0.04, 0.009 if fem else 0.011, 0.014), Vector3(0, 0, -s * 0.12))
+		_sp(hp, sk, Vector3(s * 0.096, 0.136, -0.006), Vector3(0.013, 0.027, 0.02))
+	var lip := Tex.color_mat((sk as StandardMaterial3D).albedo_color.lerp(Color(0.6, 0.25, 0.22), 0.45 if fem else 0.3), {"roughness": 0.5})
+	if zomb:
+		# рот приоткрыт: тёмная щель и зубы
+		_bx(hp, Tex.color_mat(Color(0.15, 0.04, 0.04)), Vector3(0, 0.087, 0.098), Vector3(0.04, 0.018, 0.012))
+		_bx(hp, Tex.color_mat(Color(0.82, 0.78, 0.6)), Vector3(0, 0.093, 0.1), Vector3(0.034, 0.006, 0.008))
+	else:
+		_bx(hp, lip, Vector3(0, 0.088, 0.101), Vector3(0.036, 0.009, 0.01))
+	match String(L["hairstyle"]):
+		"short", "long", "bun":
+			_sp(hp, hair, Vector3(0, 0.17, -0.012), Vector3(sw + 0.009, 0.092, 0.118), Vector3.ZERO, true)
+			_sp(hp, hair, Vector3(0, 0.15, -0.03), Vector3(sw + 0.003, 0.1, 0.098))
+			if L["hairstyle"] == "long":
+				_sp(hp, hair, Vector3(0, 0.06, -0.06), Vector3(0.098, 0.15, 0.058))
+				for s in [-1.0, 1.0]:
+					_sp(hp, hair, Vector3(s * 0.08, 0.08, -0.025), Vector3(0.025, 0.11, 0.045))
+			elif L["hairstyle"] == "bun":
+				_sp(hp, hair, Vector3(0, 0.21, -0.11), Vector3(0.045, 0.042, 0.042))
+		"buzz":
+			_sp(hp, hair, Vector3(0, 0.175, -0.01), Vector3(sw + 0.004, 0.083, 0.112), Vector3.ZERO, true)
+			_sp(hp, hair, Vector3(0, 0.15, -0.03), Vector3(sw + 0.001, 0.095, 0.094))
+		"patchy":
+			# клочья волос на облезлой голове
+			_sp(hp, hair, Vector3(0.03, 0.19, -0.03), Vector3(0.07, 0.065, 0.09), Vector3(0, 0, -0.3), true)
+			_sp(hp, hair, Vector3(-0.05, 0.13, -0.06), Vector3(0.05, 0.07, 0.06))
+		"bald":
+			_sp(hp, hair, Vector3(0, 0.13, -0.04), Vector3(sw + 0.002, 0.06, 0.088))
+	if L["beard"]:
+		_sp(hp, hair, Vector3(0, 0.071, 0.026), Vector3(0.082, 0.055, 0.08))
+		_bx(hp, hair, Vector3(0, 0.097, 0.104), Vector3(0.046, 0.011, 0.012))
+		for s in [-1.0, 1.0]:
+			_sp(hp, hair, Vector3(s * 0.082, 0.115, 0.005), Vector3(0.016, 0.045, 0.035))
+
+## Рука от плеча: дельта, плечо, локоть, предплечье, манжета, кисть с четырьмя пальцами и большим
+func _make_arm(side: float, L: Dictionary) -> Node3D:
+	var p := Node3D.new()
+	p.position = Vector3(side * float(L["sx"]), 0.62, 0)
+	hips.add_child(p)
+	var fem: bool = L["fem"]
+	var k := 0.88 if fem else 1.0
+	var sleeve: Material = L["sleeve_l"] if side > 0.0 else L["sleeve_r"]
+	var sk: Material = L["skin"]
+	var sl: String = L["sleeves"]
+	if sleeve == sk:
+		sl = "none"
+	var upper_m: Material = sk if sl == "none" else sleeve
+	var fore_m: Material = sleeve if sl == "long" else sk
+	_sp(p, upper_m, Vector3(side * 0.008, -0.03, 0), Vector3(0.066, 0.075, 0.068) * k)
+	_cy(p, upper_m, Vector3(0, -0.17, 0), 0.054 * k, 0.045 * k, 0.3)
+	_sp(p, fore_m, Vector3(0, -0.315, -0.004), Vector3(0.045, 0.045, 0.045) * k)
+	_sp(p, fore_m, Vector3(0, -0.385, 0.004), Vector3(0.047, 0.085, 0.045) * k)
+	_cy(p, fore_m, Vector3(0, -0.45, 0), 0.043 * k, 0.032 * k, 0.24)
+	match sl:
+		"long":
+			_tor(p, sleeve, Vector3(0, -0.548, 0), 0.028 * k, 0.045 * k)
+		"short":
+			_tor(p, sleeve, Vector3(0, -0.245, 0), 0.04 * k, 0.059 * k)
+		"rolled":
+			# закатанный рукав чуть ниже локтя
+			_cy(p, sleeve, Vector3(0, -0.29, 0), 0.05 * k, 0.05 * k, 0.07)
+			_tor(p, sleeve, Vector3(0, -0.33, 0), 0.036 * k, 0.056 * k)
+	var hm: Material = L["hands"]
+	_sp(p, hm, Vector3(0, -0.574, 0), Vector3(0.028, 0.024, 0.033) * k)
+	_sp(p, hm, Vector3(-side * 0.003, -0.613, 0.002), Vector3(0.021, 0.041, 0.04) * k)
+	var lens := [0.05, 0.06, 0.058, 0.046]
+	for i in 4:
+		var ln: float = lens[i] * k
+		_cap(p, hm, Vector3(-side * 0.008, -0.648 - ln * 0.35, (-0.027 + float(i) * 0.018) * k), 0.0105 * k, ln, Vector3(0, 0, -side * 0.28))
+	_cap(p, hm, Vector3(-side * 0.012, -0.6, 0.036 * k), 0.012 * k, 0.05 * k, Vector3(-0.6, 0, -side * 0.3))
+	return p
+
+## Нога от бедра: ягодица, бедро, колено (шарнир), икра, голень, ботинок с подошвой
+func _make_leg(side: float, L: Dictionary) -> Node3D:
+	var p := Node3D.new()
+	p.position = Vector3(side * 0.1, HIP_Y, 0)
+	body.add_child(p)
+	var pm: Material = L["pants"]
+	var fem: bool = L["fem"]
+	var k := 0.93 if fem else 1.0
+	_sp(p, pm, Vector3(side * 0.012, -0.04, -0.012), Vector3(0.1, 0.1, 0.104) * k)
+	_cy(p, pm, Vector3(0, -0.245, 0.004), 0.088 * k, 0.06 * k, 0.42)
+	if L["cargo"]:
+		_bx(p, pm, Vector3(side * 0.077, -0.26, 0.004), Vector3(0.022, 0.11, 0.1))
+		_bx(p, pm, Vector3(side * 0.088, -0.21, 0.004), Vector3(0.006, 0.02, 0.104))
+	var kn := Node3D.new()
+	kn.name = "Knee"
+	kn.position = Vector3(0, -0.46, 0)
+	p.add_child(kn)
+	if side > 0.0:
+		knee_l = kn
+	else:
+		knee_r = kn
+	var shin: Material = L["pants_shin_l"] if side > 0.0 else L["pants_shin_r"]
+	_sp(kn, pm, Vector3.ZERO, Vector3(0.06, 0.062, 0.064) * k)
+	_sp(kn, shin, Vector3(0, -0.12, -0.014), Vector3(0.056, 0.11, 0.058) * k)
+	_cy(kn, shin, Vector3(0, -0.2, 0), 0.058 * k, 0.044 * k, 0.34)
+	if shin != pm:
+		# рваный край штанины
+		_cy(kn, pm, Vector3(0, -0.06, 0), 0.064 * k, 0.062 * k, 0.07)
+	var bt: Material = L["boot_l"] if side > 0.0 else L["boot_r"]
+	if bt == L["skin"]:
+		# босая ступня
+		_sp(kn, bt, Vector3(0, -0.452, 0.04), Vector3(0.042, 0.032, 0.105))
+		_sp(kn, bt, Vector3(0, -0.44, -0.015), Vector3(0.038, 0.045, 0.05))
+		return p
+	if L["tall_boots"]:
+		_cy(kn, bt, Vector3(0, -0.3, 0), 0.06, 0.054, 0.28)
+		_tor(kn, bt, Vector3(0, -0.165, 0), 0.05, 0.066)
+	else:
+		_cy(kn, bt, Vector3(0, -0.37, 0), 0.052, 0.054, 0.13)
+	_sp(kn, bt, Vector3(0, -0.443, 0.046), Vector3(0.05, 0.041, 0.116))
+	_sp(kn, bt, Vector3(0, -0.428, -0.012), Vector3(0.05, 0.05, 0.058))
+	_bx(kn, L["sole"], Vector3(0, -0.478, 0.042), Vector3(0.104, 0.024, 0.252))
+	# шнуровка
+	for i in 3:
+		_bx(kn, L["sole"], Vector3(0, -0.405 - float(i) * 0.012, 0.045 + float(i) * 0.022), Vector3(0.05, 0.006, 0.008), Vector3(-0.5, 0, 0))
+	return p
+
+## Одежда и снаряжение по ролям
+func _outfit(L: Dictionary) -> void:
+	var h := hips
+	var hp := head_pivot
+	var fem: bool = L["fem"]
+	var sw := 0.092 if fem else 0.098
+	match String(L["kind"]):
+		"villager":
+			var r := randi() % 4
+			if r <= 1 and not fem:
+				# соломенная шляпа
+				var straw := Tex.mat("thatch", Color(1, 0.95, 0.8), false, 1.0)
+				_cy(hp, straw, Vector3(0, 0.215, -0.01), 0.2, 0.205, 0.012, Vector3.ZERO, 1.0, 16)
+				_cy(hp, straw, Vector3(0, 0.272, -0.012), 0.088, 0.106, 0.1, Vector3.ZERO, 1.0, 14)
+				_cy(hp, _cloth(Color(0.45, 0.2, 0.12)), Vector3(0, 0.232, -0.012), 0.107, 0.107, 0.022, Vector3.ZERO, 1.0, 14)
+			elif r <= 1:
+				# косынка
+				var sc := _cloth(_pick([Color(0.75, 0.25, 0.2), Color(0.85, 0.8, 0.65), Color(0.35, 0.45, 0.65)]))
+				_sp(hp, sc, Vector3(0, 0.16, -0.014), Vector3(sw + 0.014, 0.1, 0.122), Vector3.ZERO, true)
+				_sp(hp, sc, Vector3(0, 0.15, -0.12), Vector3(0.03, 0.025, 0.02))
+				_bx(hp, sc, Vector3(0, 0.12, -0.13), Vector3(0.05, 0.06, 0.008), Vector3(0.3, 0, 0))
+			if randi() % 3 == 0:
+				# фартук
+				var ap := _cloth(Color(0.82, 0.78, 0.68))
+				_bx(h, ap, Vector3(0, -0.02, 0.124), Vector3(0.26, 0.3, 0.012), Vector3(-0.08, 0, 0))
+				_bx(h, ap, Vector3(0, 0.3, 0.117), Vector3(0.18, 0.28, 0.012), Vector3(0.04, 0, 0))
+			elif randi() % 2 == 0 and not fem:
+				# подтяжки
+				var su := _leather(Color(0.3, 0.2, 0.12))
+				for s in [-1.0, 1.0]:
+					_bx(h, su, Vector3(s * 0.075, 0.32, _front_z(0.32, fem) + 0.006), Vector3(0.024, 0.46, 0.01), Vector3(-0.06, 0, 0))
+					_bx(h, su, Vector3(s * 0.075, 0.33, -0.118), Vector3(0.024, 0.44, 0.01))
+		"trader":
+			# жилет, широкополая шляпа, сумка через плечо и большой рюкзак со скаткой
+			var vest := _leather(Color(0.48, 0.33, 0.18))
+			_sp(h, vest, Vector3(0, 0.425, -0.004), Vector3(0.186, 0.176, 0.12))
+			_cy(h, vest, Vector3(0, 0.24, 0), 0.158, 0.166, 0.24, Vector3.ZERO, 0.73)
+			for y in [0.2, 0.28, 0.36]:
+				_sp(h, L["metal"], Vector3(0.02, y, _front_z(y, fem) + 0.012), Vector3(0.008, 0.008, 0.006))
+			var hat := _leather(Color(0.62, 0.52, 0.36))
+			_cy(hp, hat, Vector3(0, 0.218, -0.01), 0.17, 0.172, 0.012, Vector3(-0.06, 0, 0), 1.0, 16)
+			_cy(hp, hat, Vector3(0, 0.275, -0.012), 0.082, 0.1, 0.11, Vector3.ZERO, 1.0, 14)
+			_cy(hp, _leather(Color(0.2, 0.14, 0.08)), Vector3(0, 0.236, -0.012), 0.101, 0.101, 0.022, Vector3.ZERO, 1.0, 14)
+			var canvas := Tex.mat("canvas", Color(0.6, 0.45, 0.25), false, 1.0)
+			_bx(h, canvas, Vector3(0, 0.33, -0.21), Vector3(0.3, 0.38, 0.16))
+			_bx(h, canvas, Vector3(0, 0.2, -0.3), Vector3(0.22, 0.14, 0.04))
+			_cy(h, _cloth(Color(0.35, 0.4, 0.3)), Vector3(0, 0.56, -0.21), 0.06, 0.06, 0.36, Vector3(0, 0, PI / 2.0))
+			var strap := _leather(Color(0.35, 0.24, 0.13))
+			for s in [-1.0, 1.0]:
+				_bx(h, strap, Vector3(s * 0.09, 0.42, _front_z(0.42, fem) + 0.008), Vector3(0.035, 0.3, 0.012), Vector3(-0.12, 0, 0))
+			_bx(h, strap, Vector3(-0.17, 0.03, 0.02), Vector3(0.06, 0.13, 0.13))
+		"bandit":
+			var red := _cloth(Color(0.56, 0.1, 0.1))
+			# бандана на голове и платок на лице
+			_sp(hp, red, Vector3(0, 0.168, -0.012), Vector3(sw + 0.012, 0.096, 0.121), Vector3.ZERO, true)
+			_sp(hp, red, Vector3(0, 0.19, -0.122), Vector3(0.028, 0.024, 0.02))
+			_bx(hp, red, Vector3(0.012, 0.15, -0.135), Vector3(0.03, 0.07, 0.006), Vector3(0.25, 0, 0.2))
+			_cy(hp, red, Vector3(0, 0.088, 0.018), 0.093, 0.083, 0.075, Vector3.ZERO, 1.1, 14)
+			_bx(hp, red, Vector3(0, 0.04, 0.083), Vector3(0.09, 0.05, 0.02), Vector3(0.35, 0, 0))
+			# патронташ через грудь, кобура на бедре, наколенники
+			var lb := _leather(Color(0.29, 0.21, 0.13))
+			_bx(h, lb, Vector3(0, 0.33, _front_z(0.33, fem) + 0.012), Vector3(0.05, 0.6, 0.02), Vector3(0, 0, 0.72))
+			_bx(h, lb, Vector3(0, 0.33, -0.125), Vector3(0.05, 0.6, 0.02), Vector3(0, 0, -0.72))
+			var brass := Tex.color_mat(Color(0.72, 0.56, 0.26), {"roughness": 0.4, "metallic": 0.4})
+			for i in 5:
+				var t := (float(i) - 2.0) * 0.07
+				var y := 0.33 + t * 1.2
+				_bx(h, brass, Vector3(-t * 0.9, y, _front_z(y, fem) + 0.026), Vector3(0.016, 0.04, 0.016), Vector3(0, 0, 0.72))
+			_bx(leg_r, lb, Vector3(-0.09, -0.18, 0.0), Vector3(0.03, 0.16, 0.08))
+			for kn in [knee_l, knee_r]:
+				_sp(kn, lb, Vector3(0, 0, 0.045), Vector3(0.058, 0.064, 0.03))
+		"guard":
+			# кожаная кираса с пластинами, наплечники, наручи, шлем с наносником
+			var lea := _leather(Color(0.62, 0.45, 0.28))
+			var dark := _leather(Color(0.3, 0.2, 0.12))
+			_sp(h, lea, Vector3(0, 0.43, 0), Vector3(0.19, 0.178, 0.128))
+			for i in 3:
+				_cy(h, lea if i % 2 == 0 else dark, Vector3(0, 0.15 + float(i) * 0.065, 0), 0.165 - float(i) * 0.004, 0.17 - float(i) * 0.004, 0.06, Vector3.ZERO, 0.75)
+			for a in [arm_l, arm_r]:
+				var s := 1.0 if a == arm_l else -1.0
+				_sp(a, lea, Vector3(s * 0.012, -0.03, 0), Vector3(0.085, 0.07, 0.088), Vector3(0, 0, s * 0.35), true)
+				_cy(a, dark, Vector3(0, -0.47, 0), 0.05, 0.042, 0.15)
+			var helm := Tex.color_mat(Color(0.55, 0.55, 0.52), {"roughness": 0.45, "metallic": 0.45})
+			_sp(hp, helm, Vector3(0, 0.172, -0.01), Vector3(0.113, 0.106, 0.124), Vector3.ZERO, true)
+			_tor(hp, dark, Vector3(0, 0.174, -0.01), 0.104, 0.12, Vector3.ZERO, Vector3(1, 1, 1.08))
+			_bx(hp, helm, Vector3(0, 0.15, 0.118), Vector3(0.014, 0.055, 0.01))
+			_sp(hp, helm, Vector3(0, 0.29, -0.01), Vector3(0.012, 0.03, 0.05))
+			for s in [-1.0, 1.0]:
+				_bx(h, dark, Vector3(s * 0.15, 0.06, 0.06), Vector3(0.04, 0.07, 0.06))
+		"player":
+			# толстовка с капюшоном и карманом, кепка, рюкзак с лямками
+			var top: Material = L["top"]
+			_sp(h, top, Vector3(0, 0.6, -0.09), Vector3(0.13, 0.065, 0.075))
+			_tor(h, top, Vector3(0, 0.622, 0.0), 0.05, 0.078, Vector3(0.2, 0, 0), Vector3(1, 1.3, 1.15))
+			_bx(h, top, Vector3(0, 0.17, _front_z(0.17, fem) + 0.006), Vector3(0.18, 0.1, 0.014))
+			var cord := Tex.color_mat(Color(0.9, 0.9, 0.88))
+			for s in [-1.0, 1.0]:
+				_bx(h, cord, Vector3(s * 0.03, 0.53, _front_z(0.53, fem) + 0.016), Vector3(0.006, 0.09, 0.006))
+			var cap := Tex.color_mat(_pick([Color(0.18, 0.2, 0.22), Color(0.6, 0.15, 0.12), Color(0.85, 0.85, 0.82)]), {"roughness": 0.8})
+			if randi() % 4 != 0:
+				_sp(hp, cap, Vector3(0, 0.178, -0.008), Vector3(sw + 0.01, 0.088, 0.117), Vector3.ZERO, true)
+				_cy(hp, cap, Vector3(0, 0.181, 0.1), 0.072, 0.072, 0.01, Vector3(-0.12, 0, 0), 0.85, 14)
+				_sp(hp, cap, Vector3(0, 0.266, -0.008), Vector3(0.012, 0.006, 0.012))
+			var canvas := Tex.mat("canvas", Color(0.36, 0.33, 0.22), false, 1.0)
+			_bx(h, canvas, Vector3(0, 0.34, -0.185), Vector3(0.28, 0.36, 0.13))
+			_bx(h, canvas, Vector3(0, 0.5, -0.19), Vector3(0.29, 0.07, 0.145))
+			_bx(h, canvas, Vector3(0, 0.25, -0.262), Vector3(0.2, 0.14, 0.035))
+			var strap := Tex.color_mat(Color(0.15, 0.15, 0.14))
+			for s in [-1.0, 1.0]:
+				_bx(h, strap, Vector3(s * 0.085, 0.41, _front_z(0.41, fem) + 0.01), Vector3(0.035, 0.32, 0.012), Vector3(-0.1, 0, 0))
+		"zombie":
+			# раны и кровь на одежде, торчащие рёбра
+			var blood := Tex.color_mat(Color(0.32, 0.06, 0.05), {"roughness": 0.4})
+			var wound := Tex.color_mat(Color(0.5, 0.12, 0.1), {"roughness": 0.35})
+			var bone := Tex.color_mat(Color(0.86, 0.82, 0.7))
+			var v := randi() % 3
+			_sp(h, blood, Vector3(-0.07 + 0.07 * float(v), 0.3, _front_z(0.3, fem) - 0.004), Vector3(0.06, 0.08, 0.012))
+			_sp(h, blood, Vector3(0.09, 0.12, _front_z(0.12, fem) - 0.004), Vector3(0.04, 0.05, 0.01))
+			_sp(h, wound, Vector3(0.08, 0.44, _front_z(0.44, fem) - 0.006), Vector3(0.05, 0.06, 0.014))
+			for i in 3:
+				_cy(h, bone, Vector3(0.08, 0.415 + float(i) * 0.022, _front_z(0.44, fem) + 0.003), 0.005, 0.005, 0.07, Vector3(0, 0, PI / 2.0 + 0.15), 1.0, 5)
+			_sp(hp, wound, Vector3(-0.06, 0.2, 0.06), Vector3(0.025, 0.02, 0.012), Vector3(0, -0.5, 0))
+			_sp(arm_r, blood, Vector3(0, -0.4, 0.042), Vector3(0.025, 0.05, 0.008))
+	# лук и прочее оружие вешает set_weapon
 
 ## Предмет в правой руке (пустая строка — без оружия)
 func set_weapon(weapon_id: String) -> void:
@@ -145,39 +655,16 @@ func set_weapon(weapon_id: String) -> void:
 	if weapon_id == "bow":
 		# колчан со стрелами за спиной
 		quiver = Node3D.new()
-		quiver.position = Vector3(0.12, 0.42, -0.2)
+		quiver.position = Vector3(0.1, 0.4, -0.17)
 		quiver.rotation.z = -0.35
 		hips.add_child(quiver)
-		_cyl(0.065, 0.055, 0.5, Tex.mat("canvas", Color(0.45, 0.3, 0.18), false, 1.0), Vector3.ZERO, quiver, 8)
+		_cyl(0.06, 0.05, 0.5, Tex.mat("leather", Color(0.6, 0.42, 0.26), false, 1.0), Vector3.ZERO, quiver, 10)
 		var fm := Tex.color_mat(Color(0.92, 0.9, 0.85))
+		var shaft := Tex.color_mat(Color(0.55, 0.4, 0.25))
 		for i in 4:
-			_box(Vector3(0.02, 0.1, 0.004), fm, Vector3((i % 2) * 0.04 - 0.02, 0.3, (i / 2) * 0.04 - 0.02), quiver)
-
-func _make_arm(side: float, shirt_m: Material, skin_m: Material) -> Node3D:
-	var p := Node3D.new()
-	p.position = Vector3(side * 0.33, 0.62, 0)
-	hips.add_child(p)
-	_box(Vector3(0.15, 0.36, 0.15), shirt_m, Vector3(0, -0.16, 0), p)
-	_box(Vector3(0.13, 0.32, 0.13), skin_m, Vector3(0, -0.48, 0), p)
-	return p
-
-func _make_leg(side: float, pants_m: Material) -> Node3D:
-	var p := Node3D.new()
-	p.position = Vector3(side * 0.13, 0.95, 0)
-	body.add_child(p)
-	# бедро и голень с коленом; ботинок — на голени
-	_box(Vector3(0.19, 0.48, 0.2), pants_m, Vector3(0, -0.23, 0), p)
-	var kn := Node3D.new()
-	kn.name = "Knee"
-	kn.position = Vector3(0, -0.46, 0)
-	p.add_child(kn)
-	_box(Vector3(0.18, 0.44, 0.19), pants_m, Vector3(0, -0.2, 0), kn)
-	_box(Vector3(0.2, 0.1, 0.3), Tex.color_mat(Color(0.16, 0.12, 0.09)), Vector3(0, -0.42, 0.04), kn)
-	if side > 0.0:
-		knee_l = kn
-	else:
-		knee_r = kn
-	return p
+			var o := Vector3((i % 2) * 0.04 - 0.02, 0.0, (i / 2) * 0.04 - 0.02)
+			_cyl(0.004, 0.004, 0.12, shaft, o + Vector3(0, 0.29, 0), quiver, 4)
+			_box(Vector3(0.024, 0.07, 0.003), fm, o + Vector3(0, 0.31, 0), quiver)
 
 ## Анимация: phase — фаза шага, speed — скорость, pose — normal/zombie/captive/sit, attack 0..1, dead 0..1+
 func animate(phase: float, speed: float, pose: String, attack: float, dead: float, aim: bool) -> void:
@@ -271,7 +758,7 @@ func animate(phase: float, speed: float, pose: String, attack: float, dead: floa
 		Gestures.apply(self, gesture, gesture_t, pose != "sit")
 	elif thumb != null and thumb.visible:
 		thumb.visible = false
-	# в жесте предмет из руки убран (как в Rust), потом возвращается
+	# в жесте предмет из руки убран, потом возвращается
 	if weapon != null:
 		var wv := not gest_on or Gestures.envelope(gesture, gesture_t) < 0.35
 		if weapon.visible != wv:
@@ -315,13 +802,19 @@ func show_thumb(dir: int) -> void:
 			thumb.visible = false
 		return
 	if thumb == null:
-		var skin: Material = Tex.color_mat(Color(0.86, 0.68, 0.52))
-		for c in arm_r.get_children():
-			if c is MeshInstance3D and (c as MeshInstance3D).position.y < -0.4:
-				skin = (c as MeshInstance3D).material_override if (c as MeshInstance3D).material_override != null else (c as MeshInstance3D).get_active_material(0)
-		thumb = _box(Vector3(0.05, 0.05, 0.13), skin, Vector3.ZERO, arm_r)
+		var cm := CapsuleMesh.new()
+		cm.radius = 0.014
+		cm.height = 0.07
+		cm.radial_segments = 8
+		cm.rings = 2
+		thumb = MeshInstance3D.new()
+		thumb.mesh = cm
+		thumb.material_override = hand_m if hand_m != null else Tex.color_mat(Color(0.86, 0.68, 0.52))
+		thumb.rotation.x = PI / 2.0
+		arm_r.add_child(thumb)
+		meshes.append(thumb)
 	thumb.visible = true
-	thumb.position = Vector3(0, -0.6, 0.11 * float(dir))
+	thumb.position = Vector3(0, -0.6, 0.06 * float(dir))
 
 func set_overlay(m: Material) -> void:
 	for mi in meshes:

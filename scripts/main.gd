@@ -7347,6 +7347,187 @@ func _test_v281() -> bool:
 		_log("V28.1 ОШИБКА: " + str(e))
 	return false
 
+## 0.29: модели людей и животных — пропорции, стопы на земле, пальцы, кэш геометрии, снимки
+func _model_box(n: Node3D) -> AABB:
+	var bb := AABB()
+	var first := true
+	for c in n.find_children("*", "MeshInstance3D", true, false):
+		var m := c as MeshInstance3D
+		if m.mesh == null or not m.is_visible_in_tree():
+			continue
+		var b: AABB = m.global_transform * m.get_aabb()
+		bb = b if first else bb.merge(b)
+		first = false
+	return bb
+
+func _model_stats(h: Humanoid) -> Vector2i:
+	var verts := 0
+	var surf := 0
+	for m in h.meshes:
+		if is_instance_valid(m) and m.mesh != null:
+			surf += m.mesh.get_surface_count()
+			if m.mesh is ArrayMesh:
+				for i in m.mesh.get_surface_count():
+					verts += (m.mesh as ArrayMesh).surface_get_array_len(i)
+	return Vector2i(verts, surf)
+
+func _test_v290() -> bool:
+	var errs: Array = []
+	_log("V29: модели людей и животных")
+	hud.close_panel(true)
+	if player.riding():
+		player.dismount(false)
+	if player.seated():
+		player.stand_up()
+	player.stop_gesture()
+	var keep_pos := player.position
+	var keep_hour := hour
+	var base := player.position + Vector3(0, -60, 0)
+	# 1. люди всех видов: рост, стопы на земле, кисти с пальцами, бюджет мешей
+	var kinds := ["villager", "trader", "bandit", "player", "guard", "zombie"]
+	for kd in kinds:
+		for rep in 4:
+			var h := Humanoid.new()
+			h.build(kd, "")
+			game3d.add_child(h)
+			h.global_position = base
+			h.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+			var bb := _model_box(h)
+			var top := bb.end.y - base.y
+			var low := bb.position.y - base.y
+			var st := _model_stats(h)
+			if top < 1.65 or top > 2.15:
+				errs.append("%s: рост %.2f м" % [kd, top])
+			if absf(low) > 0.04:
+				errs.append("%s: стопы не на земле (%.3f)" % [kd, low])
+			if bb.size.x > 0.95 or bb.size.z > 0.8:
+				errs.append("%s: слишком широкий %s" % [kd, str(bb.size)])
+			if h.meshes.size() > 9:
+				errs.append("%s: мешей %d (детали должны сливаться)" % [kd, h.meshes.size()])
+			if st.x < 2500 or st.y > 48:
+				errs.append("%s: вершин %d, поверхностей %d" % [kd, st.x, st.y])
+			var hand := _model_box(h.arm_r)
+			var hand_low: float = (h.arm_r.global_transform.affine_inverse() * hand.position).y
+			if hand_low > -0.64 * h.body.scale.y:
+				errs.append("%s: кисть без пальцев (%.2f)" % [kd, hand_low])
+			if rep == 0:
+				_log("V29 %s: рост %.2f, стопы %.3f, мешей %d, вершин %d, поверхностей %d, %s" % [kd, top, low, h.meshes.size(), st.x, st.y, str(h.look)])
+			h.queue_free()
+	# 2. одинаковая геометрия переиспользуется (кэш), оверлей ложится на все части
+	var uniq := {}
+	var hs: Array = []
+	for i in 12:
+		var g := Humanoid.new()
+		g.build("guard", "sword")
+		game3d.add_child(g)
+		g.global_position = base
+		hs.append(g)
+		for c in g.hips.get_children():
+			if c is MeshInstance3D and (c as MeshInstance3D).mesh is ArrayMesh:
+				uniq[(c as MeshInstance3D).mesh] = true
+	if uniq.size() > 4:
+		errs.append("кэш не работает: %d разных мешей туловища у 12 стражников" % uniq.size())
+	var ov := Tex.color_mat(Color(1, 0.4, 0.1))
+	(hs[0] as Humanoid).set_overlay(ov)
+	for m in (hs[0] as Humanoid).meshes:
+		if is_instance_valid(m) and m.material_overlay != ov:
+			errs.append("оверлей лёг не на все части")
+			break
+	if (hs[0] as Humanoid).weapon == null or (hs[0] as Humanoid).weapon.get_parent() != (hs[0] as Humanoid).arm_r:
+		errs.append("меч не в правой руке")
+	(hs[1] as Humanoid).play_gesture("thumbs_up")
+	(hs[1] as Humanoid).gesture_t = 1.0
+	(hs[1] as Humanoid).animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+	if (hs[1] as Humanoid).thumb == null or not (hs[1] as Humanoid).thumb.visible:
+		errs.append("«Класс»: нет большого пальца")
+	for g in hs:
+		(g as Node3D).queue_free()
+	# 3. животные и акула: копыта и лапы на земле, части слиты
+	for sp in ["deer", "boar", "wolf"]:
+		var b := Beast.new()
+		b.build(sp)
+		game3d.add_child(b)
+		b.global_position = base
+		b.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+		var bb := _model_box(b)
+		var low := bb.position.y - base.y
+		if absf(low) > 0.04 or b.meshes.size() > 8 or bb.size.z < 0.9:
+			errs.append("%s: низ %.3f, мешей %d, длина %.2f" % [sp, low, b.meshes.size(), bb.size.z])
+		_log("V29 %s: низ %.3f, высота %.2f, длина %.2f, мешей %d, вершин %d" % [sp, low, bb.size.y, bb.size.z, b.meshes.size(), _model_stats(b).x])
+		b.queue_free()
+	var sh := SharkModel.new()
+	sh.build("shark")
+	game3d.add_child(sh)
+	sh.global_position = base
+	var sbb := _model_box(sh)
+	if sh.meshes.size() > 4 or sbb.size.z < 2.2 or sbb.end.y - base.y < 0.75:
+		errs.append("акула: мешей %d, размер %s" % [sh.meshes.size(), str(sbb.size)])
+	sh.queue_free()
+	await get_tree().physics_frame
+	# 4. снимки: строй людей, лица крупно, животные
+	var spot := _flat_spot(keep_pos, 80.0)
+	if spot != Vector3.INF and shots_dir != "":
+		hour = 12.0
+		hud.console.run("weather clear")
+		hud.console.close()
+		var keep_belt: Array = player.belt
+		var keep_sel := int(player.sel)
+		player.belt = Inv.make(6)
+		player.sel = 0
+		player.changed()
+		player.set_weapon("")
+		var row: Array = []
+		var lineup := [["villager", ""], ["villager", "hatchet"], ["trader", ""], ["guard", "sword"], ["bandit", "bow"], ["player", ""], ["zombie", ""], ["villager", ""]]
+		for i in lineup.size():
+			var h := Humanoid.new()
+			h.build(String(lineup[i][0]), String(lineup[i][1]))
+			game3d.add_child(h)
+			var x := spot.x - 3.15 + float(i) * 0.9
+			h.global_position = Vector3(x, world.h(x, spot.z), spot.z)
+			h.animate(0.0, 0.0, "zombie" if lineup[i][0] == "zombie" else "normal", 0.0, 0.0, false)
+			row.append(h)
+		player.position = Vector3(spot.x, world.h(spot.x, spot.z + 5.0) + 0.05, spot.z + 5.0)
+		player.velocity = Vector3.ZERO
+		_look_at(Vector3(spot.x, spot.y + 1.0, spot.z))
+		await _frames(6)
+		await _shot("29_models", 960)
+		var mid: Humanoid = row[3]
+		player.position = Vector3(mid.global_position.x, mid.global_position.y - 0.05, spot.z + 1.25)
+		_look_at(mid.global_position + Vector3(0, 1.62, 0))
+		await _frames(4)
+		await _shot("29_faces", 960)
+		for h in row:
+			(h as Node3D).queue_free()
+		var zoo: Array = []
+		var animals := ["deer", "boar", "wolf", "deer", "shark"]
+		for i in animals.size():
+			var a: Humanoid = SharkModel.new() if animals[i] == "shark" else Beast.new()
+			a.build(String(animals[i]))
+			game3d.add_child(a)
+			var x := spot.x - 3.6 + float(i) * 1.8
+			a.global_position = Vector3(x, world.h(x, spot.z) + (0.45 if animals[i] == "shark" else 0.0), spot.z)
+			a.rotation.y = PI / 2.0 if i % 2 == 0 else PI / 2.0 + 0.6
+			a.animate(1.0, 0.0, "normal", 0.0, 0.0, false)
+			zoo.append(a)
+		player.position = Vector3(spot.x, world.h(spot.x, spot.z + 5.5) + 0.05, spot.z + 5.5)
+		_look_at(Vector3(spot.x, spot.y + 0.6, spot.z))
+		await _frames(6)
+		await _shot("29_animals", 960)
+		for a in zoo:
+			(a as Node3D).queue_free()
+		player.belt = keep_belt
+		player.sel = keep_sel
+		player.changed()
+	hour = keep_hour
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	if errs.is_empty():
+		_log("V29 OK")
+		return true
+	for e in errs:
+		_log("V29 ОШИБКА: " + str(e))
+	return false
+
 ## 0.28: транспорт и нефть — нефтяные выходы, перегонный куб, нефтекачалка, пикап и мотоцикл
 func _test_v280() -> bool:
 	var errs: Array = []
@@ -11070,6 +11251,12 @@ func _run_autotest() -> void:
 		_log("V28.1 FAIL")
 		await _frames(2)
 		get_tree().quit(30)
+		return
+	var v290_ok: bool = await _test_v290()
+	if not v290_ok:
+		_log("V29 FAIL")
+		await _frames(2)
+		get_tree().quit(31)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

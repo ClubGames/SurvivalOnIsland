@@ -1,6 +1,6 @@
 class_name Beast
 extends Humanoid
-## Процедурная модель четвероногого (олень, кабан, волк) из боксов и цилиндров.
+## Процедурная модель четвероногого (олень, кабан, волк): 0.29 — округлое тело, мышцы ног, морды с деталями.
 ## Смотрит в +Z, анимация в коде: рысь/галоп, щипание травы, бросок, падение на бок.
 
 var species := "deer"
@@ -20,13 +20,14 @@ const LOOKS := {
 func build(kind: String, _weapon_id: String = "") -> Humanoid:
 	species = kind if LOOKS.has(kind) else "deer"
 	var L: Dictionary = LOOKS[species]
-	var tone := randf_range(0.88, 1.1)
+	var tone := 0.88 + 0.055 * float(randi() % 5)
 	var col: Color = (L["col"] as Color) * tone
 	col.a = 1.0
 	var fur := Tex.color_mat(col, {"roughness": 0.95})
+	var fur_d := Tex.color_mat(col.darkened(0.3), {"roughness": 0.95})
 	var belly := Tex.color_mat(L["belly"], {"roughness": 0.95})
-	var dark := Tex.color_mat(Color(0.08, 0.07, 0.06), {"roughness": 0.6})
-	var hoof := Tex.color_mat(Color(0.15, 0.12, 0.1), {"roughness": 0.7})
+	var dark := Tex.color_mat(Color(0.06, 0.05, 0.05), {"roughness": 0.35})
+	var hoof := Tex.color_mat(Color(0.13, 0.1, 0.08), {"roughness": 0.6})
 	var ln: float = L["len"]
 	var hh: float = L["h"]
 	var w: float = L["w"]
@@ -38,88 +39,119 @@ func build(kind: String, _weapon_id: String = "") -> Humanoid:
 	body.add_child(torso)
 	hips = torso
 	var th := hh - leg_h + 0.06       # толщина корпуса
-	_box(Vector3(w, th, ln), fur, Vector3(0, th * 0.5, 0), torso)
-	_box(Vector3(w * 0.86, th * 0.35, ln * 0.8), belly, Vector3(0, th * 0.12, 0), torso)
-	# ноги
+	# корпус: бочка, грудь, круп, светлое брюхо
+	var br := th * (0.36 if species == "wolf" else (0.47 if species == "boar" else 0.42))
+	_cap(torso, fur, Vector3(0, th * 0.5, 0), br, ln * 0.92, Vector3(PI / 2.0, 0, 0), Vector3(w * 0.5 / br, 1, 1))
+	match species:
+		"wolf":
+			_sp(torso, fur, Vector3(0, th * 0.5, ln * 0.28), Vector3(w * 0.53, th * 0.58, ln * 0.24))
+			_sp(torso, fur, Vector3(0, th * 0.58, -ln * 0.32), Vector3(w * 0.45, th * 0.42, ln * 0.2))
+			_sp(torso, fur_d, Vector3(0, th * 0.8, -ln * 0.04), Vector3(w * 0.36, th * 0.2, ln * 0.32))
+			_sp(torso, belly, Vector3(0, th * 0.24, ln * 0.2), Vector3(w * 0.4, th * 0.32, ln * 0.2))
+		"boar":
+			_sp(torso, fur, Vector3(0, th * 0.62, ln * 0.24), Vector3(w * 0.52, th * 0.48, ln * 0.26))
+			_sp(torso, fur, Vector3(0, th * 0.52, -ln * 0.3), Vector3(w * 0.5, th * 0.46, ln * 0.22))
+			_sp(torso, belly, Vector3(0, th * 0.22, 0), Vector3(w * 0.42, th * 0.26, ln * 0.38))
+			# щетина по хребту
+			var bristle := Tex.color_mat(col.darkened(0.45), {"roughness": 1.0})
+			for i in 7:
+				var hgt := 0.12 - absf(float(i) - 1.5) * 0.012
+				_pr(torso, bristle, Vector3(0, th * 0.98 + hgt * 0.3 - float(i) * 0.012, ln * 0.4 - float(i) * 0.11), Vector3(0.16, hgt, 0.05), 0.65, Basis(Vector3.UP, PI / 2.0))
+		_:
+			_sp(torso, fur, Vector3(0, th * 0.52, ln * 0.3), Vector3(w * 0.5, th * 0.5, ln * 0.22))
+			_sp(torso, fur, Vector3(0, th * 0.56, -ln * 0.32), Vector3(w * 0.5, th * 0.46, ln * 0.22))
+			_sp(torso, belly, Vector3(0, th * 0.28, ln * 0.02), Vector3(w * 0.42, th * 0.3, ln * 0.36))
+			# светлое «зеркало» на крупе
+			_sp(torso, belly, Vector3(0, th * 0.62, -ln * 0.48), Vector3(w * 0.32, th * 0.3, 0.04))
+	# ноги: мышца у корпуса, бедро/предплечье, сустав, тонкая цевка, копыто или лапа
 	legs.clear()
 	var lw := 0.07 if species == "deer" else (0.1 if species == "boar" else 0.08)
+	var low: Material = belly if species == "deer" else (fur_d if species == "boar" else fur)
 	for i in 4:
 		var front := i < 2
 		var side := -1.0 if i % 2 == 0 else 1.0
 		var lp := Node3D.new()
 		lp.position = Vector3(side * (w * 0.5 - lw * 0.5), leg_h + 0.04, (ln * 0.5 - 0.1) if front else (-ln * 0.5 + 0.12))
 		body.add_child(lp)
-		_box(Vector3(lw, leg_h * 0.55, lw * 1.25), fur, Vector3(0, -leg_h * 0.27, 0), lp)
-		_box(Vector3(lw * 0.75, leg_h * 0.5, lw * 0.85), fur if species != "deer" else belly, Vector3(0, -leg_h * 0.74, 0), lp)
-		_box(Vector3(lw * 0.85, 0.05, lw * 1.0), hoof, Vector3(0, -leg_h - 0.015, 0.005), lp)
+		var bk := 0.0 if front else -1.0
+		_sp(lp, fur, Vector3(0, -leg_h * 0.1, bk * 0.01), Vector3(lw * 0.95, leg_h * 0.26, lw * (1.25 if front else 1.6)))
+		_cy(lp, fur, Vector3(0, -leg_h * 0.36, bk * lw * 0.15), lw * 0.56, lw * 0.4, leg_h * 0.4)
+		_sp(lp, low, Vector3(0, -leg_h * 0.57, bk * lw * 0.28), Vector3(lw * 0.42, lw * 0.5, lw * 0.46))
+		_cy(lp, low, Vector3(0, -leg_h * 0.78, 0), lw * 0.36, lw * 0.32, leg_h * 0.42)
+		if species == "wolf":
+			_sp(lp, fur_d, Vector3(0, -leg_h - 0.012, 0.022), Vector3(lw * 0.58, 0.028, lw * 0.85))
+		else:
+			_sp(lp, low, Vector3(0, -leg_h * 0.95, 0), Vector3(lw * 0.4, lw * 0.36, lw * 0.4))
+			_cy(lp, hoof, Vector3(0, -leg_h - 0.015, 0.008), lw * 0.32, lw * 0.44, 0.05, Vector3.ZERO, 1.0, 8)
 		legs.append(lp)
 	leg_l = legs[0]
 	leg_r = legs[1]
 	# голова
 	head_pivot = Node3D.new()
 	torso.add_child(head_pivot)
+	tail = Node3D.new()
+	torso.add_child(tail)
 	match species:
 		"deer":
 			head_pivot.position = Vector3(0, th * 0.8, ln * 0.5 - 0.02)
-			var neck := _box(Vector3(0.15, 0.48, 0.17), fur, Vector3(0, 0.2, 0.07), head_pivot)
-			neck.rotation.x = 0.45
-			_box(Vector3(0.17, 0.16, 0.3), fur, Vector3(0, 0.44, 0.22), head_pivot)
-			_box(Vector3(0.11, 0.1, 0.12), belly, Vector3(0, 0.4, 0.38), head_pivot)
-			_box(Vector3(0.06, 0.05, 0.04), dark, Vector3(0, 0.42, 0.44), head_pivot)
+			var hp := head_pivot
+			_cy(hp, fur, Vector3(0, 0.2, 0.07), 0.055, 0.085, 0.5, Vector3(0.45, 0, 0), 1.25)
+			_cy(hp, belly, Vector3(0, 0.17, 0.11), 0.03, 0.055, 0.4, Vector3(0.45, 0, 0), 0.8)
+			_sp(hp, fur, Vector3(0, 0.45, 0.21), Vector3(0.068, 0.072, 0.12))
+			_sp(hp, fur, Vector3(0, 0.477, 0.18), Vector3(0.064, 0.058, 0.07))
+			_sp(hp, belly, Vector3(0, 0.415, 0.318), Vector3(0.042, 0.044, 0.074))
+			_sp(hp, dark, Vector3(0, 0.425, 0.388), Vector3(0.03, 0.025, 0.018))
 			for s in [-1.0, 1.0]:
-				var ear := _box(Vector3(0.05, 0.13, 0.03), fur, Vector3(s * 0.11, 0.55, 0.15), head_pivot)
-				ear.rotation.z = -s * 0.7
-				_box(Vector3(0.025, 0.025, 0.025), dark, Vector3(s * 0.085, 0.47, 0.3), head_pivot)
-			if randf() < 0.55:
-				# рога у самца
+				_sp(hp, dark, Vector3(s * 0.06, 0.465, 0.24), Vector3(0.015, 0.017, 0.015))
+				_sp(hp, fur, Vector3(s * 0.09, 0.53, 0.15), Vector3(0.022, 0.068, 0.038), Vector3(0, 0, -s * 0.75))
+				_sp(hp, belly, Vector3(s * 0.094, 0.53, 0.16), Vector3(0.012, 0.05, 0.022), Vector3(0, 0, -s * 0.75))
+			if randi() % 20 < 11:
+				# рога у самца: ствол, отростки
 				var horn := Tex.color_mat(Color(0.82, 0.74, 0.6), {"roughness": 0.8})
 				for s in [-1.0, 1.0]:
-					var a1 := _cyl(0.014, 0.022, 0.32, horn, Vector3(s * 0.07, 0.66, 0.12), head_pivot, 5)
-					a1.rotation = Vector3(-0.35, 0, -s * 0.45)
-					var a2 := _cyl(0.01, 0.016, 0.2, horn, Vector3(s * 0.17, 0.8, 0.18), head_pivot, 5)
-					a2.rotation = Vector3(0.5, 0, -s * 0.2)
-					var a3 := _cyl(0.008, 0.013, 0.16, horn, Vector3(s * 0.12, 0.78, 0.04), head_pivot, 5)
-					a3.rotation = Vector3(-0.8, 0, -s * 0.3)
-			tail = Node3D.new()
+					_cy(hp, horn, Vector3(s * 0.07, 0.66, 0.12), 0.012, 0.02, 0.32, Vector3(-0.35, 0, -s * 0.45), 1.0, 6)
+					_cy(hp, horn, Vector3(s * 0.17, 0.8, 0.18), 0.008, 0.014, 0.2, Vector3(0.5, 0, -s * 0.2), 1.0, 6)
+					_cy(hp, horn, Vector3(s * 0.12, 0.78, 0.04), 0.007, 0.012, 0.16, Vector3(-0.8, 0, -s * 0.3), 1.0, 6)
+					_cy(hp, horn, Vector3(s * 0.2, 0.92, 0.12), 0.005, 0.01, 0.14, Vector3(-0.2, 0, -s * 0.5), 1.0, 5)
+					_cy(hp, horn, Vector3(s * 0.1, 0.62, 0.2), 0.006, 0.01, 0.1, Vector3(0.9, 0, -s * 0.2), 1.0, 5)
 			tail.position = Vector3(0, th * 0.85, -ln * 0.5)
-			torso.add_child(tail)
-			_box(Vector3(0.09, 0.12, 0.05), belly, Vector3(0, -0.04, -0.02), tail)
+			_sp(tail, belly, Vector3(0, -0.045, -0.02), Vector3(0.045, 0.07, 0.028))
+			_sp(tail, fur, Vector3(0, -0.02, -0.035), Vector3(0.034, 0.05, 0.018))
 		"boar":
 			head_pivot.position = Vector3(0, th * 0.55, ln * 0.5 - 0.04)
-			_box(Vector3(0.32, 0.3, 0.3), fur, Vector3(0, 0.0, 0.12), head_pivot)
-			var snout := _box(Vector3(0.2, 0.17, 0.2), fur, Vector3(0, -0.06, 0.32), head_pivot)
-			snout.rotation.x = 0.2
-			_box(Vector3(0.14, 0.11, 0.03), Tex.color_mat(Color(0.45, 0.33, 0.3)), Vector3(0, -0.08, 0.43), head_pivot)
+			var hp := head_pivot
+			var pink := Tex.color_mat(Color(0.5, 0.36, 0.33), {"roughness": 0.6})
+			_sp(hp, fur, Vector3(0, 0.0, 0.1), Vector3(0.15, 0.15, 0.16))
+			_cy(hp, fur, Vector3(0, -0.05, 0.3), 0.065, 0.11, 0.22, Vector3(PI / 2.0, 0, 0), 0.85)
+			_cy(hp, pink, Vector3(0, -0.05, 0.412), 0.068, 0.068, 0.016, Vector3(PI / 2.0, 0, 0), 0.85)
 			var tusk := Tex.color_mat(Color(0.93, 0.9, 0.8), {"roughness": 0.5})
 			for s in [-1.0, 1.0]:
-				var t1 := _cyl(0.0, 0.016, 0.11, tusk, Vector3(s * 0.09, -0.07, 0.38), head_pivot, 5)
-				t1.rotation = Vector3(-0.5, 0, s * 0.5)
-				var ear2 := _box(Vector3(0.07, 0.1, 0.03), fur, Vector3(s * 0.12, 0.17, 0.05), head_pivot)
-				ear2.rotation = Vector3(-0.3, 0, -s * 0.5)
-				_box(Vector3(0.03, 0.03, 0.03), dark, Vector3(s * 0.1, 0.05, 0.26), head_pivot)
-			# щетина по хребту
-			for i in 6:
-				_box(Vector3(0.05, 0.08, 0.12), Tex.color_mat(Color(col.r * 0.6, col.g * 0.6, col.b * 0.6)), Vector3(0, th + 0.02, ln * 0.35 - i * 0.13), torso)
-			tail = Node3D.new()
+				_sp(hp, dark, Vector3(s * 0.024, -0.05, 0.42), Vector3(0.012, 0.014, 0.006))
+				_cy(hp, tusk, Vector3(s * 0.075, -0.075, 0.37), 0.0, 0.016, 0.11, Vector3(-0.5, 0, s * 0.5), 1.0, 6)
+				_sp(hp, fur, Vector3(s * 0.11, 0.15, 0.04), Vector3(0.035, 0.065, 0.015), Vector3(-0.3, 0, -s * 0.55))
+				_sp(hp, dark, Vector3(s * 0.1, 0.045, 0.23), Vector3(0.017, 0.017, 0.017))
+				_sp(hp, fur_d, Vector3(s * 0.1, -0.02, 0.12), Vector3(0.06, 0.08, 0.09))
 			tail.position = Vector3(0, th * 0.8, -ln * 0.5)
-			torso.add_child(tail)
-			_cyl(0.01, 0.015, 0.16, fur, Vector3(0, -0.07, -0.02), tail, 4)
+			_cy(tail, fur, Vector3(0, -0.07, -0.02), 0.01, 0.015, 0.16, Vector3.ZERO, 1.0, 5)
+			_sp(tail, fur_d, Vector3(0, -0.155, -0.02), Vector3(0.02, 0.035, 0.02))
 		_:
 			head_pivot.position = Vector3(0, th * 0.7, ln * 0.5 - 0.02)
-			var neck2 := _box(Vector3(0.2, 0.26, 0.22), fur, Vector3(0, 0.06, 0.06), head_pivot)
-			neck2.rotation.x = 0.6
-			_box(Vector3(0.22, 0.2, 0.22), fur, Vector3(0, 0.15, 0.18), head_pivot)
-			_box(Vector3(0.11, 0.1, 0.2), belly, Vector3(0, 0.1, 0.36), head_pivot)
-			_box(Vector3(0.05, 0.04, 0.04), dark, Vector3(0, 0.14, 0.46), head_pivot)
+			var hp := head_pivot
+			var eye := Tex.color_mat(Color(0.9, 0.75, 0.2), {"emission": Color(0.5, 0.4, 0.05), "emission_energy": 0.6})
+			_cy(hp, fur, Vector3(0, 0.06, 0.06), 0.085, 0.11, 0.26, Vector3(0.6, 0, 0), 1.1)
+			_sp(hp, belly, Vector3(0, 0.02, 0.11), Vector3(0.115, 0.13, 0.1))
+			_sp(hp, fur, Vector3(0, 0.16, 0.17), Vector3(0.095, 0.085, 0.1))
+			_cy(hp, fur, Vector3(0, 0.13, 0.3), 0.03, 0.05, 0.17, Vector3(PI / 2.0, 0, 0), 0.85)
+			_cy(hp, belly, Vector3(0, 0.1, 0.28), 0.022, 0.038, 0.15, Vector3(PI / 2.0 - 0.1, 0, 0), 0.7)
+			_sp(hp, dark, Vector3(0, 0.135, 0.388), Vector3(0.022, 0.018, 0.018))
 			for s in [-1.0, 1.0]:
-				var ear3 := _cyl(0.0, 0.045, 0.12, fur, Vector3(s * 0.07, 0.3, 0.13), head_pivot, 4)
-				ear3.rotation.z = -s * 0.2
-				_box(Vector3(0.03, 0.025, 0.02), Tex.color_mat(Color(0.9, 0.75, 0.2), {"emission": Color(0.5, 0.4, 0.05), "emission_energy": 0.6}), Vector3(s * 0.065, 0.2, 0.29), head_pivot)
-			tail = Node3D.new()
+				_sp(hp, belly, Vector3(s * 0.06, 0.12, 0.2), Vector3(0.045, 0.045, 0.05))
+				_sp(hp, eye, Vector3(s * 0.045, 0.18, 0.252), Vector3(0.014, 0.011, 0.01))
+				_cy(hp, fur, Vector3(s * 0.055, 0.27, 0.14), 0.0, 0.04, 0.11, Vector3(-0.15, 0, -s * 0.25), 0.5, 6)
 			tail.position = Vector3(0, th * 0.8, -ln * 0.5)
-			torso.add_child(tail)
-			var tl := _cyl(0.035, 0.06, 0.38, fur, Vector3(0, -0.14, -0.08), tail, 6)
-			tl.rotation.x = -0.45
+			_cap(tail, fur, Vector3(0, -0.19, -0.085), 0.05, 0.42, Vector3(0.42, 0, 0))
+			_sp(tail, fur_d, Vector3(0, -0.37, -0.165), Vector3(0.04, 0.06, 0.04))
+	_flush()
 	for mi in meshes:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	return self

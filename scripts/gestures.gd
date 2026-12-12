@@ -195,8 +195,15 @@ static func apply(h, id: String, t: float, legs_free: bool) -> void:
 		if h.knee_l != null:
 			h.knee_l.rotation.x = lerpf(h.knee_l.rotation.x, kn.x, e)
 			h.knee_r.rotation.x = lerpf(h.knee_r.rotation.x, kn.y, e)
-	h.arm_l.rotation = (h.arm_l.rotation as Vector3).lerp(d["al"], e)
-	h.arm_r.rotation = (h.arm_r.rotation as Vector3).lerp(d["ar"], e)
+	var al: Vector3 = d["al"]
+	var ar: Vector3 = d["ar"]
+	if id == "clap":
+		# 0.29: плечи у моделей уже (у каждого свои) — руки сводятся ровно до ладоней, не перекрещиваясь
+		var k := clampf(absf(h.arm_r.position.x) / 0.33, 0.5, 1.0)
+		al.y *= k
+		ar.y *= k
+	h.arm_l.rotation = (h.arm_l.rotation as Vector3).lerp(al, e)
+	h.arm_r.rotation = (h.arm_r.rotation as Vector3).lerp(ar, e)
 	if d.has("head"):
 		h.head_pivot.rotation = (h.head_pivot.rotation as Vector3).lerp(d["head"], e)
 	if d.has("hips_z"):
