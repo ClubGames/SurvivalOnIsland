@@ -185,6 +185,8 @@ var climbing := false
 var gesture := ""
 var gesture_t := 0.0
 var gest_yaw := 0.0
+var god := false               # консоль: бессмертие
+var fly := false               # консоль: полёт сквозь стены
 var tp_k := 0.0                  # 0 — от первого лица, 1 — камера позади (во время жеста)
 var self_body: Humanoid
 const TP_DIST := 2.6
@@ -627,7 +629,7 @@ func quick_drink() -> void:
 	game.hud.message("Нет воды", "warn")
 
 func damage(amount: float, dir: Vector3) -> void:
-	if not alive:
+	if not alive or god:
 		return
 	var raw := amount
 	amount *= 1.0 - protection()
@@ -924,6 +926,9 @@ func _try_step(wish: Vector3, _dt: float) -> bool:
 	return true
 
 func _die() -> void:
+	if god:
+		hp = maxf(hp, 50.0)     # бессмертие из консоли: ни голод, ни холод, ни море не убивают
+		return
 	hp = 0.0
 	stop_gesture()
 	tp_k = 0.0
@@ -1753,6 +1758,12 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	var ck := _climate()
 	food = maxf(0.0, food - dt * 100.0 / 1300.0 * ck.x)
 	water = maxf(0.0, water - dt * 100.0 / 950.0 * ck.y)
+	if god:
+		food = 100.0
+		water = 100.0
+		hp = maxf(hp, 100.0)
+		poison = 0
+		nausea_t = 0.0
 	if not downed:
 		if _tick_poison(dt) or _tick_temp(dt):
 			return
@@ -1836,6 +1847,8 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		swimming = false
 		ground = position.y
 		moving = false
+	elif fly:
+		ground = _fly_tick(dt, walk, fx, fz)
 	else:
 		ground = g.world.h(position.x, position.z)
 		swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
@@ -2103,9 +2116,53 @@ func light_on() -> bool:
 func lamp_lit() -> bool:
 	return weapon == "oil_lamp" and flash_on and alive and lamp_fuel > 0.0
 
+## Полёт из консоли: куда смотрим — туда и летим, сквозь стены и землю; пробел — вверх, C — вниз, Shift — быстрее
+func set_fly(on: bool) -> void:
+	fly = on
+	velocity = Vector3.ZERO
+	fall_vy = 0.0
+	was_on_floor = false
+	collision_mask = 0 if on else _fly_mask
+	if on:
+		stop_gesture()
+	else:
+		# выключили полёт под землёй — выходим наверх
+		var gh: float = game.world.h(position.x, position.z)
+		if position.y < gh + 0.1:
+			position.y = maxf(gh, WATER_Y) + 0.3
+
+var _fly_mask := 1
+func _fly_tick(dt: float, walk: bool, fx: float, fz: float) -> float:
+	swimming = false
+	crouching = false
+	var fwd := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+	var right := Vector3(cos(yaw), 0, -sin(yaw))
+	var up := 0.0
+	if walk:
+		up = (1.0 if Input.is_action_pressed("jump") else 0.0) - (1.0 if Input.is_action_pressed("crouch") else 0.0)
+	var dir := fwd * fz + right * fx + Vector3.UP * up
+	if dir.length() > 1.0:
+		dir = dir.normalized()
+	var spd := 14.0 * (3.0 if walk and Input.is_action_pressed("sprint") else 1.0)
+	position += dir * spd * dt
+	var lim := BOAT_LIM
+	var dc := Vector2(position.x, position.z).length()
+	if dc > lim:
+		position.x *= lim / dc
+		position.z *= lim / dc
+	position.y = clampf(position.y, -40.0, 400.0)
+	velocity = Vector3.ZERO
+	fall_vy = 0.0
+	was_on_floor = false
+	speed_now = 0.0
+	return float(game.world.h(position.x, position.z))
+
 ## Лампа: расходует масло, пока горит; свет — узел Light модели в руках
 func _tick_lamp(dt: float) -> void:
-	if weapon != "oil_lamp" or not flash_on:
+	# только лампа: огонь и свет других вещей (факел!) здесь не трогаем — раньше факел в руке гас
+	if weapon != "oil_lamp":
+		return
+	if not flash_on:
 		_lamp_light(false)
 		return
 	if lamp_fuel <= 0.0:
@@ -2122,7 +2179,7 @@ func _tick_lamp(dt: float) -> void:
 	_lamp_light(true)
 
 func _lamp_light(on: bool) -> void:
-	if vm == null or vm.item == null or not is_instance_valid(vm.item):
+	if vm == null or vm.item == null or not is_instance_valid(vm.item) or weapon != "oil_lamp":
 		return
 	var li := vm.item.get_node_or_null("Light") as OmniLight3D
 	if li != null:

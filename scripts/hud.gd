@@ -80,6 +80,7 @@ var markers_ui: MarkerUI
 var gesture_ui: GestureWheel      # колесо эмоций [B] (0.26)
 var phrase_ui: GestureWheel       # колесо быстрых фраз [T] (0.27)
 var chat_ui: ChatUI               # чат [Enter] (0.27)
+var console: DevConsole            # консоль разработчика [Ё] / [F1] (0.28.1)
 var _hint_at := {}                # подсказка -> когда показывали (чтобы не сыпать одно и то же)
 var village_ui: VillageUI
 var farm_ui: FarmUI
@@ -188,6 +189,8 @@ func _ready() -> void:
 	_build_note()
 	_build_credits()
 	_build_saves()
+	console = DevConsole.new(self)
+	console.build()
 	hud_root.visible = false
 
 static func _load_font(path: String, fallback: Array) -> Font:

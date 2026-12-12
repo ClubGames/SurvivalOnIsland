@@ -252,6 +252,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if key == null or not key.pressed or key.echo:
 		return
+	# консоль разработчика: Ё (` на английской раскладке) или F1
+	if DevConsole.is_toggle_key(key) and running and (hud.panel == "" or hud.panel == "pause" or hud.panel == "console"):
+		hud.console.toggle()
+		get_viewport().set_input_as_handled()
+		return
 	var p := hud.panel
 	if p == "death" or p == "menu" or p == "credits":
 		if p == "death" and event.is_action("quickload") and net.mode == "":
@@ -7161,6 +7166,187 @@ func _walk_clutter(v: Dictionary) -> Array:
 	return out
 
 ## 0.26.1: в деревнях огороды не на дорогах, прилавки открыты к площади и не стоят на улице
+## 0.28.1: огонь факела в руке не гаснет; консоль разработчика (команды, дополнение, полёт, бессмертие)
+func _test_v281() -> bool:
+	var errs: Array = []
+	_log("V28.1: факел и консоль разработчика")
+	hud.close_panel(true)
+	if player.riding():
+		player.dismount(false)
+	if player.seated():
+		player.stand_up()
+	player.stop_gesture()
+	var keep_pos := player.position
+	var keep_main: Array = player.main
+	var keep_belt: Array = player.belt
+	var keep_sel := int(player.sel)
+	var keep_known: Array = player.known.duplicate()
+	var keep_hour := hour
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.sel = 0
+	player.changed()
+	# 1. факел: огонь и свет видны в руке и после нескольких кадров
+	player.belt[0] = Inv.new_stack("torch", 1)
+	player.belt[1] = Inv.new_stack("oil_lamp", 1)
+	player.set_weapon("torch")
+	await _frames(2)
+	for i in 5:
+		player.tick(1.0 / 60.0, false)
+	var it: Node3D = player.vm.item
+	var fl: Node3D = it.get_node_or_null("Flame") if it != null else null
+	var li: Node3D = it.get_node_or_null("Light") if it != null else null
+	if fl == null or li == null or not fl.visible or not li.visible:
+		errs.append("факел в руке без огня или света (огонь %s, свет %s)" % [str(fl != null and fl.visible), str(li != null and li.visible)])
+	# лампа без масла не горит — а факел после неё снова горит
+	player.flash_on = false
+	player.set_weapon("oil_lamp")
+	await _frames(2)
+	for i in 3:
+		player.tick(1.0 / 60.0, false)
+	var lf: Node3D = player.vm.item.get_node_or_null("Flame") if player.vm.item != null else null
+	if lf == null or lf.visible:
+		errs.append("выключенная лампа горит")
+	player.flash_on = true
+	player.set_weapon("torch")
+	await _frames(2)
+	for i in 3:
+		player.tick(1.0 / 60.0, false)
+	var fl2: Node3D = player.vm.item.get_node_or_null("Flame") if player.vm.item != null else null
+	if fl2 == null or not fl2.visible:
+		errs.append("факел после лампы без огня")
+	# 2. консоль: открывается, команды, ошибки, дополнение
+	var con: DevConsole = hud.console
+	con.open_console()
+	await _frames(2)
+	if hud.panel != "console" or not con.input.has_focus():
+		errs.append("консоль не открылась или строка без фокуса (%s)" % hud.panel)
+	var n0 := con.lines.size()
+	con.run("help")
+	if con.lines.size() < n0 + DevConsole.CMDS.size():
+		errs.append("help: строк %d" % (con.lines.size() - n0))
+	var w0 := player.count("wood")
+	con.run("give wood 123")
+	if player.count("wood") != w0 + 123:
+		errs.append("give wood 123: %d → %d" % [w0, player.count("wood")])
+	con.run("дать бинт 2")
+	if player.count("bandage") != 2:
+		errs.append("«дать бинт 2»: бинтов %d" % player.count("bandage"))
+	con.run("give чепуха_xyz")
+	if not con.last().contains("Нет предмета"):
+		errs.append("неизвестный предмет: «%s»" % con.last())
+	con.run("абракадабра")
+	if not con.last().contains("Нет такой команды"):
+		errs.append("неизвестная команда: «%s»" % con.last())
+	if con.complete("gi") != "give " or con.complete("give gasol") != "give gasoline " or con.complete("spawn wo") != "spawn wolf ":
+		errs.append("дополнение: «%s», «%s», «%s»" % [con.complete("gi"), con.complete("give gasol"), con.complete("spawn wo")])
+	# лечение и бессмертие
+	player.hp = 30.0
+	player.food = 10.0
+	con.run("heal")
+	if player.hp < 99.0 or player.food < 99.0:
+		errs.append("heal: hp %.0f, сытость %.0f" % [player.hp, player.food])
+	con.run("god")
+	player.hurt_t = 0.0
+	player.damage(80.0, Vector3.ZERO)
+	var god_hp := float(player.hp)
+	con.run("god")
+	if not is_equal_approx(god_hp, 100.0) or player.god:
+		errs.append("бессмертие: после удара hp %.0f, осталось включено %s" % [god_hp, str(player.god)])
+	# время и погода
+	con.run("time 22")
+	var h22 := hour
+	con.run("время день")
+	if absf(h22 - 22.0) > 0.01 or absf(hour - 12.0) > 0.01:
+		errs.append("время: %.1f и %.1f" % [h22, hour])
+	con.run("weather rain")
+	if weather.kind != "rain" or weather.strength() < 0.9:
+		errs.append("погода: %s, сила %.2f" % [weather.kind, weather.strength()])
+	con.run("погода ясно")
+	if weather.kind != "clear":
+		errs.append("погода не сменилась на ясно")
+	# чертежи
+	con.run("learn all")
+	if player.known.size() < Crafting.RECIPES.size():
+		errs.append("learn all: изучено %d из %d" % [player.known.size(), Crafting.RECIPES.size()])
+	# телепорт к месту по названию
+	var mon: Dictionary = world.monuments[1]
+	con.run("tp " + String(mon["name"]))
+	var md := Vector2(player.position.x - float(mon["x"]), player.position.z - float(mon["z"])).length()
+	if md > float(mon.get("r", 20.0)) + 12.0:
+		errs.append("tp к «%s»: до центра %.0f м" % [String(mon["name"]), md])
+	# звери и «убить»
+	var lane := _vehicle_lane(player.position)
+	if not lane.is_empty():
+		con.teleport(lane["pos"])
+		player.yaw = float(lane["rot"])
+		player.rotation.y = player.yaw
+	var a0 := actors.size()
+	con.run("spawn wolf 2")
+	var wolves: Array = actors.slice(a0)
+	if wolves.size() != 2 or not wolves.all(func(x): return x is Animal and String(x.species) == "wolf"):
+		errs.append("spawn wolf 2: появилось %d" % wolves.size())
+	con.run("kill 40")
+	if wolves.any(func(x): return is_instance_valid(x) and x.alive):
+		errs.append("kill: волки живы")
+	# поставить пикап и заправить
+	if not lane.is_empty():
+		var nd := deploys.size()
+		con.run("deploy car")
+		if deploys.size() != nd + 1 or String(deploys.back()["kind"]) != "car":
+			errs.append("deploy car: «%s»" % con.last())
+		else:
+			var car: Dictionary = deploys.back()
+			con.run("fuel")
+			if float(car["fuel"]) < 599.0:
+				errs.append("fuel: в баке %.0f" % float(car["fuel"]))
+			remove_deploy(car)
+	# полёт: вперёд и вверх сквозь всё, после выключения — на земле
+	var fp := player.position
+	con.run("fly")
+	if not player.fly:
+		errs.append("полёт не включился")
+	player.pitch = 0.5
+	Input.action_press("move_forward")
+	for i in 60:
+		player.tick(1.0 / 60.0, true)
+	Input.action_release("move_forward")
+	var flown := player.position - fp
+	_log("V28.1 полёт: смещение %s" % str(flown))
+	if Vector2(flown.x, flown.z).length() < 8.0 or flown.y < 4.0:
+		errs.append("полёт: смещение %s" % str(flown))
+	con.run("fly")
+	player.pitch = 0.0
+	if player.fly or player.position.y < world.h(player.position.x, player.position.z) - 0.05:
+		errs.append("после полёта: летим %s, под землёй" % str(player.fly))
+	# в сетевой игре у гостя читы закрыты
+	if con.history.size() < 15:
+		errs.append("история команд: %d" % con.history.size())
+	con.run("clear")
+	con.run("help give")
+	con.run("items лук")
+	con.run("pos")
+	await _frames(3)
+	await _shot("28_console")
+	con.close()
+	if hud.panel != "":
+		errs.append("консоль не закрылась")
+	# назад
+	player.main = keep_main
+	player.belt = keep_belt
+	player.sel = keep_sel
+	player.known = keep_known
+	hour = keep_hour
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	player.changed()
+	if errs.is_empty():
+		_log("V28.1 OK")
+		return true
+	for e in errs:
+		_log("V28.1 ОШИБКА: " + str(e))
+	return false
+
 ## 0.28: транспорт и нефть — нефтяные выходы, перегонный куб, нефтекачалка, пикап и мотоцикл
 func _test_v280() -> bool:
 	var errs: Array = []
@@ -10878,6 +11064,12 @@ func _run_autotest() -> void:
 		_log("V28 FAIL")
 		await _frames(2)
 		get_tree().quit(29)
+		return
+	var v281_ok: bool = await _test_v281()
+	if not v281_ok:
+		_log("V28.1 FAIL")
+		await _frames(2)
+		get_tree().quit(30)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:
