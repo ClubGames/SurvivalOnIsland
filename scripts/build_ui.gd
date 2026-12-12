@@ -94,6 +94,7 @@ func _fill_hammer() -> void:
 	var piece := String(b["piece"])
 	var tier := String(b["tier"])
 	var is_door := piece == "door"
+	var fixed := not Building.has_tier(piece)
 	ham_title.text = Building.piece_name(b)
 	for c in ham_icon_box.get_children():
 		ham_icon_box.remove_child(c)
@@ -102,7 +103,7 @@ func _fill_hammer() -> void:
 	ham_icon_box.add_child(Icons.rect(String(Building.PIECES[piece]["icon"]), 84))
 	ham_icon_box.add_child(ham_info)
 	var lines := PackedStringArray()
-	if not is_door:
+	if not fixed:
 		lines.append("Материал: %s" % Building.tier_name(tier))
 	lines.append("Прочность: %d / %d" % [int(ceil(float(b["hp"]))), int(Building.max_hp(piece, tier))])
 	if String(b["owner"]) != "" and game.net.mode != "":
@@ -116,7 +117,7 @@ func _fill_hammer() -> void:
 	for c in ham_actions.get_children():
 		ham_actions.remove_child(c)
 		c.queue_free()
-	if not is_door:
+	if not fixed:
 		var cur := Building.TIERS.find(tier)
 		var any := false
 		for i in range(cur + 1, Building.TIERS.size()):
@@ -137,13 +138,13 @@ func _fill_hammer() -> void:
 		if not any:
 			ham_tiers.add_child(hud._label("Максимальный уровень — металл", 15, Hud.C_DIM))
 	else:
-		ham_tiers.add_child(hud._label("Дверь не улучшается. Ремонт — ЛКМ киянкой.", 15, Hud.C_DIM))
-	if piece == "stairs" or is_door:
+		ham_tiers.add_child(hud._label(("Дверь" if is_door else "Колючки") + " не улучшаются. Ремонт — ЛКМ киянкой.", 15, Hud.C_DIM))
+	if piece == "stairs" or fixed:
 		ham_actions.add_child(hud._button("Повернуть", _do.bind("rotate"), 16))
-	var mine: bool = String(b["owner"]) == "" or String(b["owner"]) == String(game.net.my_name)
+	var mine: bool = game.net.can_use(String(b["owner"]), String(game.net.my_name))
 	var dem: Button = hud._button("Снести", _do.bind("demolish"), 16)
 	dem.disabled = not mine
-	dem.tooltip_text = "Снести постройку (ресурсы не возвращаются). Всё, что держалось на ней, тоже рухнет." if mine else "Сносить может только строитель"
+	dem.tooltip_text = "Снести постройку (ресурсы не возвращаются). Всё, что держалось на ней, тоже рухнет." if mine else "Сносить может только строитель или его команда"
 	ham_actions.add_child(dem)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL

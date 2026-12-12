@@ -34,6 +34,32 @@ ORDER = [
     "building_plan", "hammer", "door_wood", "lock", "b_foundation", "b_wall", "b_doorway", "b_window", "b_floor", "b_stairs",
     # спальные места
     "sleeping_bag", "bed",
+    # лук, стрелы, меч
+    "bow", "arrow", "sword",
+    # животные, рыбалка, костёр
+    "raw_fish", "raw_meat", "cooked_meat", "hide", "fishing_rod", "campfire", "hide_vest", "quiver",
+    # факел и часы
+    "torch", "wristwatch",
+    # колючки и контейнеры
+    "wall_spikes", "cont_barrel", "cont_crate", "cont_chest", "cont_military",
+    # ключ-карты монументов
+    "keycard_green", "keycard_blue", "keycard_red",
+    # фонарик, обвесы на оружие, кейс и элитный ящик
+    "flashlight", "att_silencer", "att_laser", "att_flashlight", "att_holo", "att_extmag", "cont_case", "cont_elite",
+    # шкаф строителя
+    "cupboard",
+    # 0.18: еда биомов, разделка, топливо, светильники, одежда из шкур
+    "banana", "cactus_fruit", "pine_nuts", "herbs", "fish_meat", "fat", "resin", "turpentine", "lamp_oil",
+    "oil_lamp", "wall_lamp", "hide_hood", "hide_pants",
+    # 0.20: лодки, бочка для дождя, радиолампы (сюжет), островок на карте
+    "raft", "motor_boat", "rain_barrel", "radio_tubes", "map_islet",
+    # 0.22: фермерство — семена, урожай, блюда, удобрения, ведро, грядка и компостер
+    "seed_potato", "seed_corn", "seed_pumpkin", "seed_berry", "seed_cotton", "seed_flax", "seed_herbs",
+    "seed_healberry", "seed_sweetcorn", "seed_silkcotton", "potato", "corn", "pumpkin", "flax_fiber", "heal_berry", "sweet_corn",
+    "baked_potato", "grilled_corn", "baked_pumpkin", "veg_stew", "pumpkin_soup", "corn_bread", "berry_mors",
+    "compost", "manure", "bucket", "bucket_fresh", "bucket_salt", "planter", "composter",
+    # 0.28: транспорт и нефть
+    "crude_oil", "gasoline", "engine", "motorbike", "car", "refinery", "pumpjack",
 ]
 
 
@@ -104,7 +130,14 @@ def shrink_sources() -> None:
     for f in os.listdir(SRC):
         if f.endswith(".png"):
             path = os.path.join(SRC, f)
-            Image.open(path).convert("RGB").resize((WORK, WORK), Image.LANCZOS).save(path[:-4] + ".jpg", quality=93)
+            im = Image.open(path).convert("RGB")
+            if im.width != im.height:
+                # широкие картинки сначала дополняем белым до квадрата: раньше они сплющивались (ключ-карты)
+                side = max(im.size)
+                sq = Image.new("RGB", (side, side), (255, 255, 255))
+                sq.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+                im = sq
+            im.resize((WORK, WORK), Image.LANCZOS).save(path[:-4] + ".jpg", quality=93)
             os.remove(path)
 
 

@@ -1,0 +1,85 @@
+name: Monument review
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  checks: write
+
+env:
+  GODOT_VERSION: "4.7.2"
+  GODOT_TAG: "4.7.2-stable"
+
+jobs:
+  monuments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_TAG }}
+
+      - name: Download Godot + export templates
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot && cd ~/godot
+          base=https://github.com/godotengine/godot/releases/download/${GODOT_TAG}
+          curl -sSL -o godot.zip "$base/Godot_v${GODOT_TAG}_linux.x86_64.zip"
+          unzip -q godot.zip && rm godot.zip
+          mv Godot_v${GODOT_TAG}_linux.x86_64 godot
+          curl -sSL -o templates.tpz "$base/Godot_v${GODOT_TAG}_export_templates.tpz"
+          unzip -q templates.tpz && rm templates.tpz
+          ls -la ~/godot ~/godot/templates | head -50
+
+      - name: Install templates
+        run: |
+          dest=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$dest"
+          cp -r ~/godot/templates/* "$dest/"
+          chmod +x ~/godot/godot
+
+      - name: Import project
+        continue-on-error: true
+        run: |
+          set +e
+          ~/godot/godot --headless --import 2>&1 | tee /tmp/import.log
+          python3 .github/scripts/annotate.py /tmp/import.log "Импорт"
+
+      - name: Monument review screenshots
+        continue-on-error: true
+        env:
+          MON_TYPES: "village_fish,village_palm,village_forest,village_steppe,lighthouse,wreck,radio,military,plane,bandit_base,ruins"
+        run: |
+          set +e
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools > /dev/null
+          timeout -k 10 2200 xvfb-run -a -s "-screen 0 1600x900x24" stdbuf -oL -eL ~/godot/godot --rendering-driver vulkan --resolution 1600x900 -- --shots=/tmp/shots --seed=12345 --mon-only ${MON_TYPES:+--mon-types=$MON_TYPES} 2>&1 | tee /tmp/monshots.log
+          python3 .github/scripts/annotate.py /tmp/monshots.log "Обзор монументов" 0
+          ls /tmp/shots | grep "^m_" | head -100
+          rm -f /tmp/shots/0*.jpg
+
+      - name: Publish screenshots as check runs
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in /tmp/shots/*.jpg; do
+            case "$f" in *_full.jpg) continue;; esac
+            [ -f "$f" ] || continue
+            name=$(basename "$f" .jpg)
+            python3 - "$f" "$name" > /tmp/payload.json <<'PY'
+          import base64, json, sys
+          data = base64.b64encode(open(sys.argv[1], 'rb').read()).decode()
+          print(json.dumps({"name": "mon-" + sys.argv[2], "head_sha": __import__('os').environ['GITHUB_SHA'], "status": "completed", "conclusion": "neutral",
+                            "output": {"title": sys.argv[2], "summary": "jpeg base64 (%d chars)" % len(data), "text": data[:65000]}}))
+          PY
+            gh api repos/${{ github.repository }}/check-runs --input /tmp/payload.json > /dev/null && echo "posted $name"
+          done
+

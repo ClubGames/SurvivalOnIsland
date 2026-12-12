@@ -1,3 +1,4 @@
+@tool
 class_name Tex
 extends RefCounted
 ## Текстуры и материалы: файлы из assets/textures (если есть), иначе процедурные — генерируются в коде
@@ -124,6 +125,14 @@ static func _px(kind: String, x: int, y: int, n: float, h: float) -> Color:
 				c = Color(0.25, 0.22, 0.15)
 			else:
 				c = c * (1.0 - e * 0.3)
+		"leather":
+			# запасной вариант на случай, если файл assets/textures/leather.jpg не загрузился
+			c = Color(0.48, 0.33, 0.2).lerp(Color(0.36, 0.24, 0.14), n).lerp(Color(0.55, 0.4, 0.26), h * 0.12)
+		"cactus":
+			var rib := 0.5 + 0.5 * cos(float(x) * TAU / 16.0)
+			c = Color(0.24, 0.42, 0.2).lerp(Color(0.38, 0.58, 0.3), rib).lerp(Color(0.3, 0.48, 0.22), n * 0.3)
+			if x % 16 == 0 and y % 12 < 2:
+				c = Color(0.85, 0.82, 0.68)
 		"leaves":
 			c = Color(0.2, 0.42, 0.14).lerp(Color(0.38, 0.6, 0.22), n).lerp(Color(0.1, 0.25, 0.08), h * 0.35)
 		"palmleaf":
@@ -213,6 +222,7 @@ const TEX_PARAMS := {
 	"metal": [128, 0.05, 19, 1.5], "concrete": [256, 0.04, 20, 2.5], "brick": [256, 0.06, 21, 4.0], "thatch": [128, 0.08, 22, 3.0],
 	"canvas": [128, 0.04, 23, 1.0], "cloth": [64, 0.08, 24, 0.0], "logwall": [128, 0.04, 25, 5.0], "sandbag": [128, 0.06, 26, 4.0],
 	"leaves": [128, 0.12, 27, 2.0], "palmleaf": [128, 0.1, 28, 0.0],
+	"leather": [128, 0.05, 29, 2.0], "cactus": [128, 0.05, 30, 3.0],
 }
 
 static func get_tex(name: String) -> Dictionary:
@@ -235,7 +245,7 @@ static func face(kind: String) -> ImageTexture:
 	var key := "face_" + kind
 	if _tex.has(key):
 		return _tex[key]["albedo"]
-	var skins := {"villager": Color(0.77, 0.55, 0.36), "bandit": Color(0.82, 0.63, 0.48), "zombie": Color(0.44, 0.56, 0.35), "trader": Color(0.69, 0.48, 0.3)}
+	var skins := {"villager": Color(0.77, 0.55, 0.36), "bandit": Color(0.82, 0.63, 0.48), "zombie": Color(0.44, 0.56, 0.35), "trader": Color(0.69, 0.48, 0.3), "guard": Color(0.74, 0.52, 0.34)}
 	var skin: Color = skins.get(kind, Color(0.8, 0.6, 0.45))
 	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
 	img.fill(skin)
@@ -301,8 +311,16 @@ static func mat(tex_name: String, color: Color = Color.WHITE, world: bool = true
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 		m.alpha_scissor_threshold = 0.5
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# по этим данным материал восстанавливается в сцене монумента (редактор не сохраняет текстуры в .tscn)
+	m.set_meta("tex", [tex_name, color, world, scale, extra])
 	_mats[key] = m
 	return m
+
+## Материал по данным из метаданных "tex" (см. mat)
+static func from_meta(a: Array) -> StandardMaterial3D:
+	if a.size() < 5:
+		return color_mat(Color.MAGENTA)
+	return mat(String(a[0]), a[1], bool(a[2]), float(a[3]), a[4])
 
 static func color_mat(color: Color, extra: Dictionary = {}) -> StandardMaterial3D:
 	return mat("", color, false, 1.0, extra)

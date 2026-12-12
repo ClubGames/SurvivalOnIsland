@@ -19,6 +19,8 @@ class Pool:
 	func _init(m: MultiMesh) -> void:
 		mm = m
 
+	const SMOKE_WIND := Vector3(0.9, 0.0, 0.35)
+
 	func add(p: Vector3, v: Vector3, l: float, s: float, g: float, c: Color) -> void:
 		if count >= 1600:
 			return
@@ -42,11 +44,16 @@ class Pool:
 			v *= (1.0 - minf(1.0, dt * 1.5))
 			vel[i] = v
 			pos[i] += v * dt
+			if size[i] < 0.0:
+				pos[i] += SMOKE_WIND * dt     # дым сносит ветром
 			i += 1
 		mm.visible_instance_count = count
 		for k in count:
 			var t := life[k] / maxl[k]
 			var s := size[k] * (t if shrink else 1.0)
+			if size[k] < 0.0:
+				# дым (отрицательный размер): клубы растут и тают по мере подъёма
+				s = -size[k] * (0.35 + (1.0 - t) * 1.25) * minf(1.0, t * 4.0)
 			mm.set_instance_transform(k, Transform3D(Basis.IDENTITY.scaled(Vector3(s, s, s)), pos[k]))
 			var c := col[k]
 			if not shrink:
@@ -59,6 +66,7 @@ var tracers: Array = []
 var tracer_mesh: ImmediateMesh
 var flash_light: OmniLight3D
 var flash_t := 0.0
+var game    # Main: стрелы летят в game.arrows
 
 func _ready() -> void:
 	lit = Pool.new(_make_mm(false))
@@ -129,6 +137,11 @@ func campfire(p: Vector3) -> void:
 	if randf() < 0.08:
 		lit.add(p + Vector3(0, 1.0, 0), Vector3(randf_range(-0.2, 0.2), 1.0, randf_range(-0.2, 0.2)), 2.0, 0.25, -0.2, Color(0.25, 0.25, 0.25))
 
+## Сигнальный дым (сброшенный груз): клубы поднимаются столбом метров на 10–15
+func smoke(p: Vector3, c: Color = Color(0.88, 0.32, 0.22)) -> void:
+	var col := c.lerp(Color(0.55, 0.53, 0.52), randf_range(0.15, 0.75))
+	lit.add(p + rv(0.25), Vector3(randf_range(-1.6, 1.6), randf_range(1.0, 2.0), randf_range(-1.6, 1.6)), randf_range(4.0, 6.0), -randf_range(0.4, 0.75), -2.2, col)
+
 func flash(p: Vector3) -> void:
 	for i in 6:
 		glow.add(p, rv(2.0), 0.06, randf_range(0.08, 0.16), 0.0, Color(1.0, 0.8, 0.3, 1))
@@ -143,6 +156,17 @@ func impact(p: Vector3, c: Color = Color(0.5, 0.45, 0.38), n: int = 6) -> void:
 
 func tracer(a: Vector3, b: Vector3) -> void:
 	tracers.append([a, b, 0.07])
+
+## Стрела для вида (у клиентов — от NPC и других игроков): летит по баллистике в Arrows, урон не считает
+func arrow(from: Vector3, vel: Vector3, by_player: bool = false, src: Object = null) -> void:
+	if game != null and game.arrows != null:
+		game.arrows.shoot(from, vel, {"player": by_player, "auth": false, "src": src})
+
+## Рвота: брызги под ноги
+func vomit(p: Vector3, dir: Vector3) -> void:
+	for i in 14:
+		var v := dir * randf_range(1.2, 2.6) + rv(0.6) + Vector3(0, -0.4, 0)
+		lit.add(p + rv(0.05), v, randf_range(0.5, 0.9), randf_range(0.03, 0.07), 9.8, Color(0.55, 0.5, 0.2).darkened(randf() * 0.3))
 
 func _process(dt: float) -> void:
 	lit.update(dt)

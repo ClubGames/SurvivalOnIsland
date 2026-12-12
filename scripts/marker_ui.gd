@@ -77,6 +77,27 @@ static func draw_shape(c: CanvasItem, shape: String, at: Vector2, s: float, col:
 			_poly(c, pts, col, w)
 			c.draw_rect(Rect2(at + Vector2(-0.06, -0.3) * s, Vector2(0.12, 0.42) * s), Color(0, 0, 0, 0.8 * col.a))
 			c.draw_circle(at + Vector2(0, 0.31) * s, 0.07 * s, Color(0, 0, 0, 0.8 * col.a))
+		"mate":
+			# товарищ по команде: голова и плечи
+			c.draw_circle(at + Vector2(0, -0.22) * s, 0.27 * s, Color(0, 0, 0, 0.85 * col.a))
+			c.draw_circle(at + Vector2(0, -0.22) * s, 0.2 * s, col)
+			for p in [Vector2(-0.48, 0.58), Vector2(-0.4, 0.2), Vector2(-0.18, 0.06), Vector2(0.18, 0.06), Vector2(0.4, 0.2), Vector2(0.48, 0.58)]:
+				pts.append(at + p * s)
+			_poly(c, pts, col, w)
+		"arrow":
+			for p in [Vector2(0, -0.62), Vector2(0.56, 0.0), Vector2(0.2, 0.0), Vector2(0.2, 0.55), Vector2(-0.2, 0.55), Vector2(-0.2, 0.0), Vector2(-0.56, 0.0)]:
+				pts.append(at + p * s)
+			_poly(c, pts, col, w)
+		"check":
+			var ck := [at + Vector2(-0.45, 0.02) * s, at + Vector2(-0.14, 0.36) * s, at + Vector2(0.5, -0.4) * s]
+			c.draw_polyline(PackedVector2Array(ck), Color(0, 0, 0, col.a), s * 0.32, true)
+			c.draw_polyline(PackedVector2Array(ck), col, s * 0.2, true)
+		"bubble":
+			for p in [Vector2(-0.6, -0.45), Vector2(0.6, -0.45), Vector2(0.6, 0.25), Vector2(-0.05, 0.25), Vector2(-0.35, 0.58), Vector2(-0.3, 0.25), Vector2(-0.6, 0.25)]:
+				pts.append(at + p * s)
+			_poly(c, pts, col, w)
+			for k in 3:
+				c.draw_circle(at + Vector2(-0.3 + 0.3 * k, -0.1) * s, 0.07 * s, Color(0, 0, 0, 0.75 * col.a))
 		_:
 			c.draw_circle(at, 0.56 * s, Color(0, 0, 0, 0.85 * col.a))
 			c.draw_circle(at, 0.46 * s, col)
@@ -338,7 +359,26 @@ func on_escape() -> bool:
 	return false
 
 # ---------------- рисование ----------------
+## Метки событий (сброшенный груз, раненый товарищ, налёт) — рисуются вместе с метками игрока, но не редактируются
+## 0.27: и товарищи по команде (с именем и здоровьем), и места быстрых фраз «Помогите!», «Враги!», «Сюда!»
+func _event_marks() -> Array:
+	var out: Array = []
+	if game.events != null:
+		out = game.events.marks().duplicate()
+	if game.net != null:
+		out.append_array(game.net.team_marks())
+	if hud.chat_ui != null:
+		out.append_array(hud.chat_ui.marks())
+	return out
+
 func draw_on_bigmap(k: float) -> void:
+	for m in _event_marks():
+		var q: Vector2 = hud._w2map(Vector3(float(m["x"]), 0, float(m["z"]))) * k
+		var a := 0.65 + 0.35 * absf(sin(Time.get_ticks_msec() / 300.0))
+		draw_shape(bigmap, String(m["shape"]), q, 28.0, Color(color_of(m), a))
+		var nm := _title(m)
+		bigmap.draw_string_outline(hud.f_bold, q + Vector2(-90, 32), nm, HORIZONTAL_ALIGNMENT_CENTER, 180, 14, 5, Color(0, 0, 0, 0.85))
+		bigmap.draw_string(hud.f_bold, q + Vector2(-90, 32), nm, HORIZONTAL_ALIGNMENT_CENTER, 180, 14, color_of(m).lightened(0.35))
 	for i in (game.markers as Array).size():
 		var m: Dictionary = game.markers[i]
 		var q: Vector2 = hud._w2map(Vector3(float(m["x"]), 0, float(m["z"]))) * k
@@ -354,7 +394,7 @@ func draw_on_bigmap(k: float) -> void:
 		draw_shape(bigmap, edit_shape, q2, 28.0, Color(cc, a))
 
 func draw_on_minimap(c: Control, inner: Rect2, src: Rect2, k: float) -> void:
-	for m in game.markers:
+	for m in game.markers + _event_marks():
 		var q: Vector2 = inner.position + (hud._w2map(Vector3(float(m["x"]), 0, float(m["z"]))) - src.position) * k
 		q.x = clampf(q.x, inner.position.x + 8.0, inner.end.x - 8.0)
 		q.y = clampf(q.y, inner.position.y + 8.0, inner.end.y - 8.0)
@@ -364,7 +404,7 @@ func draw_on_minimap(c: Control, inner: Rect2, src: Rect2, k: float) -> void:
 func draw_on_compass(c: Control, heading: float, fov: float, cy: float) -> void:
 	var w := c.size.x
 	var pp: Vector3 = game.player.position
-	for m in game.markers:
+	for m in game.markers + _event_marks():
 		var dx: float = float(m["x"]) - pp.x
 		var dz: float = float(m["z"]) - pp.z
 		var dist := sqrt(dx * dx + dz * dz)
@@ -384,19 +424,22 @@ func draw_on_compass(c: Control, heading: float, fov: float, cy: float) -> void:
 
 ## Значки меток в мире: проекция на экран с именем и расстоянием
 func _draw_world() -> void:
-	if game.player == null or game.world == null or (game.markers as Array).is_empty():
+	var all: Array = game.markers + _event_marks() if game.player != null else []
+	if game.player == null or game.world == null or all.is_empty():
 		return
 	var cam: Camera3D = game.player.camera
 	if cam == null:
 		return
 	var pp: Vector3 = game.player.position
-	for m in game.markers:
+	for m in all:
 		var x := float(m["x"])
 		var z := float(m["z"])
 		var dist := Vector2(x - pp.x, z - pp.z).length()
-		if dist < 4.0:
+		if dist < maxf(4.0, float(m.get("near", 0.0))):
 			continue
 		var wp := Vector3(x, maxf(float(game.world.h(x, z)), -1.0) + 2.2, z)
+		if m.has("y"):
+			wp.y = float(m["y"]) + 2.4
 		if cam.is_position_behind(wp):
 			continue
 		var sp := cam.unproject_position(wp)
@@ -404,7 +447,7 @@ func _draw_world() -> void:
 		if sp.x < -40 or sp.y < -40 or sp.x > vs.x + 40 or sp.y > vs.y + 40:
 			continue
 		var col := color_of(m)
-		var fade := clampf((dist - 4.0) / 6.0, 0.0, 1.0)
+		var fade := clampf((dist - maxf(4.0, float(m.get("near", 0.0)))) / 6.0, 0.0, 1.0)
 		draw_shape(overlay, String(m.get("shape", "pin")), sp, 22.0, Color(col, 0.95 * fade))
 		var txt := "%s · %d м" % [_title(m), int(dist)]
 		overlay.draw_string_outline(hud.f_bold, sp + Vector2(-110, 30), txt, HORIZONTAL_ALIGNMENT_CENTER, 220, 14, 5, Color(0, 0, 0, 0.7 * fade))

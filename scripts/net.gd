@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 2
+const PROTO := 21   # 21 — машины и мотоциклы (езда, сигнал), нефть, перегонный куб, нефтекачалка; 20 — чат, быстрые фразы, команды, здоровье в состоянии игрока, жесты для зашедших позже; 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -41,6 +41,14 @@ var found := {}           # "ip:port" -> {name, ip, port, n, max, day, t}
 var status := ""
 var snaps_got := 0
 var test_replies := {}    # автотест: ответы хозяина на проверки
+# 0.27: команда и чат
+const CHAT_MAX := 140
+const INVITE_MS := 90000
+var teams := {}           # имя игрока -> номер команды (одинаково у всех; меняет только хозяин, пишется в сохранение)
+var invites := {}         # хозяин: кого позвали -> [кто позвал, время, мс]
+var invite_from := ""     # меня позвали в команду (и когда)
+var invite_t := 0
+var chat_last := {}       # хозяин: peer -> время последнего сообщения (защита от потока)
 
 func _ready() -> void:
 	multiplayer.peer_connected.connect(_on_peer_connected)
@@ -100,7 +108,7 @@ func name_of(o: Object) -> String:
 	if o is Zombie:
 		return "зомби"
 	if o is Bandit:
-		return "бандит"
+		return "главарь бандитов" if o.boss else "бандит"
 	return ""
 
 ## Адреса этого компьютера в локальной сети (их хозяин сообщает друзьям)
@@ -155,6 +163,11 @@ func join(ip: String, port: int = PORT) -> bool:
 	return true
 
 func stop() -> void:
+	if mode == "client":
+		teams = {}        # команды живут в мире хозяина; у себя он их хранит в сохранении
+	invite_from = ""
+	invites.clear()
+	chat_last.clear()
 	if peer != null:
 		peer.close()
 	if multiplayer.multiplayer_peer != null and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
@@ -231,8 +244,18 @@ func _process(dt: float) -> void:
 func _on_peer_connected(id: int) -> void:
 	if mode == "host":
 		print("[net] подключился пир %d" % id)
+		_long_timeout(id)
+
+## Гость генерирует большой остров несколько секунд и в это время не отвечает — связь не рвём (до 60 с тишины)
+func _long_timeout(id: int) -> void:
+	if peer == null:
+		return
+	var pp := peer.get_peer(id)
+	if pp != null:
+		pp.set_timeout(64, 30000, 60000)
 
 func _on_connected() -> void:
+	_long_timeout(1)
 	_set_status("Соединение установлено, ждём ответа хозяина...")
 	rpc_id(1, "c_hello", my_name, PROTO, game_version())
 
@@ -324,7 +347,7 @@ func c_hello(nm: String, proto: int, ver: String) -> void:
 		return
 	players[id] = {"name": nm, "ready": false}
 	print("[net] %s (%d) загружает остров" % [nm, id])
-	rpc_id(id, "h_welcome", int(game.seed_v), my_name, int(game.world.uid_sig), int(game.world.harvest_sig))
+	rpc_id(id, "h_welcome", int(game.seed_v), my_name, int(game.world.uid_sig), int(game.world.harvest_sig), int(game.world.terrain.gen))
 
 @rpc("authority", "call_remote", "reliable")
 func h_reject(reason: String) -> void:
@@ -334,13 +357,13 @@ func h_reject(reason: String) -> void:
 	game.net_lost(reason)
 
 @rpc("authority", "call_remote", "reliable")
-func h_welcome(sd: int, hname: String, uid_sig: int, harvest_sig: int) -> void:
+func h_welcome(sd: int, hname: String, uid_sig: int, harvest_sig: int, tgen: int) -> void:
 	host_name = hname
 	_set_status("Генерация острова...")
-	_client_generate(sd, uid_sig, harvest_sig)
+	_client_generate(sd, uid_sig, harvest_sig, tgen)
 
-func _client_generate(sd: int, uid_sig: int, harvest_sig: int) -> void:
-	await game.client_start(sd)
+func _client_generate(sd: int, uid_sig: int, harvest_sig: int, tgen: int) -> void:
+	await game.client_start(sd, tgen)
 	if mode != "client":
 		return
 	if int(game.world.uid_sig) != uid_sig or int(game.world.harvest_sig) != harvest_sig:
@@ -362,6 +385,7 @@ func c_loaded() -> void:
 	data["hour"] = float(game.hour)
 	data["day"] = int(game.day)
 	data["elapsed"] = float(game.elapsed)
+	data["weather"] = game.weather.save_state() if game.weather != null else {}
 	data["you"] = stash.get(nm, {})
 	var roster := {}
 	for pid in players:
@@ -369,6 +393,8 @@ func c_loaded() -> void:
 			roster[pid] = String(players[pid]["name"])
 	data["players"] = roster
 	data["busy"] = busy.duplicate()
+	data["teams"] = teams.duplicate()
+	data["gest"] = _gesture_states(id)
 	rpc_id(id, "h_world", data)
 	var all: Array = []
 	for a in game.actors:
@@ -387,6 +413,8 @@ func h_world(data: Dictionary) -> void:
 	game.day = int(data["day"])
 	game.elapsed = float(data["elapsed"])
 	game.was_night = game.is_night()
+	if game.weather != null:
+		game.weather.load_state(data.get("weather", {}))
 	players = {my_id(): {"name": my_name, "ready": true}}
 	var roster: Dictionary = data["players"]
 	for pid in roster:
@@ -394,6 +422,10 @@ func h_world(data: Dictionary) -> void:
 		_add_puppet(int(pid), String(roster[pid]))
 	var bz: Dictionary = data.get("busy", {})
 	busy = bz.duplicate()
+	var tm: Dictionary = data.get("teams", {})
+	teams = tm.duplicate()
+	_apply_gesture_states(data.get("gest", {}))
+	game.on_teams_changed()
 	var you: Dictionary = data.get("you", {})
 	if not you.is_empty() and bool(you.get("alive", true)):
 		apply_player_state(you)
@@ -425,8 +457,8 @@ func tick(dt: float) -> void:
 		state_t = STATE_DT
 		var p: Player = game.player
 		var gun := not bool(Items.WEAPONS.get(p.weapon, {}).get("melee", true))
-		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0)
-		rpc("p_state", p.position, p.yaw + PI, p.speed_now, fl, p.weapon)
+		var fl := (1 if p.alive else 0) | (2 if p.crouching else 0) | (4 if gun else 0) | (8 if p.downed else 0) | (16 if p.seated() or p.driving() else 0)
+		rpc("p_state", p.position, p.body_yaw() + PI, p.speed_now, fl, p.weapon, int(ceil(p.hp)))
 	if mode == "host":
 		var op: Array = []
 		for p in puppet_list():
@@ -446,18 +478,27 @@ func tick(dt: float) -> void:
 			send_stash()
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func p_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> void:
+func p_state(p: Vector3, yw: float, spd: float, flags: int, wid: String, hp: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	var pp = puppets.get(id)
 	if pp != null and is_instance_valid(pp):
 		pp.apply_state(p, yw, spd, flags, wid)
+		pp.set_net_hp(hp)
 
 # --- NPC: появление, исчезновение, снимки ---
 func _spawn_info(a) -> Dictionary:
 	var d := {"id": int(a.id), "c": String(a.kind), "pos": a.position, "yaw": a.rotation.y, "alive": bool(a.alive), "yo": float(a.y_offset)}
-	if a is Bandit:
+	if a is Fighter:
 		d["w"] = String(a.wid)
-	elif a is Villager:
+		d["ti"] = String(a.title)
+		if a is Bandit and a.boss:
+			d["boss"] = true
+	if a is Zombie and a.brute:
+		d["brute"] = true
+	if a is Companion:
+		d["comp"] = String(a.owner_name)
+		d["name"] = String(a.display_name)
+	if a is Villager:
 		d["name"] = String(a.display_name)
 	elif a is Trader:
 		d["shop"] = String(a.shop)
@@ -524,17 +565,43 @@ func _make_actor(d: Dictionary) -> void:
 			z.faction = "zombie"
 			z.pose = "zombie"
 			z.state = "hunt"
+			if bool(d.get("brute", false)):
+				z.make_brute()
 			a = z
 		"bandit":
-			var w := String(d.get("w", "pistol"))
-			if not Bandit.WEAPONS.has(w):
-				w = "pistol"
+			var w := Fighter.fix_wid(String(d.get("w", "club")), "club")
 			var b := Bandit.new()
 			b.setup(game, "bandit", pos, {"yaw": yw, "hp": 85.0, "weapon": w})
 			b.faction = "bandit"
-			b.wid = w
-			b.w = Bandit.WEAPONS[w]
+			b.set_wid(w)
+			b.title = String(d.get("ti", ""))
+			b.boss = bool(d.get("boss", false))
+			if b.boss:
+				b.model.scale = Vector3.ONE * 1.12
 			a = b
+		"guard":
+			var gw := Fighter.fix_wid(String(d.get("w", "bow")))
+			if d.has("comp"):
+				var cp := Companion.new()
+				cp.setup_companion(game, pos, gw, String(d["comp"]), String(d.get("name", "")), "")
+				cp.rotation.y = yw
+				cp.own_puppet = String(d["comp"]) == my_name
+				a = cp
+			else:
+				var gd := Guard.new()
+				gd.setup(game, "guard", pos, {"yaw": yw, "hp": 110.0, "weapon": gw})
+				gd.faction = "guard"
+				gd.set_wid(gw)
+				gd.title = String(d.get("ti", ""))
+				a = gd
+		"shark":
+			var sk := Shark.new()
+			sk.setup_shark(game, pos, yw)
+			a = sk
+		"deer", "boar", "wolf":
+			var an := Animal.new()
+			an.setup_animal(game, String(d["c"]), pos, yw)
+			a = an
 		"villager":
 			var v := Villager.new()
 			v.setup(game, "villager", pos, {"yaw": yw, "hp": 50.0})
@@ -565,7 +632,11 @@ func h_despawn(ids: Array) -> void:
 	for id in ids:
 		var a = client_actors.get(int(id))
 		if a != null and is_instance_valid(a):
-			a.remove()
+			# убитый с телом остаётся лежать (его инвентарь — контейнер тела); остальных убираем
+			if not a.alive and not a.body_it.is_empty() and game.world.interactables.has(a.body_it):
+				a.to_corpse()
+			else:
+				a.remove()
 		client_actors.erase(int(id))
 
 @rpc("authority", "call_remote", "unreliable_ordered")
@@ -587,7 +658,7 @@ func h_snap(hour: float, day: int, arr: PackedFloat32Array) -> void:
 		i += SNAP_STRIDE
 
 # --- эффекты и звуки NPC у клиентов ---
-const FX_OK := ["blood", "flash", "tracer", "impact", "dirt"]
+const FX_OK := ["blood", "flash", "tracer", "impact", "dirt", "arrow"]
 
 func send_fx(method: String, args: Array) -> void:
 	_to_ready("h_fx", [method, args])
@@ -615,13 +686,250 @@ func p_shot(muzzle: Vector3, ends: PackedVector3Array, wid: String) -> void:
 	if game.world == null or game.player == null:
 		return
 	var id := multiplayer.get_remote_sender_id()
-	game.fx.flash(muzzle)
-	for e in ends:
-		game.fx.tracer(muzzle, e)
-	game.sfx.at(wid, muzzle.distance_to(game.player.position), 0.03)
+	# «|s» — выстрел с глушителем: без вспышки, тише и без тревоги для банд
+	var sup := wid.ends_with("|s")
+	wid = wid.trim_suffix("|s")
+	var silent := bool(Items.WEAPONS.get(wid, {}).get("silent", false))
+	if silent:
+		# лук: в ends — скорость стрелы; у нас она летит для вида и втыкается туда же (мимо куклы стрелка)
+		var shooter = puppets.get(id)
+		for e in ends:
+			game.fx.arrow(muzzle, e, true, shooter if shooter != null and is_instance_valid(shooter) else null)
+	else:
+		if not sup:
+			game.fx.flash(muzzle)
+		for e in ends:
+			game.fx.tracer(muzzle, e)
+	game.sfx.at(wid, muzzle.distance_to(game.player.position), 0.08 if silent or sup else 0.03, 0.35 if sup else 1.0)
 	var pp = puppets.get(id)
-	if mode == "host" and pp != null and is_instance_valid(pp):
+	if mode == "host" and pp != null and is_instance_valid(pp) and not silent and not sup:
 		game.noise_alert(pp, pp.position)
+
+## 0.26: эмоция игрока — всем остальным (сообщения гостя другим гостям передаёт сервер)
+func send_gesture(id: String) -> void:
+	if mode != "" and ready_local:
+		rpc("p_gesture", id)
+
+@rpc("any_peer", "call_remote", "reliable")
+func p_gesture(id: String) -> void:
+	var pp = puppets.get(multiplayer.get_remote_sender_id())
+	if pp != null and is_instance_valid(pp):
+		pp.play_gesture(id if Gestures.has(id) else "")
+
+## 0.27: жесты, которые идут прямо сейчас (позы «сидит», «лежит» могут длиться долго) — для зашедшего игрока.
+## {peer_id: [жест, сколько уже идёт]}; свой жест хозяин тоже кладёт (peer 1)
+func _gesture_states(except: int) -> Dictionary:
+	var out := {}
+	var me: Player = game.player
+	if me != null and me.gesture != "":
+		out[1] = [String(me.gesture), float(me.gesture_t)]
+	for pid in puppets:
+		var pp = puppets[pid]
+		if pid == except or not is_instance_valid(pp) or pp.model == null:
+			continue
+		if String(pp.model.gesture) != "":
+			out[int(pid)] = [String(pp.model.gesture), float(pp.model.gesture_t)]
+	return out
+
+func _apply_gesture_states(gs: Dictionary) -> void:
+	for k in gs:
+		var pp = puppets.get(int(k))
+		var e: Array = gs[k]
+		if pp == null or not is_instance_valid(pp) or e.size() < 2 or not Gestures.has(String(e[0])):
+			continue
+		pp.model.play_gesture(String(e[0]))
+		pp.model.gesture_t = float(e[1])
+		pp.snd_t = float(e[1])     # звуки, что уже прозвучали, не повторяем
+
+# ================= чат и быстрые фразы (0.27) =================
+## Отправить сообщение: всем или только своей команде. ping — значок места (быстрые фразы «Помогите!», «Враги!»)
+func send_chat(text: String, team_only: bool, ping: String = "") -> void:
+	text = text.strip_edges().replace("\n", " ").left(CHAT_MAX)
+	if text == "":
+		return
+	var at: Vector3 = game.player.position if game.player != null else Vector3.ZERO
+	if mode == "":
+		game.on_chat(1, my_name, text, false, ping, at)
+	elif mode == "host":
+		_route_chat(1, my_name, text, team_only, ping, at)
+	elif ready_local:
+		rpc_id(1, "c_chat", text, team_only, ping, at)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_chat(text: String, team_only: bool, ping: String, at: Vector3) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if mode != "host" or not players.has(id) or not players[id]["ready"]:
+		return
+	var now := Time.get_ticks_msec()
+	if now - int(chat_last.get(id, -100000)) < 350:
+		return
+	chat_last[id] = now
+	_route_chat(id, String(players[id]["name"]), text.strip_edges().left(CHAT_MAX), team_only, ping.left(12), at)
+
+## Хозяин рассылает: всем готовым игрокам или только товарищам отправителя (и ему самому — эхо)
+func _route_chat(from: int, nm: String, text: String, team_only: bool, ping: String, at: Vector3) -> void:
+	if team_of(nm) == 0:
+		team_only = false
+	for pid in players:
+		if not players[pid]["ready"]:
+			continue
+		if team_only and not allies(nm, String(players[pid]["name"])):
+			continue
+		if pid == 1:
+			game.on_chat(from, nm, text, team_only, ping, at)
+		else:
+			rpc_id(int(pid), "h_chat", from, nm, text, team_only, ping, at)
+
+@rpc("authority", "call_remote", "reliable")
+func h_chat(from: int, nm: String, text: String, team_only: bool, ping: String, at: Vector3) -> void:
+	game.on_chat(from, nm, text, team_only, ping, at)
+
+# ================= команда (0.27) =================
+## Номер команды игрока (0 — не в команде)
+func team_of(nm: String) -> int:
+	return int(teams.get(nm, 0))
+
+## Свои: тот же игрок или одна команда
+func allies(a: String, b: String) -> bool:
+	if a == b:
+		return true
+	var ta := team_of(a)
+	return ta != 0 and ta == team_of(b)
+
+## Можно ли пользоваться вещью хозяина owner: дверью с его замком, спальником, сносом его постройки
+func can_use(owner: String, who: String) -> bool:
+	return owner == "" or allies(owner, who)
+
+## Другой игрок — мой товарищ по команде
+func is_mate(pp) -> bool:
+	if pp == null or not is_instance_valid(pp) or not (pp is NetPlayer):
+		return false
+	var nm := String(pp.net_name)
+	return nm != my_name and team_of(my_name) != 0 and allies(my_name, nm)
+
+## Имена в команде (по номеру), по алфавиту
+func team_members(t: int) -> Array:
+	var out: Array = []
+	if t == 0:
+		return out
+	for nm in teams:
+		if int(teams[nm]) == t:
+			out.append(String(nm))
+	out.sort()
+	return out
+
+func pid_of(nm: String) -> int:
+	for pid in players:
+		if String(players[pid]["name"]) == nm and players[pid]["ready"]:
+			return int(pid)
+	return 0
+
+## Меня позвали в команду, и приглашение ещё в силе
+func has_invite() -> bool:
+	return invite_from != "" and Time.get_ticks_msec() - invite_t < INVITE_MS and pid_of(invite_from) != 0
+
+## Значки товарищей для карты, компаса и экрана: имя и здоровье; вблизи их видно и так (подпись над головой)
+func team_marks() -> Array:
+	var out: Array = []
+	if mode == "" or team_of(my_name) == 0:
+		return out
+	for pp in puppet_list():
+		if not pp.has_state or not pp.alive or pp.downed or not is_mate(pp):
+			continue
+		out.append({"x": pp.position.x, "z": pp.position.z, "y": pp.position.y, "shape": "mate", "col": 3,
+			"name": "%s · %d%%" % [pp.net_name, int(pp.net_hp)], "ev": true, "near": 22.0})
+	return out
+
+## Игрок просит: "invite" (позвать arg), "accept" (вступить к arg), "leave" (выйти). Решает хозяин
+func team_request(op: String, arg: String = "") -> void:
+	if mode == "":
+		game.hud.message("Команда собирается только в сетевой игре", "warn")
+		return
+	if mode == "host":
+		_team_op(my_name, op, arg)
+	elif ready_local:
+		rpc_id(1, "c_team", op, arg.left(20))
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_team(op: String, arg: String) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if mode != "host" or not players.has(id) or not players[id]["ready"]:
+		return
+	_team_op(String(players[id]["name"]), op, arg.left(20))
+
+func _team_op(who: String, op: String, arg: String) -> void:
+	match op:
+		"invite":
+			if arg == who or pid_of(arg) == 0:
+				msg_to_name(who, "Игрока «%s» нет в игре" % arg, "warn")
+				return
+			if allies(who, arg):
+				msg_to_name(who, "%s уже в вашей команде" % arg, "info")
+				return
+			if team_of(arg) != 0:
+				msg_to_name(who, "%s уже в другой команде — пусть сначала выйдет из неё" % arg, "warn")
+				return
+			invites[arg] = [who, Time.get_ticks_msec()]
+			msg_to_name(who, "Вы позвали %s в команду — ждём ответа" % arg, "info")
+			msg_to_name(arg, "%s зовёт вас в команду: подойдите и нажмите [E] или примите в меню паузы" % who, "good")
+			var tp := pid_of(arg)
+			if tp == 1:
+				_got_invite(who)
+			elif tp != 0:
+				rpc_id(tp, "h_invite", who)
+		"accept":
+			var inv: Array = invites.get(who, [])
+			if inv.is_empty() or String(inv[0]) != arg or Time.get_ticks_msec() - int(inv[1]) > INVITE_MS:
+				msg_to_name(who, "Приглашение устарело — попросите позвать ещё раз", "warn")
+				return
+			invites.erase(who)
+			if allies(who, arg):
+				return
+			if team_of(who) != 0:
+				_team_op(who, "leave", "")
+			var t := team_of(arg)
+			if t == 0:
+				t = 1
+				for nm in teams:
+					t = maxi(t, int(teams[nm]) + 1)
+				teams[arg] = t
+			teams[who] = t
+			_team_changed()
+			var all := team_members(t)
+			for nm in all:
+				msg_to_name(nm, ("Вы в команде: %s. Свои двери, спальники и постройки теперь общие, урона друг по другу нет" % ", ".join(PackedStringArray(all))) if nm == who else ("%s теперь в вашей команде" % who), "good")
+		"leave":
+			var t2 := team_of(who)
+			if t2 == 0:
+				msg_to_name(who, "Вы не в команде", "info")
+				return
+			teams.erase(who)
+			var rest := team_members(t2)
+			if rest.size() == 1:
+				teams.erase(rest[0])     # один в команде не остаётся
+			_team_changed()
+			msg_to_name(who, "Вы вышли из команды", "info")
+			for nm in rest:
+				msg_to_name(nm, "%s вышел из команды%s" % [who, " — команда распалась" if rest.size() == 1 else ""], "warn")
+
+func _team_changed() -> void:
+	_to_ready("h_teams", [teams])
+	game.on_teams_changed()
+
+@rpc("authority", "call_remote", "reliable")
+func h_teams(t: Dictionary) -> void:
+	teams = t.duplicate()
+	game.on_teams_changed()
+
+@rpc("authority", "call_remote", "reliable")
+func h_invite(from: String) -> void:
+	_got_invite(from)
+
+func _got_invite(from: String) -> void:
+	invite_from = from
+	invite_t = Time.get_ticks_msec()
+	game.sfx.play("bell", 0.35)
+	game.on_teams_changed()
 
 func send_swing() -> void:
 	if mode != "" and ready_local:
@@ -645,11 +953,52 @@ func n_hit(amount: float, from: Vector3, attacker: String) -> void:
 	var p: Player = game.player
 	if p == null or not p.alive:
 		return
+	# 0.27: свои по команде друг друга не ранят (имя совпадает с отправителем — бил игрок, а не NPC хозяина)
+	var sid := multiplayer.get_remote_sender_id()
+	if attacker != "" and attacker != my_name and players.has(sid) and String(players[sid]["name"]) == attacker and allies(attacker, my_name):
+		return
 	if attacker != "":
 		p.last_attacker = attacker
 	var d := from - p.position
 	d.y = 0.0
 	p.damage(amount, d.normalized() if d.length() > 0.01 else Vector3.ZERO)
+
+## Поднять раненого товарища (by == "" — второе дыхание: раненый убил врага, считает хозяин)
+func send_revive(pid: int, by: String) -> void:
+	if mode == "" or pid == my_id():
+		return
+	rpc_id(pid, "n_revive", by)
+
+@rpc("any_peer", "call_remote", "reliable")
+func n_revive(by: String) -> void:
+	var p: Player = game.player
+	if p == null or not p.alive or not p.downed:
+		return
+	if by == "":
+		p.get_up(Player.DOWN_HP, "Второе дыхание! Вы убили врага и поднялись на ноги")
+	else:
+		p.get_up(Player.DOWN_HP, "")
+		announce("%s поднял на ноги игрока %s" % [by, my_name], "good")
+
+## События мира у гостей: самолёт, парашют с грузом (хозяин рассылает надёжно — это не мелкие частицы)
+func send_event_fx(kind: String, args: Array) -> void:
+	if mode == "host":
+		_to_ready("h_event_fx", [kind, args])
+
+## Погода (0.20): хозяин рассылает при смене и раз в 30 секунд (поправка хода времени)
+func send_weather() -> void:
+	if mode == "host" and game.weather != null:
+		_to_ready("h_weather", [game.weather.kind, float(game.weather.t_left), float(game.weather.t_total)])
+
+@rpc("authority", "call_remote", "reliable")
+func h_weather(kd: String, left: float, total: float) -> void:
+	if game.weather != null:
+		game.weather.set_state(kd, left, total)
+
+@rpc("authority", "call_remote", "reliable")
+func h_event_fx(kind: String, args: Array) -> void:
+	if game.events != null:
+		game.events.play_fx(kind, args)
 
 ## Клиент попал по NPC — урон считает хозяин
 func send_hit_actor(a: Actor, amount: float, dir: Vector3) -> void:
@@ -666,16 +1015,57 @@ func c_hit_actor(id: int, amount: float, dir: Vector3) -> void:
 				game.damage_actor(a, amount, src, dir)
 			return
 
+## Стрела клиента попала в NPC: хозяин запоминает её — после смерти она будет в инвентаре тела
+func send_arrow_in(a: Actor) -> void:
+	rpc_id(1, "c_arrow_in", int(a.id))
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_arrow_in(id: int) -> void:
+	if mode != "host":
+		return
+	for a in game.actors:
+		if is_instance_valid(a) and int(a.id) == id:
+			a.arrows_in += 1
+			return
+
+## Клиент поджёг зомби факелом — горит он у хозяина (а флаг «горит» приходит всем в снимках)
+func send_ignite(a: Actor, t: float) -> void:
+	rpc_id(1, "c_ignite", int(a.id), t)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_ignite(id: int, t: float) -> void:
+	if mode != "host":
+		return
+	for a in game.actors:
+		if is_instance_valid(a) and int(a.id) == id:
+			if a.alive and not a.removed and a is Zombie:
+				(a as Zombie).ignite(clampf(t, 0.0, 6.0))
+			return
+
 # ================= объекты мира =================
 static func obj_state(it: Dictionary) -> Dictionary:
 	var st := {}
 	match String(it["type"]):
 		"container":
 			st = {"items": Inv.copy(it["items"]), "empty": bool(it["empty"]), "looted": bool(it.get("looted", false))}
+			if it.has("butcher"):
+				st["bu"] = String(it["butcher"])
+			if it.has("at"):
+				st["at"] = (it["at"] as Array).duplicate()
+				st["model"] = String(it["model"])
+			if it.has("hack"):
+				st["hs"] = int(it["hack_state"])
+				st["ht"] = float(it["hack_t"])
+		"mondoor":
+			st = {"open": bool(it.get("open", false)), "timer": float(it.get("timer", 0.0))}
+		"switch":
+			st = {"on": bool(it["on"]), "timer": float(it["timer"])}
 		"deploy":
 			if it.has("items"):
 				st["items"] = Inv.copy(it["items"])
 			st["lit"] = bool(it.get("lit", false))
+			if it.has("plants"):
+				st["farm"] = Farm.pack(it)
 		"bush", "plant", "collect":
 			st = {"has": bool(it["has"])}
 	return st
@@ -720,19 +1110,41 @@ func h_objs(states: Array) -> void:
 		var st: Dictionary = v[1]
 		var tp := String(it["type"])
 		# ящик, который мы сами сейчас перекладываем, не перезаписываем своим же эхом (печь — да: она горит у хозяина)
-		if int(busy.get(int(v[0]), 0)) == my_id() and String(it.get("kind", "")) != "furnace":
+		if int(busy.get(int(v[0]), 0)) == my_id() and not Deploy.burns(String(it.get("kind", ""))):
 			continue
 		match tp:
 			"container":
 				it["items"] = Inv.copy(st["items"])
 				it["empty"] = bool(st["empty"])
 				it["looted"] = bool(st["looted"])
+				if st.has("bu"):
+					it["butcher"] = String(st["bu"])
+				game.sync_body_arrows(it)
+				if it.has("hack") and st.has("hs"):
+					it["hack_state"] = int(st["hs"])
+					it["hack_t"] = float(st["ht"])
+				if st.has("at") and it.get("loose", false) and str(st["at"]) != str(it.get("at", [])):
+					var at: Array = st["at"]
+					game.world.place_loose(it, float(at[0]), float(at[1]), float(at[2]), String(st["model"]))
+				game.world.apply_container(it)
+			"mondoor":
+				if not it.has("exit_of"):
+					it["open"] = bool(st["open"])
+					it["timer"] = float(st["timer"])
+					Monuments.apply_door(it)
+			"switch":
+				it["on"] = bool(st["on"])
+				it["timer"] = float(st["timer"])
+				Monuments.apply_switch(it)
 			"deploy":
 				if st.has("items") and it.has("items"):
 					it["items"] = Inv.copy(st["items"])
 				var lit := bool(st.get("lit", false))
 				if lit != bool(it.get("lit", false)):
 					Deploy.set_lit(game, it, lit, true)
+				if st.has("farm") and it.has("plants"):
+					Farm.unpack(it, st["farm"])
+					game.hud.farm_changed(it)
 			"bush":
 				var has := bool(st["has"])
 				it["has"] = has
@@ -761,13 +1173,27 @@ func on_new_bag(it: Dictionary) -> void:
 	if mode != "host":
 		return
 	var node: Node3D = it["node"]
-	_to_ready("h_bag", [{"nid": int(it["nid"]), "pos": node.position, "items": Inv.copy(it["items"]), "name": String(it["name"]), "life": float(it.get("life", 300.0))}])
+	var d := {"nid": int(it["nid"]), "pos": node.position, "items": Inv.copy(it["items"]), "name": String(it["name"]), "life": float(it.get("life", 300.0)), "kind": String(it.get("kind", "bag"))}
+	if it.has("anid"):
+		d["anid"] = int(it["anid"])
+	if it.has("butcher"):
+		d["bu"] = String(it["butcher"])
+	_to_ready("h_bag", [d])
 
 @rpc("authority", "call_remote", "reliable")
 func h_bag(d: Dictionary) -> void:
 	if game.world == null or not find_it(int(d["nid"])).is_empty():
 		return
-	var it: Dictionary = game.drop_bag_local(d["pos"], Inv.copy(d["items"]), String(d["name"]), int(d["nid"]))
+	# тело NPC: инвентарь привязывается к нашей кукле этого NPC (она тоже остаётся лежать)
+	if String(d.get("kind", "")) == "body":
+		var a = client_actors.get(int(d.get("anid", -1)))
+		if a != null and is_instance_valid(a):
+			var bi: Dictionary = game.body_local(a, Inv.copy(d["items"]), String(d["name"]), int(d["nid"]), String(d.get("bu", "")))
+			bi["life"] = float(d["life"])
+			return
+		if String(d.get("bu", "")) != "" and Inv.is_empty(d["items"]):
+			return     # неразделанная туша, которой у нас нет
+	var it: Dictionary = game.drop_bag_local(d["pos"], Inv.copy(d["items"]), String(d["name"]), int(d["nid"]), String(d.get("kind", "bag")))
 	if not it.is_empty():
 		it["life"] = float(d["life"])
 
@@ -775,7 +1201,8 @@ func on_new_deploy(dp: Dictionary) -> void:
 	if mode != "host":
 		return
 	_to_ready("h_deploy", [{"nid": int(dp["nid"]), "kind": String(dp["kind"]), "pos": dp["base"], "rot": float(dp["rot"]),
-		"items": Inv.copy(dp["items"]) if dp.has("items") else [], "lit": bool(dp.get("lit", false)), "owner": String(dp.get("owner", ""))}])
+		"items": Inv.copy(dp["items"]) if dp.has("items") else [], "lit": bool(dp.get("lit", false)), "owner": String(dp.get("owner", "")),
+		"hp": float(dp.get("hp", 0.0)), "fuel": float(dp.get("fuel", 0.0)), "farm": Farm.pack(dp) if dp.has("plants") else {}}])
 
 @rpc("authority", "call_remote", "reliable")
 func h_deploy(d: Dictionary) -> void:
@@ -785,8 +1212,102 @@ func h_deploy(d: Dictionary) -> void:
 	dp["owner"] = String(d.get("owner", ""))
 	if dp.has("items") and not (d["items"] as Array).is_empty():
 		dp["items"] = Inv.copy(d["items"])
+	if dp.has("plants"):
+		Farm.unpack(dp, d.get("farm", {}))
 	if bool(d.get("lit", false)):
 		Deploy.set_lit(game, dp, true, true)
+	if Deploy.is_ride(String(d["kind"])):
+		dp["hp"] = float(d.get("hp", dp["hp"]))
+		dp["fuel"] = float(d.get("fuel", 0.0))
+
+## Лодки (0.20): кто правит, тот и двигает лодку; хозяин запоминает положение и пересылает остальным
+func send_boat(d: Dictionary, reliable: bool) -> void:
+	if mode == "":
+		return
+	var args := [key_of(d), d["base"], float(d["rot"]), String(d.get("rider", "")), float(d.get("fuel", 0.0)), float(d.get("hp", 0.0))]
+	if mode == "host":
+		_to_ready("h_boat" if reliable else "h_boat_u", args)
+	elif reliable:
+		rpc_id(1, "c_boat", args[0], args[1], args[2], args[3], args[4], args[5])
+	else:
+		rpc_id(1, "c_boat_u", args[0], args[1], args[2], args[3], args[4], args[5])
+
+func _apply_boat(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> Dictionary:
+	var d := find_it(key)
+	if d.is_empty() or not Deploy.is_ride(String(d.get("kind", ""))):
+		return {}
+	# своей лодкой правлю я сам — чужие сообщения о ней не применяем
+	if game.player != null and is_same(game.player.boat, d):
+		return d
+	if Deploy.is_vehicle(String(d["kind"])):
+		# 0.28: машина едет быстро — не прыгаем в новую точку, а плавно доезжаем (main._tick_vehicles)
+		d["net_to"] = pos
+		d["net_rot"] = rot
+		if rider == "" or (d["base"] as Vector3).distance_to(pos) > 12.0:
+			game.snap_vehicle(d, pos, rot)
+	else:
+		Deploy.move_boat(d, pos, rot)
+	d["rider"] = rider
+	d["fuel"] = fuel
+	d["hp"] = hp
+	return d
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_boat(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> void:
+	if mode != "host":
+		return
+	var d := _apply_boat(key, pos, rot, rider.left(40), fuel, hp)
+	if not d.is_empty():
+		game.world.mark(d)
+		_to_ready("h_boat", [key, pos, rot, rider.left(40), fuel, hp], multiplayer.get_remote_sender_id())
+		if hp <= 0.0:
+			game.boat_wreck_host(d)
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func c_boat_u(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> void:
+	if mode != "host":
+		return
+	var d := _apply_boat(key, pos, rot, rider.left(40), fuel, hp)
+	if not d.is_empty():
+		_to_ready("h_boat_u", [key, pos, rot, rider.left(40), fuel, hp], multiplayer.get_remote_sender_id())
+
+## 0.28: сигнал машины — слышат все рядом
+func send_horn(pos: Vector3, kind: String) -> void:
+	var nm := "horn_bike" if kind == "motorbike" else "horn"
+	if mode == "host":
+		_to_ready("h_sfx", [nm, pos, 0.03, 1.0, 0.0])
+	elif mode == "client":
+		rpc_id(1, "c_horn", pos, nm)
+
+@rpc("any_peer", "call_remote", "unreliable")
+func c_horn(pos: Vector3, nm: String) -> void:
+	if mode != "host" or (nm != "horn" and nm != "horn_bike"):
+		return
+	if game.player != null:
+		game.sfx.at(nm, pos.distance_to(game.player.position), 0.03, 1.0)
+	_to_ready("h_sfx", [nm, pos, 0.03, 1.0, 0.0], multiplayer.get_remote_sender_id())
+
+## Хозяин: по лодке гостя ударила акула — прочность считает тот, кто правит
+func send_boat_hit(d: Dictionary, amount: float, why: String) -> void:
+	var rider := String(d.get("rider", ""))
+	for pid in players:
+		if pid != 1 and String(players[pid]["name"]) == rider:
+			rpc_id(int(pid), "h_boat_hit", key_of(d), amount, why)
+			return
+
+@rpc("authority", "call_remote", "reliable")
+func h_boat_hit(key: int, amount: float, why: String) -> void:
+	var d := find_it(key)
+	if not d.is_empty() and game.player != null and is_same(game.player.boat, d):
+		game.boat_damage(d, amount, why)
+
+@rpc("authority", "call_remote", "reliable")
+func h_boat(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> void:
+	_apply_boat(key, pos, rot, rider, fuel, hp)
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func h_boat_u(key: int, pos: Vector3, rot: float, rider: String, fuel: float, hp: float) -> void:
+	_apply_boat(key, pos, rot, rider, fuel, hp)
 
 # --- постройки (Building): хозяин рассылает изменения ---
 func on_build_add(b: Dictionary) -> void:
@@ -836,7 +1357,7 @@ func c_build(piece: String, pos: Vector3, rot: float) -> void:
 	var s := multiplayer.get_remote_sender_id()
 	var why := Building.check(game, piece, pos, rot, false)
 	if why != "":
-		rpc_id(s, "h_got", {"door_wood": 1} if piece == "door" else Building.cost(piece, "twig"), "")
+		rpc_id(s, "h_got", Building.refund_of(piece), "")
 		rpc_id(s, "h_msg", why, "warn")
 		return
 	var b := Building.spawn(game, {"piece": piece, "pos": pos, "rot": rot, "owner": String(players.get(s, {}).get("name", ""))})
@@ -876,6 +1397,24 @@ func c_take(key: int) -> void:
 	var got: Dictionary = game.take_obj(it)
 	rpc_id(s, "h_got", got, "pickup")
 
+## Монументы: дверь с картой, рубильник, взлом ящика. card — гость уже отдал карту (вернём, если не вышло)
+func send_monop(it: Dictionary, card: String) -> void:
+	rpc_id(1, "c_monop", key_of(it), card)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_monop(key: int, card: String) -> void:
+	if mode != "host":
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var it := find_it(key)
+	if it.is_empty():
+		return
+	var r: Dictionary = game.mon_op(it, puppets.get(s), card != "")
+	if card != "" and not bool(r.get("used", false)) and Items.ITEMS.has(card):
+		rpc_id(s, "h_got", {card: 1}, "")
+	if String(r.get("msg", "")) != "":
+		rpc_id(s, "h_msg", String(r["msg"]), String(r.get("kind", "info")))
+
 func send_harvest(e: Dictionary, gather: Dictionary, from: Vector3) -> void:
 	rpc_id(1, "c_harvest", int(e["hi"]), gather, from)
 
@@ -905,19 +1444,21 @@ func c_cont(key: int, items: Array) -> void:
 	if it.is_empty() or not it.has("items"):
 		return
 	it["items"] = Inv.copy(items)
+	if String(it.get("butcher", "")) != "" and not Inv.is_empty(it["items"]):
+		it["butcher"] = ""     # клиент разделал тушу
 	if String(it["type"]) == "container":
 		it["empty"] = false
 		game.on_container_changed(it)
 	game.world.mark(it)
 	game.hud.container_changed(it)
 
-func send_drop_bag(pos: Vector3, items: Array, nm: String) -> void:
-	rpc_id(1, "c_drop_bag", pos, Inv.copy(items), nm)
+func send_drop_bag(pos: Vector3, items: Array, nm: String, kind: String = "bag") -> void:
+	rpc_id(1, "c_drop_bag", pos, Inv.copy(items), nm, kind)
 
 @rpc("any_peer", "call_remote", "reliable")
-func c_drop_bag(pos: Vector3, items: Array, nm: String) -> void:
+func c_drop_bag(pos: Vector3, items: Array, nm: String, kind: String) -> void:
 	if mode == "host":
-		game.drop_bag(pos, Inv.copy(items), nm)
+		game.drop_bag(pos, Inv.copy(items), nm, "corpse" if kind == "corpse" else "bag")
 
 func send_deploy(kind: String, pos: Vector3, rot: float) -> void:
 	rpc_id(1, "c_deploy", kind, pos, rot)
@@ -944,12 +1485,46 @@ func c_pickup_deploy(key: int) -> void:
 	var d := find_it(key)
 	if d.is_empty() or String(d["type"]) != "deploy":
 		return
+	if Deploy.is_ride(String(d["kind"])) and (String(d.get("rider", "")) != "" or is_same(game.player.boat, d)):
+		rpc_id(s, "h_msg", "%s: внутри кто-то есть" % String(d["name"]), "warn")
+		return
 	if d.has("items") and not Inv.is_empty(d["items"]):
 		rpc_id(s, "h_msg", "Сначала освободите %s" % String(d["name"]).to_lower(), "warn")
 		return
 	var kind := String(d["kind"])
 	game.remove_deploy(d)
 	rpc_id(s, "h_got", {kind: 1}, "")
+
+## Гость работает с грядкой: посадить, полить, удобрить, собрать, выкопать. Потраченное уже списано у него;
+## хозяин выполняет действие и отдаёт урожай и «сдачу» (пустое ведро), а при отказе возвращает потраченное
+func send_farm(d: Dictionary, what: String, arg, cost: Dictionary, swap: Dictionary) -> void:
+	rpc_id(1, "c_farm", key_of(d), what, arg, cost, swap)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_farm(key: int, what: String, arg, cost: Dictionary, swap: Dictionary) -> void:
+	if mode != "host":
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var d := find_it(key)
+	var res := {"ok": false, "msg": "Грядки уже нет"}
+	if not d.is_empty() and d.has("plants"):
+		res = Farm.op(game, d, what, arg)
+	if not bool(res["ok"]):
+		if not cost.is_empty():
+			rpc_id(s, "h_got", cost, "")
+		if String(res["msg"]) != "":
+			rpc_id(s, "h_msg", String(res["msg"]), "warn")
+		return
+	var got: Dictionary = (res.get("got", {}) as Dictionary).duplicate()
+	for id in swap:
+		got[id] = int(got.get(id, 0)) + int(swap[id])
+	if not got.is_empty():
+		rpc_id(s, "h_got", got, "pickup")
+	if String(res["msg"]) != "":
+		rpc_id(s, "h_msg", String(res["msg"]), "good")
+	game.world.mark(d)
+	Farm.refresh(d)
+	game.hud.farm_changed(d)
 
 func send_lit(d: Dictionary, on: bool) -> void:
 	rpc_id(1, "c_lit", key_of(d), on)
@@ -959,7 +1534,7 @@ func c_lit(key: int, on: bool) -> void:
 	if mode != "host":
 		return
 	var d := find_it(key)
-	if not d.is_empty() and String(d.get("kind", "")) == "furnace":
+	if not d.is_empty() and Deploy.burns(String(d.get("kind", ""))):
 		Deploy.set_lit(game, d, on, true)
 		game.world.mark(d)
 		game.hud.container_changed(d)
@@ -977,6 +1552,7 @@ func c_free(id: int) -> void:
 			var res: Dictionary = game.free_villager(a)
 			rpc_id(s, "h_got", res["got"], "coin")
 			rpc_id(s, "h_msg", res["msg"], "good")
+			rpc_id(s, "h_rescue", String(res["v"]))
 			return
 
 @rpc("authority", "call_remote", "reliable")
@@ -998,11 +1574,38 @@ func announce(text: String, kind: String = "info") -> void:
 	elif mode == "client":
 		rpc_id(1, "c_announce", text, kind)
 
+## Хозяин: сообщение игроку по имени
+func msg_to_name(nm: String, text: String, kind: String) -> void:
+	if nm == my_name:
+		game.hud.message(text, kind)
+		return
+	for pid in players:
+		if pid != 1 and String(players[pid]["name"]) == nm:
+			msg_to(int(pid), text, kind)
+			return
+
+## Хозяин: выдать гостю вещи (добыча с акулы и т. п.)
+func give_to(pid: int, got: Dictionary, text: String = "") -> void:
+	if mode != "host":
+		return
+	rpc_id(pid, "h_got", got, "")
+	if text != "":
+		rpc_id(pid, "h_msg", text, "good")
+
 func msg_to(pid: int, text: String, kind: String) -> void:
 	if pid == my_id():
 		game.hud.message(text, kind)
 	elif mode == "host":
 		rpc_id(pid, "h_msg", text, kind)
+
+## Хозяин: сообщение гостям, которые рядом с точкой (0.20: «дождь залил костёр»)
+func announce_near(pos: Vector3, r: float, text: String, kind: String = "warn") -> void:
+	if mode != "host":
+		return
+	for pid in puppets:
+		var p = puppets[pid]
+		if is_instance_valid(p) and (p as Node3D).global_position.distance_to(pos) < r:
+			rpc_id(int(pid), "h_msg", text, kind)
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_announce(text: String, kind: String) -> void:
@@ -1046,7 +1649,8 @@ func player_state() -> Dictionary:
 	var p: Player = game.player
 	return {"pos": p.position, "yaw": p.yaw, "hp": p.hp, "food": p.food, "water": p.water,
 		"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
-		"known": p.known.duplicate(), "alive": p.alive, "markers": (game.markers as Array).duplicate(true)}
+		"known": p.known.duplicate(), "alive": p.alive, "markers": (game.markers as Array).duplicate(true),
+		"quests": game.quests.to_dict() if game.quests != null else {}}
 
 func apply_player_state(st: Dictionary) -> void:
 	var p: Player = game.player
@@ -1064,9 +1668,71 @@ func apply_player_state(st: Dictionary) -> void:
 	p.known = (st["known"] as Array).duplicate()
 	if st.has("markers"):
 		game.markers = (st["markers"] as Array).duplicate(true)
+	if st.has("quests") and game.quests != null:
+		game.quests.from_dict(st["quests"])
 	p.weapon = ""
 	p.held_id = "-"
 	p.changed()
+
+# --- задания и стражник-компаньон (0.16) ---
+@rpc("authority", "call_remote", "reliable")
+func h_rescue(vname: String) -> void:
+	if game.quests != null:
+		game.quests.on_rescue(vname)
+
+## Хозяин: гость (или его стражник) убил цель — засчитать в задания гостя
+func send_quest_kill(pid: int, keys: Array, pos: Vector3) -> void:
+	if mode == "host" and pid != my_id():
+		rpc_id(pid, "h_quest_kill", keys, pos)
+
+@rpc("authority", "call_remote", "reliable")
+func h_quest_kill(keys: Array, pos: Vector3) -> void:
+	if game.quests != null and game.player != null:
+		game.quests.on_kill(keys, pos)
+
+## Гость нанял стражника (компоненты уже списаны у него; при отказе хозяин их вернёт)
+func send_hire(vname: String, wid: String, cost: int) -> void:
+	rpc_id(1, "c_hire", vname, wid, cost)
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_hire(vname: String, wid: String, cost: int) -> void:
+	if mode != "host":
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var pp = puppets.get(s)
+	var nm := String(players.get(s, {}).get("name", ""))
+	if pp == null or not is_instance_valid(pp) or nm == "":
+		return
+	var err: String = game.spawn_companion(nm, vname, Fighter.fix_wid(wid), pp.position)
+	if err != "":
+		rpc_id(s, "h_got", {"scrap": maxi(0, cost)}, "")
+		rpc_id(s, "h_msg", err, "warn")
+
+## Гость отдаёт приказ своему стражнику
+func send_order(a: Actor) -> void:
+	rpc_id(1, "c_order", int(a.id))
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_order(id: int) -> void:
+	if mode != "host":
+		return
+	var nm := String(players.get(multiplayer.get_remote_sender_id(), {}).get("name", ""))
+	for a in game.actors:
+		if is_instance_valid(a) and int(a.id) == id and a is Companion and a.alive and a.owner_name == nm:
+			a.order()
+			return
+
+## Гость распускает своего стражника
+func send_dismiss() -> void:
+	rpc_id(1, "c_dismiss")
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_dismiss() -> void:
+	if mode != "host":
+		return
+	var c = game.companion_of(String(players.get(multiplayer.get_remote_sender_id(), {}).get("name", "")))
+	if c != null:
+		c.remove()
 
 func send_stash() -> void:
 	if mode == "client" and ready_local and game.player != null:
@@ -1112,9 +1778,83 @@ func c_test(what: String, arg: int) -> void:
 			if pp != null and is_instance_valid(pp):
 				game.damage_actor(pp, float(arg), game.player, Vector3.ZERO)
 			res = pp != null
+		"puppet_downed":
+			var pd = puppets.get(s)
+			res = pd != null and is_instance_valid(pd) and bool(pd.downed)
+		"revive_me":
+			# хозяин «удерживает E» над раненым гостем
+			var pr = puppets.get(s)
+			res = pr != null and is_instance_valid(pr) and bool(pr.downed)
+			if res:
+				send_revive(s, my_name)
+		"chat_last":
+			# 0.27: последняя строка чата у хозяина
+			var hist: Array = game.hud.chat_ui.history
+			res = String(hist.back()) if not hist.is_empty() else ""
+		"host_chat":
+			send_chat("Привет, гость", false)
+			res = true
+		"accept_invite":
+			if has_invite():
+				team_request("accept", invite_from)
+			res = team_of(my_name)
+		"gest_states":
+			var gst := _gesture_states(0)
+			res = String((gst[s] as Array)[0]) if gst.has(s) else ""
+		"puppet_gesture":
+			# какую эмоцию гостя сейчас видит хозяин
+			var pg = puppets.get(s)
+			res = String(pg.model.gesture) if pg != null and is_instance_valid(pg) else "нет куклы"
+		"host_gesture":
+			# хозяин показывает эмоцию — гость проверит её на кукле хозяина
+			game.player.play_gesture(String(Gestures.LIST[clampi(int(arg), 0, Gestures.LIST.size() - 1)]["id"]))
+			res = String(game.player.gesture)
 		"puppet_pos":
 			var pq = puppets.get(s)
 			res = pq.position if pq != null and is_instance_valid(pq) else Vector3.INF
+		"puppet_torch":
+			# что у гостя в руке, как его видит хозяин: "оружие|пламя видно|свет включён"
+			var pt = puppets.get(s)
+			res = "нет"
+			if pt != null and is_instance_valid(pt):
+				var wn: Node3D = pt.model.weapon
+				var fl: Node3D = wn.get_node_or_null("Flame") if wn != null else null
+				var li: OmniLight3D = wn.get_node_or_null("Light") if wn != null else null
+				res = "%s|%s|%s" % [String(pt.weapon_id), fl != null and fl.is_visible_in_tree(), li != null and li.is_visible_in_tree() and li.light_energy > 0.1]
+		"spawn_zombie":
+			# мертвец в паре метров перед гостем
+			var pz = puppets.get(s)
+			res = -1
+			if pz != null and is_instance_valid(pz):
+				var zp: Vector3 = pz.position + Vector3(2.0, 0, 0)
+				var z := Zombie.new()
+				z.setup_zombie(game, Vector3(zp.x, game.world.h(zp.x, zp.z), zp.z), int(game.day))
+				z.state = "hunt"
+				z.y_offset = 0.0
+				z.collision_layer = 2
+				z.damage = 0.0
+				game.actors.append(z)
+				res = int(z.id)
+		"remove_actor":
+			res = false
+			for a in game.actors:
+				if is_instance_valid(a) and int(a.id) == arg:
+					a.remove()
+					game.actors.erase(a)   # сразу из списка: иначе следующий тик NPC наткнётся на удалённого
+					res = true
+					break
+		"veh":
+			# 0.28: [водитель, где машина (куда доезжает), сидит ли кукла гостя]
+			var pv = puppets.get(s)
+			res = []
+			for dv in game.deploys:
+				if Deploy.is_vehicle(String(dv["kind"])):
+					res = [String(dv.get("rider", "")), dv.get("net_to", dv["base"]), pv != null and is_instance_valid(pv) and bool(pv.sitting)]
+		"burning":
+			res = false
+			for a in game.actors:
+				if is_instance_valid(a) and int(a.id) == arg:
+					res = bool(a.burning)
 	rpc_id(s, "h_test", what, res)
 
 @rpc("authority", "call_remote", "reliable")

@@ -8,7 +8,7 @@ extends RefCounted
 const DIR := "user://"
 const FILE := "save.dat"               # старое единственное сохранение (до слотов)
 const SLOTS := "user://saves/"         # сохранения: <слот>.sav + <слот>.meta (JSON для списка)
-const VERSION := 4   # 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
+const VERSION := 12  # 12 — погода, лодки (прочность и топливо), сюжет (этап — вместе с заданиями); островки и вещи сюжета идут после старых номеров, так что сохранения 11 загружаются целиком; 11 — бананы растут на растениях, плоды на кактусах, смола на стволах (находки 0.18 другие — их состояние из 10 не берётся); 10 — тела с инвентарём, температура, отравление, лампы и светильники (сохранения 9 загружаются целиком); 9 — большой остров с биомами (старые сохранения переносят только прогресс игрока); 8 — задания жителей, репутация, стражник-компаньон; 7 — двери с ключ-картами, рубильники и взлом ящиков на монументах; 6 — животные (олени, кабаны, стаи волков); 5 — виды банд, главарь, стража деревень, бандитские исследования; 4 — дома и метки на карте; 3 — ветка изучений; 2 — инвентарь из слотов, постройки, крафт (1 и 2 загружаются с переносом)
 
 # ---------------- файлы ----------------
 static func _read_file(path: String) -> Dictionary:
@@ -169,19 +169,40 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 			match String(it["type"]):
 				"container":
 					objs[uid] = {"items": Inv.copy(it["items"]), "empty": it["empty"], "timer": it["timer"], "looted": bool(it.get("looted", false))}
+					if it.has("at"):
+						objs[uid]["at"] = (it["at"] as Array).duplicate()
+						objs[uid]["model"] = String(it["model"])
+					if it.has("hack"):
+						objs[uid]["hs"] = int(it["hack_state"])
+						objs[uid]["ht"] = float(it["hack_t"])
+				"mondoor":
+					if not it.has("exit_of"):
+						objs[uid] = {"open": bool(it["open"]), "timer": float(it["timer"])}
+				"switch":
+					objs[uid] = {"on": bool(it["on"]), "timer": float(it["timer"])}
 				"bush", "plant", "collect":
 					objs[uid] = {"has": it["has"], "timer": it["timer"]}
 		elif String(it["type"]) == "container":
-			var node: Node3D = it["node"]
-			bags.append({"pos": node.position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0)), "nid": int(it.get("nid", -1))})
+			var node = it["node"]
+			if node == null or not is_instance_valid(node):
+				continue
+			var bk := String(it.get("kind", "bag"))
+			if bk == "body":
+				# тело NPC сохраняется лежащим телом (зверь — сумкой с добычей); пустые тела не храним
+				if Inv.is_empty(it["items"]):
+					continue
+				bk = "bag" if bool(it.get("animal", false)) else "corpse"
+			bags.append({"pos": (node as Node3D).position, "name": it["name"], "items": Inv.copy(it["items"]), "life": float(it.get("life", 300.0)), "nid": int(it.get("nid", -1)), "kind": bk})
 	n_uid = int(g.world.n_uid)
 	d["n_uid"] = n_uid
 	d["uid_sig"] = int(g.world.uid_sig)
+	d["uid_sig_legacy"] = int(g.world.uid_sig_legacy)
 	d["harvest_sig"] = int(g.world.harvest_sig)
 	var deps: Array = []
 	for dp in g.deploys:
 		deps.append({"kind": dp["kind"], "pos": dp["base"], "rot": float(dp["rot"]), "items": Inv.copy(dp["items"]) if dp.has("items") else [],
-			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1)), "owner": String(dp.get("owner", ""))})
+			"lit": bool(dp.get("lit", false)), "t": float(dp.get("t", 0.0)), "nid": int(dp.get("nid", -1)), "owner": String(dp.get("owner", "")),
+			"hp": float(dp.get("hp", 0.0)), "fuel": float(dp.get("fuel", 0.0)), "farm": Farm.pack(dp) if dp.has("plants") else {}})
 	d["deploys"] = deps
 	var blds: Array = []
 	for b in g.builds:
@@ -203,26 +224,33 @@ static func collect(g) -> Dictionary:
 	var d := {
 		"version": VERSION,
 		"seed": int(g.seed_v),
+		"tgen": int(g.world.terrain.gen),
 		"hour": float(g.hour),
 		"day": int(g.day),
 		"elapsed": float(g.elapsed),
 		"was_night": bool(g.was_night),
-		"timers": [float(g.zombie_timer), float(g.gang_timer), float(g.vill_timer), float(g.guard_timer)],
+		"timers": [float(g.zombie_timer), float(g.gang_timer), float(g.vill_timer), float(g.guard_timer), float(g.vguard_timer), float(g.boss_timer), float(g.animal_timer)],
+		"bandit": {"supplies": int(g.bandit_supplies), "tech": int(g.bandit_tech)},
 		"stats": (g.stats as Dictionary).duplicate(),
 		"cage_used": (g.cage_used as Array).duplicate(),
+		"events": g.events.save_state() if g.events != null else {},
+		"weather": g.weather.save_state() if g.weather != null else {},
 		"saved_str": Time.get_datetime_string_from_system(false, true),
 		"saved_unix": Time.get_unix_time_from_system(),
 		"name": String(g.save_name),
 		"player": {
-			"pos": p.position, "yaw": p.yaw, "pitch": p.pitch,
+			"pos": p.stand_pos(), "yaw": p.yaw, "pitch": p.pitch,
 			"hp": p.hp, "food": p.food, "water": p.water, "stamina": p.stamina,
+			"temp": p.temp, "poison": p.poison, "poison_t": p.poison_t, "nausea_t": p.nausea_t, "lamp_fuel": p.lamp_fuel,
 			"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
 			"known": p.known.duplicate(), "queue": p.queue.duplicate(true), "flash": p.flash_on,
 			"markers": (g.markers as Array).duplicate(true),
+			"quests": g.quests.to_dict() if g.quests != null else {},
 		},
 	}
 	d.merge(collect_world(g, false))
 	d["net_stash"] = (g.net.stash as Dictionary).duplicate(true)
+	d["net_teams"] = (g.net.teams as Dictionary).duplicate()
 	# банды
 	var gang_list: Array = []
 	for gg in g.gangs:
@@ -233,27 +261,47 @@ static func collect(g) -> Dictionary:
 		var members: Array = []
 		for m in gg.members:
 			if is_instance_valid(m) and m.alive and not m.removed:
-				members.append({"pos": m.position, "yaw": m.rotation.y, "hp": m.hp, "wid": m.wid})
+				members.append({"pos": m.position, "yaw": m.rotation.y, "hp": m.hp, "wid": m.wid, "carry": (m.carry as Dictionary).duplicate()})
 		var st: String = gg.state
-		gangs.append({"state": "patrol" if st == "hunt" else st, "wp": gg.wp, "wp_is_gate": gg.wp_is_gate, "timer": gg.timer, "hunt_cool": gg.hunt_cool, "members": members})
+		gangs.append({"state": "patrol" if st == "hunt" else st, "wp": gg.wp, "wp_is_gate": gg.wp_is_gate, "timer": gg.timer, "hunt_cool": gg.hunt_cool, "members": members,
+			"type": gg.type, "searching": gg.searching, "spot": gg.spot_pos, "report_cool": gg.report_cool,
+			"res": int((gg.res as Dictionary).get("hi", -1))})
 	d["gangs"] = gangs
 	# NPC (торговцы создаются заново, бандиты из банд — выше)
 	var mons: Array = g.world.monuments
 	var list: Array = []
+	var packs: Array = []
 	for a in g.actors:
 		if not is_instance_valid(a) or a.removed or not a.alive:
 			continue
 		if a is Zombie:
-			list.append({"t": "zombie", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "rising": a.state == "rising"})
+			list.append({"t": "zombie", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "rising": a.state == "rising", "brute": bool(a.brute)})
 		elif a is Villager:
 			var gi := -1
 			if a.captor != null:
 				gi = gang_list.find(a.captor)
+			var vst: String = a.state
+			if vst == "hiding" or vst == "hidden" or vst == "leaving":
+				vst = "wander"    # после загрузки сами снова спрячутся, если нужно
 			list.append({"t": "villager", "v": _mon_index(mons, a.village), "pos": a.position, "yaw": a.rotation.y, "hp": a.hp,
-				"name": a.display_name, "state": a.state, "slot": a.cage_slot, "cage_pos": a.cage_pos,
+				"name": a.display_name, "state": vst, "slot": a.cage_slot, "cage_pos": a.cage_pos,
 				"path": (a.path as Array).duplicate(), "gang": gi})
-		elif a is Bandit and a.gang == null:
-			list.append({"t": "guard", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid, "guard": a.guard_pos})
+		elif a is Bandit and a.gang == null and not a.mon_post:
+			list.append({"t": "guard", "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid, "guard": a.guard_pos, "boss": a.boss})
+		elif a is Animal:
+			var pk := -1
+			if a.species == "wolf":
+				pk = packs.find(a.pack)
+				if pk < 0:
+					packs.append(a.pack)
+					pk = packs.size() - 1
+			list.append({"t": "animal", "sp": a.species, "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "home": a.home, "pack": pk})
+		elif a is Companion:
+			list.append({"t": "comp", "owner": String(a.owner_name), "name": String(a.display_name), "pos": a.position, "yaw": a.rotation.y,
+				"hp": a.hp, "wid": a.wid, "mode": String(a.mode), "stay": a.stay_pos, "v": String(a.vname)})
+		elif a is Guard:
+			var posts: Array = a.village.get("guardPosts", [])
+			list.append({"t": "vguard", "v": _mon_index(mons, a.village), "post": posts.find(a.post), "pos": a.position, "yaw": a.rotation.y, "hp": a.hp, "wid": a.wid})
 	d["actors"] = list
 	return d
 
@@ -273,7 +321,14 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 		for u in present:
 			old_n = maxi(old_n, int(u) + 1)
 	if d.has("uid_sig"):
-		compatible = compatible and int(d["uid_sig"]) == int(g.world.uid_sig)
+		# сохранение 0.17: тот же остров, только без находок биомов 0.18 (они идут после старых номеров).
+		# Сохранение 0.18.0 (версия 10): находки там расставлены иначе — берём только объекты до них
+		var same := int(d["uid_sig"]) == int(g.world.uid_sig)
+		var legacy := int(d["uid_sig"]) == int(g.world.uid_sig_legacy) or int(d.get("uid_sig_legacy", 0)) == int(g.world.uid_sig_legacy) \
+			or (not d.has("uid_sig_legacy") and int(d.get("version", 0)) == 10)
+		if not same and legacy:
+			old_n = mini(old_n, int(g.world.n_uid_legacy))
+		compatible = compatible and (same or legacy)
 	else:
 		# старое сохранение без отпечатка: номера совпадают, только если набор объектов не менялся
 		compatible = compatible and old_n == int(g.world.n_uid)
@@ -294,6 +349,21 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 					it["empty"] = o["empty"]
 					it["timer"] = o["timer"]
 					it["looted"] = bool(o.get("looted", false))
+					if it.has("hack") and o.has("hs"):
+						it["hack_state"] = int(o["hs"])
+						it["hack_t"] = float(o["ht"])
+					if o.has("at") and it.get("loose", false):
+						var at: Array = o["at"]
+						g.world.place_loose(it, float(at[0]), float(at[1]), float(at[2]), String(o["model"]))
+					g.world.apply_container(it)
+				elif String(it["type"]) == "mondoor":
+					it["open"] = bool(o["open"])
+					it["timer"] = float(o["timer"])
+					Monuments.apply_door(it)
+				elif String(it["type"]) == "switch":
+					it["on"] = bool(o["on"])
+					it["timer"] = float(o["timer"])
+					Monuments.apply_switch(it)
 				elif String(it["type"]) == "bush":
 					it["has"] = o["has"]
 					it["timer"] = o["timer"]
@@ -310,7 +380,7 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 	if not compatible:
 		push_warning("Сохранение от другой версии острова: сундуки и кусты сброшены")
 	for b in d["bags"]:
-		var bag: Dictionary = g.drop_bag_local(b["pos"], (b["items"] as Dictionary).duplicate() if b["items"] is Dictionary else Inv.copy(b["items"]), b["name"], int(b.get("nid", -1)) if use_nid else -1)
+		var bag: Dictionary = g.drop_bag_local(b["pos"], (b["items"] as Dictionary).duplicate() if b["items"] is Dictionary else Inv.copy(b["items"]), b["name"], int(b.get("nid", -1)) if use_nid else -1, String(b.get("kind", "bag")))
 		if not bag.is_empty():
 			bag["life"] = float(b["life"])
 
@@ -324,14 +394,59 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 			dp["t"] = float(dd.get("t", 0.0))
 		if dd.get("lit", false):
 			Deploy.set_lit(g, dp, true, true)
+		if dp.has("plants"):
+			Farm.unpack(dp, dd.get("farm", {}))
+		if Deploy.is_ride(String(dd["kind"])):
+			dp["hp"] = float(dd.get("hp", dp["hp"]))
+			dp["fuel"] = float(dd.get("fuel", 0.0))
 	# дома
 	for bd in d.get("builds", []):
 		var bdata: Dictionary = (bd as Dictionary).duplicate()
 		if not use_nid:
 			bdata.erase("nid")
+		if String(bdata.get("piece", "")) == "spikes" and not bdata.has("gs"):
+			bdata["old_wall"] = true   # колючки 0.10 висели на стенах
 		Building.spawn(g, bdata)
 
 
+
+## С этой версии остров другой (больше, с биомами): мир старого сохранения к нему не подходит
+const WORLD_GEN_VERSION := 9
+
+static func legacy_world(d: Dictionary) -> bool:
+	return not d.is_empty() and int(d.get("version", 0)) < WORLD_GEN_VERSION
+
+## Перенос со старого острова: день, вещи, изучения, задания и репутация. Постройки, сундуки и NPC — нового острова
+static func apply_progress(g, d: Dictionary) -> void:
+	g.day = int(d.get("day", 1))
+	g.hour = 8.0
+	if d.get("stats") is Dictionary:
+		for k in d["stats"]:
+			g.stats[k] = d["stats"][k]
+	var pd: Dictionary = d.get("player", {})
+	var p: Player = g.player
+	p.hp = clampf(float(pd.get("hp", 100.0)), 30.0, 100.0)
+	p.food = maxf(40.0, float(pd.get("food", 100.0)))
+	p.water = maxf(40.0, float(pd.get("water", 100.0)))
+	if g.quests != null:
+		g.quests.from_dict(pd.get("quests", {}))
+		# задания привязаны к местам старого острова — остаётся только репутация
+		g.quests.active.clear()
+		g.quests.offers.clear()
+	if pd.has("main"):
+		p.main = Inv.copy(pd["main"])
+		p.belt = Inv.copy(pd["belt"])
+		p.wear = Inv.copy(pd["wear"])
+		p.sel = int(pd["sel"])
+		p.known = (pd["known"] as Array).duplicate()
+		p.queue = (pd["queue"] as Array).duplicate(true)
+	if int(d.get("version", 1)) < 3:
+		for rid in Crafting.WERE_FREE:
+			if not p.known.has(rid):
+				p.known.append(rid)
+	p.weapon = ""
+	p.held_id = "-"
+	p.changed()
 
 ## Вызывается из Main._init_game после генерации острова, создания игрока и торговцев
 static func apply(g, d: Dictionary) -> void:
@@ -344,8 +459,19 @@ static func apply(g, d: Dictionary) -> void:
 	g.gang_timer = float(tm[1])
 	g.vill_timer = float(tm[2])
 	g.guard_timer = float(tm[3])
+	if tm.size() >= 6:
+		g.vguard_timer = float(tm[4])
+		g.boss_timer = float(tm[5])
+	g.animal_timer = float(tm[6]) if tm.size() >= 7 else 3.0
+	var bd: Dictionary = d.get("bandit", {})
+	g.bandit_supplies = int(bd.get("supplies", 0))
+	g.bandit_tech = int(bd.get("tech", 0))
 	g.stats = (d["stats"] as Dictionary).duplicate()
 	g.cage_used = (d["cage_used"] as Array).duplicate()
+	if g.events != null:
+		g.events.load_state(d.get("events", {}))
+	if g.weather != null:
+		g.weather.load_state(d.get("weather", {}))
 
 	var pd: Dictionary = d["player"]
 	var p: Player = g.player
@@ -356,11 +482,22 @@ static func apply(g, d: Dictionary) -> void:
 	p.rotation.y = p.yaw
 	p.camera.rotation.x = p.pitch
 	p.hp = float(pd["hp"])
+	p.downed = false
+	p.downs = 0
+	p.hold_t = 0.0
 	p.food = float(pd["food"])
 	p.water = float(pd["water"])
 	p.stamina = float(pd["stamina"])
 	p.flash_on = bool(pd["flash"])
+	# 0.18: температура, отравление, масло в лампе (в старых сохранениях их нет)
+	p.temp = float(pd.get("temp", 22.0))
+	p.poison = int(pd.get("poison", 0))
+	p.poison_t = float(pd.get("poison_t", 0.0))
+	p.nausea_t = float(pd.get("nausea_t", 0.0))
+	p.lamp_fuel = float(pd.get("lamp_fuel", 0.0))
 	g.markers = (pd.get("markers", []) as Array).duplicate(true)
+	if g.quests != null:
+		g.quests.from_dict(pd.get("quests", {}))
 	if pd.has("main"):
 		p.main = Inv.copy(pd["main"])
 		p.belt = Inv.copy(pd["belt"])
@@ -396,13 +533,23 @@ static func apply(g, d: Dictionary) -> void:
 
 	apply_world(g, d, true)
 	g.net.stash = (d.get("net_stash", {}) as Dictionary).duplicate(true)
+	g.net.teams = (d.get("net_teams", {}) as Dictionary).duplicate()
 
 	# банды
 	var gangs: Array = []
 	if not (g.base_mon as Dictionary).is_empty():
 		for gd in d["gangs"]:
-			var gg := Gang.new(g, g.base_mon, 0)
+			var gg := Gang.new(g, g.base_mon, 0, String(gd.get("type", "raid")))
 			gg.state = gd["state"]
+			gg.searching = bool(gd.get("searching", false))
+			gg.spot_pos = gd.get("spot", null)
+			gg.report_cool = float(gd.get("report_cool", 0.0))
+			var ri := int(gd.get("res", -1))
+			var hall: Array = g.world.harvest_all
+			if ri >= 0 and ri < hall.size():
+				gg.res = hall[ri]
+			if (gg.state == "go" or gg.state == "work") and gg.res.is_empty():
+				gg.state = "haul"
 			gg.wp = gd["wp"]
 			gg.wp_is_gate = gd["wp_is_gate"]
 			gg.timer = float(gd["timer"])
@@ -410,7 +557,8 @@ static func apply(g, d: Dictionary) -> void:
 			for md in gd["members"]:
 				var m := Bandit.new()
 				m.setup_bandit(g, md["pos"], gg, null, String(md["wid"]))
-				m.hp = float(md["hp"])
+				m.hp = minf(float(md["hp"]), m.max_hp)
+				m.carry = (md.get("carry", {}) as Dictionary).duplicate()
 				m.rotation.y = float(md["yaw"])
 				gg.members.append(m)
 				g.actors.append(m)
@@ -421,11 +569,26 @@ static func apply(g, d: Dictionary) -> void:
 	# NPC
 	var mons: Array = g.world.monuments
 	var villages: Array = g.world.monuments_of("village")
+	var packs := {}
 	for e in d["actors"]:
 		match String(e["t"]):
+			"animal":
+				var an := Animal.new()
+				an.setup_animal(g, String(e["sp"]), e["pos"], float(e["yaw"]))
+				an.hp = minf(float(e["hp"]), an.max_hp)
+				an.home = e.get("home", an.position)
+				var pki := int(e.get("pack", -1))
+				if pki >= 0:
+					if not packs.has(pki):
+						packs[pki] = []
+					an.pack = packs[pki]
+					(packs[pki] as Array).append(an)
+				g.actors.append(an)
 			"zombie":
 				var z := Zombie.new()
 				z.setup_zombie(g, e["pos"], g.day)
+				if bool(e.get("brute", false)):
+					z.make_brute()
 				z.hp = float(e["hp"])
 				z.rotation.y = float(e["yaw"])
 				if not e["rising"]:
@@ -437,10 +600,34 @@ static func apply(g, d: Dictionary) -> void:
 				if (g.base_mon as Dictionary).is_empty():
 					continue
 				var b := Bandit.new()
-				b.setup_bandit(g, e["pos"], null, e["guard"], String(e["wid"]))
-				b.hp = float(e["hp"])
+				b.setup_bandit(g, e["pos"], null, e["guard"], String(e["wid"]), bool(e.get("boss", false)))
+				b.hp = minf(float(e["hp"]), b.max_hp)
 				b.rotation.y = float(e["yaw"])
 				g.actors.append(b)
+			"comp":
+				var cp := Companion.new()
+				# в одиночной игре стражник всегда ваш, даже если имя игрока сменилось
+				cp.setup_companion(g, e["pos"], String(e["wid"]), String(e["owner"]), String(e["name"]), String(e.get("v", "")))
+				cp.hp = minf(float(e["hp"]), cp.max_hp)
+				cp.rotation.y = float(e["yaw"])
+				cp.mode = String(e.get("mode", "follow"))
+				cp.stay_pos = e.get("stay", cp.position)
+				g.actors.append(cp)
+			"vguard":
+				var vgi: int = e["v"]
+				if vgi < 0 or vgi >= mons.size() or String(mons[vgi]["type"]) != "village":
+					continue
+				var vm: Dictionary = mons[vgi]
+				var posts: Array = vm.get("guardPosts", [])
+				if posts.is_empty():
+					continue
+				var pi_: int = clampi(int(e["post"]), 0, posts.size() - 1)
+				var gd2 := Guard.new()
+				gd2.setup_guard(g, vm, posts[pi_], String(e["wid"]), pi_ == 2)
+				gd2.position = e["pos"]
+				gd2.hp = minf(float(e["hp"]), gd2.max_hp)
+				gd2.rotation.y = float(e["yaw"])
+				g.actors.append(gd2)
 			"villager":
 				var vi: int = e["v"]
 				var village: Dictionary
@@ -469,3 +656,9 @@ static func apply(g, d: Dictionary) -> void:
 						st = "abandoned"
 				vl.state = st
 				g.actors.append(vl)
+	# сохранения до версии 5: стражи деревень и главаря ещё не было — ставим их
+	if int(d.get("version", 1)) < 5:
+		for v in villages:
+			for i in (v.get("guardPosts", []) as Array).size():
+				g.spawn_village_guard(v, i)
+		g.spawn_boss()

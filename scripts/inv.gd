@@ -1,3 +1,4 @@
+@tool
 class_name Inv
 extends RefCounted
 ## Слоты инвентаря в стиле Rust. Слот — null или {"id": String, "n": int[, "mag": int]}.
@@ -51,7 +52,7 @@ static func add_stack(slots: Array, st: Dictionary) -> int:
 	if Items.stack_of(st["id"]) <= 1:
 		for i in slots.size():
 			if slots[i] == null:
-				slots[i] = st.duplicate()
+				slots[i] = st.duplicate(true)
 				return 0
 		return int(st["n"])
 	return add(slots, st["id"], int(st["n"]))

@@ -266,6 +266,21 @@ func _make_slot(key: String, i: int) -> Panel:
 	tag.position = Vector2(6, 2)
 	tag.size = Vector2(40, 16)
 	w.add_child(tag)
+	var dbg := ColorRect.new()
+	dbg.name = "DurBg"
+	dbg.color = Color(0, 0, 0, 0.55)
+	dbg.position = Vector2(S * 0.08, S - 8)
+	dbg.size = Vector2(S * 0.84, 5)
+	dbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dbg.visible = false
+	w.add_child(dbg)
+	var dbar := ColorRect.new()
+	dbar.name = "Dur"
+	dbar.position = Vector2(S * 0.08 + 1, S - 7)
+	dbar.size = Vector2(S * 0.84 - 2, 3)
+	dbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dbar.visible = false
+	w.add_child(dbar)
 	w.set_meta("id", "-")
 	w.gui_input.connect(_slot_input.bind(key, i))
 	w.set_drag_forwarding(_drag.bind(key, i, w), _can_drop.bind(key, i), _drop.bind(key, i))
@@ -299,6 +314,23 @@ func _fill(w: Panel, s, ph: String = "") -> void:
 		if s.has("mag"):
 			tag.text = str(int(s["mag"]))
 		w.tooltip_text = "%s\n%s" % [Items.item_name(id), String(Items.ITEMS.get(id, {}).get("desc", ""))]
+		var att := Items.att_of(s)
+		if not att.is_empty():
+			cnt.text = "+%d" % att.size()
+			var names: Array = []
+			for k in att:
+				names.append(Items.item_name(String(att[k])))
+			w.tooltip_text += "\nМодули: " + ", ".join(names)
+		var fr := Items.dur_frac(s)
+		if fr >= 0.0:
+			w.tooltip_text += "\nПрочность: %d / %d" % [ceili(Items.dur_of(s)), int(Items.max_dur(id))]
+	var fr2 := Items.dur_frac(s)
+	var dbar2: ColorRect = w.get_node("Dur")
+	(w.get_node("DurBg") as Control).visible = fr2 >= 0.0
+	dbar2.visible = fr2 >= 0.0
+	if fr2 >= 0.0:
+		dbar2.size.x = maxf(1.0, (S * 0.84 - 2) * fr2)
+		dbar2.color = Hud.dur_color(fr2)
 
 # ================= открытие и обновление =================
 func open(c: Dictionary = {}) -> void:
@@ -320,8 +352,8 @@ func _build_cont_grid() -> void:
 	var items: Array = cont["items"]
 	for i in items.size():
 		var w := _make_slot("cont", i)
-		if cont.get("kind", "") == "furnace" and i == 0:
-			var l: Label = hud._label("ТОПЛИВО", 9, Hud.C_DIM, hud.f_bold)
+		if Deploy.burns(String(cont.get("kind", ""))) and i == 0:
+			var l: Label = hud._label("МАСЛО" if Deploy.is_lamp(String(cont.get("kind", ""))) else "ТОПЛИВО", 9, Hud.C_DIM, hud.f_bold)
 			l.position = Vector2(6, S - 15)
 			w.add_child(l)
 		cont_grid.add_child(w)
@@ -334,6 +366,20 @@ func _build_cont_grid() -> void:
 		icon_id = String(cont["kind"])
 	elif cont.get("kind", "") == "bag":
 		icon_id = "chest"
+	elif cont.get("kind", "") == "body" or cont.get("kind", "") == "corpse":
+		# тело: у туши — мясо, у человека — одежда
+		icon_id = "raw_meat" if bool(cont.get("animal", false)) else "burlap_shirt"
+	else:
+		# контейнеры монументов: своя картинка у каждого типа
+		var ck := str(cont.get("kind", ""))
+		if cont.get("model") is String:
+			ck = String(cont["model"])
+		if ck.begins_with("case_") or ck.begins_with("card_"):
+			ck = "case"
+		var cid := String({"barrel": "cont_barrel", "wood": "cont_crate", "wreck": "cont_crate", "chest": "cont_chest", "military": "cont_military",
+			"elite": "cont_elite", "case": "cont_case", "airdrop": "cont_military"}.get(ck, ""))
+		if cid != "" and Icons.has(cid):
+			icon_id = cid
 	cont_icon.add_child(Icons.rect(icon_id, 34))
 
 func refresh() -> void:
@@ -361,7 +407,7 @@ func refresh() -> void:
 	for k in vit_rows:
 		(vit_rows[k] as Label).text = "%d" % int(ceil(float(vals[k])))
 	var st: Dictionary = game.stats
-	stats_lbl.text = "Зомби: %d  ·  Бандиты: %d  ·  Спасено: %d\nСвободно ячеек: %d из 30" % [st["zombies"], st["bandits"], st["rescued"], p.free_slots()]
+	stats_lbl.text = "Зомби: %d  ·  Бандиты: %d  ·  Спасено: %d\nДобыто зверей: %d  ·  Поймано рыбы: %d\nСвободно ячеек: %d из 30" % [st["zombies"], st["bandits"], st["rescued"], int(st.get("animals", 0)), int(st.get("fish", 0)), p.free_slots()]
 	_refresh_cont()
 	_refresh_detail()
 
@@ -372,7 +418,7 @@ func _refresh_cont() -> void:
 	cont_card.visible = true
 	cont_title.text = String(cont.get("name", "Ящик"))
 	var is_dep: bool = cont.get("type", "") == "deploy"
-	var furnace: bool = cont.get("kind", "") == "furnace"
+	var furnace: bool = Deploy.burns(String(cont.get("kind", "")))
 	btn_fire.visible = furnace
 	btn_pick.visible = is_dep
 	btn_pick.disabled = not Inv.is_empty(cont["items"])
@@ -383,11 +429,22 @@ func _refresh_cont() -> void:
 		var lit: bool = cont.get("lit", false)
 		btn_fire.text = "Потушить" if lit else "Зажечь"
 		cont_status.text = "горит" if lit else ""
-		if not lit and Inv.count(cont["items"], "wood") <= 0:
-			cont_status.text = "положите дрова"
+		if not lit and Inv.count(cont["items"], Deploy.fuel_of(String(cont.get("kind", "")))) <= 0:
+			cont_status.text = "залейте ламповое масло" if Deploy.is_lamp(String(cont.get("kind", ""))) else "положите дрова"
 			cont_status.add_theme_color_override("font_color", Hud.C_DIM)
 		else:
 			cont_status.add_theme_color_override("font_color", Hud.C_ACC)
+	elif String(cont.get("kind", "")) == "composter":
+		var units := 0
+		for cs in cont["items"]:
+			if cs != null and Farm.ORGANIC.has(String(cs["id"])):
+				units += int(Farm.ORGANIC[String(cs["id"])]) * int(cs["n"])
+		cont_status.text = ("преет: %d орг." % units) if units >= Farm.COMPOST_NEED else "положите остатки еды"
+		cont_status.add_theme_color_override("font_color", Hud.C_ACC if units >= Farm.COMPOST_NEED else Hud.C_DIM)
+	elif Deploy.is_cupboard(String(cont.get("kind", ""))):
+		var has := Deploy.cup_has_res(cont)
+		cont_status.text = "чинит дом" if has else "положите материалы"
+		cont_status.add_theme_color_override("font_color", Hud.C_ACC if has else Hud.C_DIM)
 
 func _refresh_detail() -> void:
 	for c in detail.get_children():
@@ -432,14 +489,34 @@ func _refresh_detail() -> void:
 		detail.add_child(hud._stat_row("Урон", "%d%s" % [int(wd["damage"]), (" ×%d" % int(wd["pellets"])) if int(wd.get("pellets", 1)) > 1 else ""]))
 		detail.add_child(hud._stat_row("Дальность", "%d м" % int(wd["range"])))
 		if not wd["melee"]:
-			detail.add_child(hud._stat_row("Магазин", "%d / %d" % [int(s.get("mag", 0)), int(wd["mag"])]))
+			detail.add_child(hud._stat_row("Магазин", "%d / %d" % [int(s.get("mag", 0)), Items.mag_of(s)]))
 			detail.add_child(hud._stat_row("Патроны", "%s — %d" % [Items.item_name(wd["ammo"]), game.player.count(wd["ammo"])]))
+		if not wd["melee"]:
+			_att_rows(s, id)
 		if wd.has("gather"):
 			var gth: Dictionary = wd["gather"]
 			detail.add_child(hud._stat_row("Добыча за удар", "дерево %d · камень %d" % [int(gth["wood"]), int(gth["ore"])]))
+	if Items.has_dur(id):
+		var fr := Items.dur_frac(s)
+		var dl2: Control = hud._stat_row("Прочность", "%d / %d" % [ceili(Items.dur_of(s)), int(Items.max_dur(id))])
+		detail.add_child(dl2)
+		var bar_bg := ColorRect.new()
+		bar_bg.color = Color(0, 0, 0, 0.5)
+		bar_bg.custom_minimum_size = Vector2(0, 6)
+		detail.add_child(bar_bg)
+		var bar := ColorRect.new()
+		bar.color = Hud.dur_color(fr)
+		bar.size = Vector2(0, 6)
+		bar_bg.resized.connect(func(): bar.size = Vector2(bar_bg.size.x * fr, 6))
+		bar_bg.add_child(bar)
+		var rc := Player.repair_cost(s)
+		if not rc.is_empty():
+			detail.add_child(hud._stat_row("Ремонт", Building.cost_text(rc)))
 	if it.has("wear"):
 		detail.add_child(hud._stat_row("Слот", String(Inv.WEAR_NAMES[it["wear"]])))
 		detail.add_child(hud._stat_row("Защита", "%d%%" % roundi(float(it["protect"]) * 100.0)))
+		if float(it.get("warm", 0.0)) > 0.0:
+			detail.add_child(hud._stat_row("Тепло", "+%d °C в холоде" % roundi(float(it["warm"]))))
 	if it.has("use"):
 		var u: Dictionary = it["use"]
 		var parts: Array = []
@@ -449,9 +526,35 @@ func _refresh_detail() -> void:
 			parts.append("+%d сытости" % u["food"])
 		if u.has("water"):
 			parts.append("+%d воды" % u["water"])
+		if bool(u.get("cure", false)):
+			parts.append("снимает отравление и тошноту")
 		detail.add_child(hud._stat_row("Эффект", ", ".join(parts)))
+		if float(it.get("raw", 0.0)) > 0.0:
+			var rl: Control = hud._stat_row("Сырое", "отравление с шансом %d%%" % roundi(float(it["raw"]) * 100.0))
+			detail.add_child(rl)
+	if Items.is_att(id):
+		var guns: Array = []
+		for g in Items.ATTACH[id]["guns"]:
+			guns.append(Items.item_name(String(g)))
+		detail.add_child(hud._stat_row("Место", String(Items.ATT_SLOT_NAMES[Items.ATTACH[id]["slot"]])))
+		var gl: Label = hud._label("Подходит: " + ", ".join(guns) + ". Перетащите модуль на оружие в инвентаре — он встанет на своё место.", 14, Hud.C_GOOD)
+		gl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail.add_child(gl)
 	if Crafting.SMELT.has(id):
 		detail.add_child(hud._stat_row("В печи", Items.item_name(Crafting.SMELT[id])))
+	if it.has("seed") and Farm.CROPS.has(String(it["seed"])):
+		var cd: Dictionary = Farm.CROPS[String(it["seed"])]
+		var best := "spring"
+		for sn in Farm.SEASONS:
+			if float(cd["season"][sn]) > float(cd["season"][best]):
+				best = sn
+		detail.add_child(hud._stat_row("Созревает", "≈%d мин в хороших условиях" % roundi(float(cd["grow"]) / 60.0)))
+		detail.add_child(hud._stat_row("Удобно", "%d…%d °C, лучший сезон — %s" % [int(cd["temp"][0]), int(cd["temp"][1]), String(Farm.SEASON_NAMES[best]).to_lower()]))
+		detail.add_child(hud._stat_row("Пьёт", ["мало", "умеренно", "много"][clampi(int((float(cd["drink"]) - 0.6) / 0.4), 0, 2)]))
+	if it.has("fert"):
+		detail.add_child(hud._stat_row("Плодородие", "+%d%% грядке" % roundi(float(it["fert"]) * 100.0)))
+	if Farm.ORGANIC.has(id):
+		detail.add_child(hud._stat_row("В компостер", "%d орг. (нужно %d на порцию)" % [int(Farm.ORGANIC[id]), Farm.COMPOST_NEED]))
 	detail.add_child(hud._stat_row("В стопке", "%d / %d" % [int(s["n"]), Items.stack_of(id)]))
 	if it.has("price"):
 		detail.add_child(hud._stat_row("Продать торговцу", "%d" % Items.sell_price_of(id, int(s["n"]))))
@@ -466,24 +569,75 @@ func _refresh_detail() -> void:
 				htxt = "Возьмите в руки: ЛКМ по постройке — ремонт, ПКМ — улучшить, повернуть или снести."
 			"door_wood":
 				htxt = "Возьмите в руки и наведите на дверной проём. ЛКМ — поставить, E — открыть или закрыть."
+			"wall_spikes":
+				htxt = "Возьмите в руки и наведите на землю. R — повернуть, ЛКМ — поставить. Сквозь колья можно пройти, но медленно и с ранами. Киянка — ремонт и «Повернуть»."
 			"lock":
 				htxt = "Возьмите в руки и нажмите ЛКМ по своей двери — открывать её сможете только вы."
+			"wall_lamp":
+				htxt = "Возьмите в руки и наведите на стену дома или отвесную скалу — светильник вешается только на стену. ЛКМ — повесить, E — заправить маслом и зажечь."
 		var hint: Label = hud._label(htxt, 14, Hud.C_GOOD)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_child(hint)
 	var bh := HBoxContainer.new()
 	bh.add_theme_constant_override("separation", 8)
 	detail.add_child(bh)
+	if id == "raw_fish" and sel_key != "cont":
+		bh.add_child(hud._button("Разделать", _butcher_sel, 15, "Primary"))
 	if it.has("use"):
-		bh.add_child(hud._button("Использовать", _use_sel, 15, "Primary"))
+		bh.add_child(hud._button("Съесть" if float(it.get("raw", 0.0)) > 0.0 else "Использовать", _use_sel, 15, "" if id == "raw_fish" else "Primary"))
 	if it.has("wear"):
 		bh.add_child(hud._button("Снять" if sel_key == "wear" else "Надеть", quick_move.bind(sel_key, sel_i), 15, "Primary"))
+	if not Player.repair_cost(s).is_empty():
+		var why: String = game.player.repair_blocker(s, game.workbench_level())
+		var rb: Button = hud._button("Починить", _repair_sel, 15, "Primary" if why == "" else "")
+		rb.disabled = why != ""
+		rb.tooltip_text = why if why != "" else "Восстановить прочность полностью"
+		bh.add_child(rb)
 	if int(s["n"]) > 1:
 		bh.add_child(hud._button("Разделить", _split_sel, 15))
 	bh.add_child(hud._button("Выбросить", _drop_sel, 15))
 
+## Модули на оружии в карточке: каждое место — значок, название и кнопка «Снять»
+func _att_rows(s: Dictionary, id: String) -> void:
+	var slots: Array = []
+	for aid in Items.ATTACH:
+		var sl := String(Items.ATTACH[aid]["slot"])
+		if Items.can_attach(id, String(aid)) and not slots.has(sl):
+			slots.append(sl)
+	if slots.is_empty():
+		return
+	detail.add_child(hud._label("МОДУЛИ", 13, Hud.C_DIM, hud.f_bold))
+	var att := Items.att_of(s)
+	for sl in slots:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var aid := String(att.get(sl, ""))
+		if aid != "":
+			row.add_child(Icons.rect(aid, 30))
+		else:
+			var ph := Control.new()
+			ph.custom_minimum_size = Vector2(30, 30)
+			row.add_child(ph)
+		var l: Label = hud._label("%s: %s" % [Items.ATT_SLOT_NAMES[sl], Items.item_name(aid) if aid != "" else "пусто"], 14, Hud.C_TEXT if aid != "" else Hud.C_DIM)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(l)
+		if aid != "" and sel_key != "cont":
+			row.add_child(hud._button("Снять", _detach_sel.bind(String(sl)), 13))
+		detail.add_child(row)
+
+func _detach_sel(slot: String) -> void:
+	var a: Array = arr(sel_key)
+	if sel_i < 0 or sel_i >= a.size() or a[sel_i] == null:
+		return
+	game.player.detach(a, sel_i, slot)
+	game.sfx.play("click", 0.5)
+	refresh()
+
 func _kind_name(id: String) -> String:
 	var it: Dictionary = Items.ITEMS.get(id, {})
+	if it.get("att", false):
+		return "Модуль для оружия"
 	if it.get("tool", false):
 		return "Инструмент"
 	if it.get("weapon", false):
@@ -496,6 +650,12 @@ func _kind_name(id: String) -> String:
 		return "Боеприпасы"
 	if it.has("deploy") or it.has("build"):
 		return "Постройка"
+	if it.has("seed"):
+		return "Семена"
+	if it.has("fert"):
+		return "Удобрение"
+	if it.has("bucket"):
+		return "Инструмент фермера"
 	if id == "scrap":
 		return "Валюта"
 	if int(it.get("stack", 1)) >= 1000:
@@ -506,7 +666,17 @@ func _kind_name(id: String) -> String:
 func _can_place(key: String, j: int, id: String) -> bool:
 	if key == "wear":
 		return String(Items.ITEMS.get(id, {}).get("wear", "")) == String(Inv.WEAR_SLOTS[j])
+	if key == "cont" and not cont.is_empty() and Deploy.is_cupboard(String(cont.get("kind", ""))) and not Deploy.CUP_RES.has(id):
+		return false
+	if key == "cont" and not cont.is_empty() and String(cont.get("kind", "")) == "composter" and not Farm.ORGANIC.has(id) and id != "compost":
+		return false
 	return true
+
+const CUP_REFUSE := "В шкаф строителя кладут только дерево, камень и металл"
+const COMPOST_REFUSE := "В компостер кладут остатки еды: ягоды, грибы, фрукты, урожай, рыбу и мясо"
+
+func _refuse_msg() -> String:
+	return COMPOST_REFUSE if String(cont.get("kind", "")) == "composter" else CUP_REFUSE
 
 ## Перенос n штук из ячейки (fk, i) в (tk, j): в пустую, в такую же стопку или обмен местами
 func move(fk: String, i: int, tk: String, j: int, n: int) -> bool:
@@ -519,8 +689,22 @@ func move(fk: String, i: int, tk: String, j: int, n: int) -> bool:
 		return false
 	n = clampi(n, 1, int(src["n"]))
 	if not _can_place(tk, j, src["id"]):
+		if tk == "cont":
+			hud.message(_refuse_msg(), "warn")
 		return false
 	var dst = B[j]
+	# модуль, брошенный на оружие в инвентаре, ставится на него
+	if dst != null and Items.is_att(String(src["id"])) and tk != "cont" and Items.WEAPONS.has(String(dst["id"])) \
+			and Items.can_attach(String(dst["id"]), String(src["id"])):
+		var err: String = game.player.attach(A, i, B, j)
+		if err != "":
+			hud.message(err, "warn")
+			return false
+		hud.message("Установлено: %s → %s" % [Items.item_name(String(src["id"])), Items.item_name(String(dst["id"]))], "good")
+		sel_key = tk
+		sel_i = j
+		_after_change(fk == "cont")
+		return true
 	if dst == null:
 		if n >= int(src["n"]):
 			B[j] = src
@@ -590,6 +774,9 @@ func quick_move(key: String, i: int) -> void:
 		hud.message("Нет места в инвентаре", "warn")
 		return
 	if not cont.is_empty():
+		if not _can_place("cont", 0, String(s["id"])):
+			hud.message(_refuse_msg(), "warn")
+			return
 		var left2 := Inv.add_stack(cont["items"], s)
 		if left2 >= int(s["n"]):
 			hud.message("В «%s» нет места" % String(cont["name"]), "warn")
@@ -665,6 +852,25 @@ func _drop_items(key: String, i: int, n: int) -> void:
 func _use_sel() -> void:
 	game.player.use_slot(arr(sel_key), sel_i)
 
+## Разделать рыбу из выбранной ячейки (филе и жир — в инвентарь)
+func _butcher_sel() -> void:
+	var a: Array = arr(sel_key)
+	if sel_i < 0 or sel_i >= a.size():
+		return
+	game.player.butcher_fish(a, sel_i)
+	if sel_i < a.size() and a[sel_i] == null:
+		sel_key = ""
+		sel_i = -1
+	refresh()
+
+func _repair_sel() -> void:
+	var a: Array = arr(sel_key)
+	if sel_i < 0 or sel_i >= a.size():
+		return
+	if game.player.repair_slot(a, sel_i, game.workbench_level()):
+		hud.message("Починено: %s" % Items.item_name(String(a[sel_i]["id"])), "good")
+	refresh()
+
 func _split_sel() -> void:
 	var A: Array = arr(sel_key)
 	var s = A[sel_i] if sel_i >= 0 and sel_i < A.size() else null
@@ -687,7 +893,7 @@ func _sort() -> void:
 	_after_change(false)
 
 func _toggle_fire() -> void:
-	if cont.get("kind", "") == "furnace":
+	if Deploy.burns(String(cont.get("kind", ""))):
 		game.set_furnace_lit(cont, not cont.get("lit", false))
 		refresh()
 
@@ -903,8 +1109,8 @@ func _recipe_tile(rid: String, p, wb: int) -> Button:
 	b.custom_minimum_size = Vector2(86, 86)
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(select_recipe.bind(rid))
-	b.tooltip_text = Items.item_name(rid)
-	var ic := Icons.rect(rid, 62)
+	b.tooltip_text = Items.item_name(Crafting.out_id(rid))
+	var ic := Icons.rect(Crafting.out_id(rid), 62)
 	ic.position = Vector2(12, 10)
 	ic.size = Vector2(62, 62)
 	b.add_child(ic)
@@ -944,25 +1150,28 @@ func _refresh_recipe(p, wb: int) -> void:
 		return
 	var rid := sel_recipe
 	var r: Dictionary = Crafting.RECIPES[rid]
-	var it: Dictionary = Items.ITEMS.get(rid, {})
+	var it: Dictionary = Items.ITEMS.get(Crafting.out_id(rid), {})
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 14)
 	rec_detail.add_child(head)
-	head.add_child(Icons.rect(rid, 96))
+	head.add_child(Icons.rect(Crafting.out_id(rid), 96))
 	var hv := VBoxContainer.new()
 	hv.alignment = BoxContainer.ALIGNMENT_CENTER
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(hv)
-	var nm: Label = hud._label(Items.item_name(rid) + ("  ×%d" % int(r["out"]) if int(r["out"]) > 1 else ""), 22, Hud.C_TEXT, hud.f_title)
+	var nm: Label = hud._label(Items.item_name(Crafting.out_id(rid)) + ("  ×%d" % int(r["out"]) if int(r["out"]) > 1 else ""), 22, Hud.C_TEXT, hud.f_title)
 	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hv.add_child(nm)
-	hv.add_child(hud._label("%s  ·  %d с" % [_kind_name(rid), int(r["time"])], 14, Hud.C_ACC, hud.f_bold))
+	hv.add_child(hud._label("%s  ·  %d с" % [_kind_name(Crafting.out_id(rid)), int(r["time"])], 14, Hud.C_ACC, hud.f_bold))
 	var dl: Label = hud._label(String(it.get("desc", "")), 14, Hud.C_DIM)
 	dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rec_detail.add_child(dl)
 	if int(r["wb"]) > 0:
 		var ok := wb >= int(r["wb"])
 		rec_detail.add_child(hud._label(("✓ " if ok else "✕ ") + "Верстак ур. %d рядом" % int(r["wb"]), 15, Hud.C_GOOD if ok else Hud.C_WARN, hud.f_bold))
+	if bool(r.get("fire", false)):
+		var fok := Crafting.near_fire(p)
+		rec_detail.add_child(hud._label(("✓ " if fok else "✕ ") + "Горящий костёр или печь рядом", 15, Hud.C_GOOD if fok else Hud.C_WARN, hud.f_bold))
 	rec_detail.add_child(hud._sep())
 	rec_detail.add_child(hud._label("НУЖНО", 13, Hud.C_DIM, hud.f_bold))
 	var known := Crafting.known(p, rid)
@@ -1194,7 +1403,7 @@ func _refresh_tech_detail(p, wb: int) -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 14)
 	tech_detail.add_child(head)
-	head.add_child(Icons.rect(rid, 96))
+	head.add_child(Icons.rect(Crafting.out_id(rid), 96))
 	var hv := VBoxContainer.new()
 	hv.alignment = BoxContainer.ALIGNMENT_CENTER
 	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1323,9 +1532,9 @@ func tick_ui() -> void:
 			b.theme_type_variation = "SlotActive" if i == 0 else "Slot"
 			b.custom_minimum_size = Vector2(64, 64)
 			b.focus_mode = Control.FOCUS_NONE
-			b.tooltip_text = "%s — отменить" % Items.item_name(e["rid"])
+			b.tooltip_text = "%s — отменить" % Items.item_name(Crafting.out_id(String(e["rid"])))
 			b.pressed.connect(_cancel.bind(i))
-			var ic := Icons.rect(e["rid"], 46)
+			var ic := Icons.rect(Crafting.out_id(String(e["rid"])), 46)
 			ic.position = Vector2(9, 6)
 			ic.size = Vector2(46, 46)
 			b.add_child(ic)
