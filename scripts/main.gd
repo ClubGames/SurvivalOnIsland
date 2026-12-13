@@ -5677,11 +5677,11 @@ func _test_v18() -> bool:
 	var look: float = (-nd.basis.z).normalized().dot((e["vel"] as Vector3).normalized()) if is_instance_valid(nd) else 0.0
 	_log("стрела: за 0.8 с упала на %.2f м, пролетела %.1f м, направление %.3f" % [drop, (e["pos"] as Vector3).z - from.z, look])
 	# падение сверяем с пройденным путём: при 1 к/с (снимки) стрела успевает пролететь меньше, но дуга та же
-	var flown: float = (e["pos"] as Vector3).z - from.z
-	var tf: float = flown / Arrows.SPEED
-	var want: float = 0.5 * Arrows.GRAV * tf * tf
-	if flown < 20.0 or drop < want * 0.6 or drop > want * 1.6 + 0.2 or look < 0.97:
-		errs.append("стрела летит не по баллистике: падение %.2f м (ждём %.2f за %.1f м), направление %.3f" % [drop, want, flown, look])
+	var ar_flown: float = (e["pos"] as Vector3).z - from.z
+	var ar_t: float = ar_flown / Arrows.SPEED
+	var ar_want: float = 0.5 * Arrows.GRAV * ar_t * ar_t
+	if ar_flown < 20.0 or drop < ar_want * 0.6 or drop > ar_want * 1.6 + 0.2 or look < 0.97:
+		errs.append("стрела летит не по баллистике: падение %.2f м (ждём %.2f за %.1f м), направление %.3f" % [drop, ar_want, ar_flown, look])
 	if arrows.flying.has(e):
 		arrows.flying.erase(e)
 		arrows._drop(e)
