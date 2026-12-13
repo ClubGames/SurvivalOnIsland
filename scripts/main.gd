@@ -4948,7 +4948,7 @@ func _test_v15() -> bool:
 		var c := keep_pos + Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 60.0)
 		var ok := true
 		for k in [Vector3(-4.5, 0, 0), Vector3(4.5, 0, 0), Vector3(0, 0, 0), Vector3(0, 0, 4.5), Vector3(0, 0, -4.5)]:
-			if world.h(c.x + k.x, c.z + k.z) < 1.2 or not world.near_monument(c.x + k.x, c.z + k.z, 6.0).is_empty():
+			if world.h(c.x + k.x, c.z + k.z) < 1.2 or not world.near_monument(c.x + k.x, c.z + k.z, 6.0).is_empty() or _near_cave(c.x + k.x, c.z + k.z, 8.0):
 				ok = false
 		if ok:
 			bc = c
@@ -5163,7 +5163,7 @@ func _test_v152() -> bool:
 		var c := keep_pos + Vector3(cos(a), 0, sin(a)) * randf_range(20.0, 70.0)
 		var ok := true
 		for k in [Vector3(-4.5, 0, -4.5), Vector3(4.5, 0, 4.5), Vector3(0, 0, 0), Vector3(-4.5, 0, 4.5), Vector3(4.5, 0, -4.5), Vector3(0, 0, 9.0)]:
-			if world.h(c.x + k.x, c.z + k.z) < 1.2 or not world.near_monument(c.x + k.x, c.z + k.z, 8.0).is_empty():
+			if world.h(c.x + k.x, c.z + k.z) < 1.2 or not world.near_monument(c.x + k.x, c.z + k.z, 8.0).is_empty() or _near_cave(c.x + k.x, c.z + k.z, 8.0):
 				ok = false
 		if ok:
 			bc = c
@@ -5504,7 +5504,7 @@ func _test_v17() -> bool:
 			var r := randf() * 160.0
 			var px := c.x + cos(a) * r
 			var pz := c.y + sin(a) * r
-			if T.biome(px, pz) == b and world.h(px, pz) > 3.0 and T.slope(px, pz) < 0.3 and world.near_monument(px, pz, 6.0).is_empty():
+			if T.biome(px, pz) == b and world.h(px, pz) > 3.0 and T.slope(px, pz) < 0.3 and world.near_monument(px, pz, 6.0).is_empty() and not _near_cave(px, pz, 8.0):
 				return Vector3(px, world.h(px, pz) + 0.3, pz)
 		return Vector3.INF
 	hour = 12.0
@@ -5655,7 +5655,7 @@ func _test_v18() -> bool:
 		var x := cos(a) * d
 		var z := sin(a) * d
 		var hh := world.h(x, z)
-		if hh < 3.0 or T.slope(x, z) > 0.12 or T.slope(x + 12.0, z) > 0.15 or not world.near_monument(x, z, 25.0).is_empty():
+		if hh < 3.0 or T.slope(x, z) > 0.12 or T.slope(x + 12.0, z) > 0.15 or not world.near_monument(x, z, 25.0).is_empty() or _near_cave(x, z, 25.0):
 			continue
 		var e0 := Vector3(x, hh + 1.6, z)
 		var e1 := Vector3(x + 12.0, world.h(x + 12.0, z) + 1.2, z)
@@ -9532,7 +9532,7 @@ func _test_v16() -> bool:
 				var ang := float(ai2) * TAU / 8.0
 				var gc0 := player.position + Vector3(cos(ang), 0, sin(ang)) * ring
 				var ghc := world.h(gc0.x, gc0.z)
-				if ghc < 1.5:
+				if ghc < 1.5 or _near_cave(gc0.x, gc0.z, 22.0):
 					continue
 				var gpe := Vector3(gc0.x, ghc + 0.8, gc0.z)
 				for dv: Vector3 in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(0.7, 0, 0.7), Vector3(-0.7, 0, -0.7), Vector3(0.7, 0, -0.7), Vector3(-0.7, 0, 0.7)]:
@@ -10008,7 +10008,7 @@ func _net_shot() -> void:
 		var x := randf_range(-250.0, 250.0)
 		var z := randf_range(-250.0, 250.0)
 		var hh := world.h(x, z)
-		if hh > 3.0 and hh < 25.0 and world.near_monument(x, z, 25.0).is_empty() and absf(world.h(x + 6.0, z) - hh) < 1.0 and absf(world.h(x, z - 6.0) - hh) < 1.0:
+		if hh > 3.0 and hh < 25.0 and world.near_monument(x, z, 25.0).is_empty() and not _near_cave(x, z, 20.0) and absf(world.h(x + 6.0, z) - hh) < 1.0 and absf(world.h(x, z - 6.0) - hh) < 1.0:
 			player.position = Vector3(x, hh + 0.1, z)
 			break
 	player.yaw = 0.0
