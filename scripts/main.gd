@@ -7610,6 +7610,244 @@ func _test_v320() -> bool:
 		_log("V32 ОШИБКА: " + str(e))
 	return false
 
+func _test_v330() -> bool:
+	var errs: Array = []
+	_log("V33: пещеры")
+	hud.close_panel(true)
+	if player.riding():
+		player.dismount(false)
+	if player.seated():
+		player.stand_up()
+	player.stop_gesture()
+	var keep_pos := player.position
+	var keep_hour := hour
+	var keep_weapon: String = player.weapon
+	player.hp = 100.0
+	# 1. предметы, иконки, рецепты, добыча
+	for id in ["crystal", "glow_mushroom", "cave_fish", "lens", "crystal_lamp"]:
+		if not Items.ITEMS.has(id):
+			errs.append("нет предмета %s" % id)
+		elif not Icons.has(id):
+			errs.append("нет иконки %s" % id)
+	for mi in ["map_cave", "map_grotto"]:
+		if not Icons.has(mi):
+			errs.append("нет значка карты %s" % mi)
+	for rid in ["glass_crystal", "lens", "crystal_lamp"]:
+		if not Crafting.RECIPES.has(rid):
+			errs.append("нет рецепта %s" % rid)
+	if not Items.COMPONENTS.has("lens"):
+		errs.append("линза не в списке деталей")
+	if not Deploy.NAMES.has("crystal_lamp"):
+		errs.append("хрустальный светильник не ставится")
+	for lk in ["cave", "cave_chest", "fish_cave"]:
+		if Items.roll_loot(lk).is_empty():
+			errs.append("пустая добыча %s" % lk)
+	var fishes := 0
+	for i in 40:
+		if Items.roll_loot("fish_cave").has("cave_fish"):
+			fishes += 1
+	if fishes < 15:
+		errs.append("слепая рыба ловится редко: %d из 40" % fishes)
+	# 2. мир: 2 большие пещеры и гроты, содержимое
+	var n_cave := 0
+	var n_grotto := 0
+	for c in world.caves:
+		if String(c["type"]) == "cave":
+			n_cave += 1
+		else:
+			n_grotto += 1
+	_log("V33: больших пещер %d, гротов %d" % [n_cave, n_grotto])
+	if n_cave < 2 or n_grotto < 3:
+		errs.append("пещер мало: больших %d, гротов %d" % [n_cave, n_grotto])
+	var ores := {}
+	for e in world.harvest_all:
+		if bool(e.get("cave", false)):
+			ores[String(e["ore"])] = int(ores.get(String(e["ore"]), 0)) + 1
+	var cnt := {"glow_mushroom": 0, "cave_note": 0, "crate": 0}
+	for it in world.interactables:
+		if not bool(it.get("cave", false)) and String(it.get("type", "")) != "cave_note" and not String(it.get("kind", "")).begins_with("cave"):
+			continue
+		if String(it.get("kind", "")) == "glow_mushroom":
+			cnt["glow_mushroom"] += 1
+		elif String(it.get("type", "")) == "cave_note":
+			cnt["cave_note"] += 1
+		elif String(it.get("type", "")) == "container":
+			cnt["crate"] += 1
+	_log("V33: жилы %s, содержимое %s" % [str(ores), str(cnt)])
+	if int(ores.get("crystal", 0)) < 4 or int(ores.get("metal", 0)) < 3:
+		errs.append("мало жил в пещерах: %s" % str(ores))
+	if int(cnt["glow_mushroom"]) < 10 or int(cnt["cave_note"]) < 2 or int(cnt["crate"]) < 3:
+		errs.append("мало содержимого пещер: %s" % str(cnt))
+	var lake_cave := {}
+	for c in world.caves:
+		if not (c.get("lake", {}) as Dictionary).is_empty():
+			lake_cave = c
+	if lake_cave.is_empty():
+		errs.append("нет подземного озера")
+	if n_cave == 0:
+		for e in errs:
+			_log("V33 ОШИБКА: " + str(e))
+		return false
+	var cv: Dictionary = {}
+	for c in world.caves:
+		if String(c["type"]) == "cave":
+			cv = c
+			break
+	# 3. темнота: снаружи светло, в глубине темно, под сводом нет дождя
+	var deep: Vector3 = cv["lair"]
+	var mouth: Vector3 = cv["mouth"]
+	var dk_in := Caves.darkness(world, deep + Vector3(0, 1.6, 0))
+	var dk_out := Caves.darkness(world, mouth + Vector3(0, 1.6, 0))
+	_log("V33: %s — темнота в глубине %.2f, у входа %.2f" % [cv["name"], dk_in, dk_out])
+	if dk_in < 0.6 or dk_out > 0.05:
+		errs.append("темнота: в глубине %.2f, снаружи %.2f" % [dk_in, dk_out])
+	if Caves.cave_in(world, deep + Vector3(0, 1.0, 0)).is_empty():
+		errs.append("логово пещерника не под сводом")
+	hour = 12.0
+	if Inv.count(player.belt, "torch") + Inv.count(player.main, "torch") == 0:
+		player.give("torch", 1, true)
+	player.set_weapon("fists")
+	player.position = deep + Vector3(1.0, 0.2, 0.0)
+	player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	for i in 30:
+		_cave_tick(0.1)
+	sky.update(hour)
+	_log("V33: в пещере днём — sky.cave %.2f, крыша %.0f, окружение %.3f" % [sky.cave, cave_roof, sky.env.ambient_light_energy])
+	if sky.cave < 0.6 or cave_roof < 0.5:
+		errs.append("в пещере светло: sky.cave %.2f, крыша %.0f" % [sky.cave, cave_roof])
+	# 4. свет: без огня его нет, факел и хрустальный светильник — есть
+	if Caves.light_near(self, player.position) != Vector3.INF:
+		errs.append("в пустой пещере нашёлся свет")
+	player.set_weapon("torch")
+	if player.weapon != "torch":
+		errs.append("факел не взять в руку: %s" % player.weapon)
+	elif Caves.light_near(self, player.position) == Vector3.INF:
+		errs.append("факел в руке не считается светом")
+	player.set_weapon("fists")
+	var lamp := spawn_deploy_local("crystal_lamp", player.position + Vector3(2.0, 0, 0), 0.0)
+	if lamp.is_empty() or Caves.light_near(self, player.position) == Vector3.INF:
+		errs.append("хрустальный светильник не светит")
+	elif lamp["node"].find_child("Light", true, false) == null:
+		errs.append("у хрустального светильника нет лампы")
+	if not lamp.is_empty():
+		pickup_deploy(lamp)
+		await _frames(2)
+		if deploys.has(lamp):
+			errs.append("хрустальный светильник не забирается")
+		_log("V33: светильник поставлен и забран")
+	# 5. пещерник: в темноте нападает, от света отступает
+	for a in actors:
+		if a is Animal and a.species == "lurker":
+			a.alive = false
+	var lk := spawn_animal("lurker", deep)
+	player.position = deep + Vector3(5.0, 0.2, 0.0)
+	var pc := world.h(player.position.x, player.position.z)
+	player.position.y = pc + 0.05
+	player.velocity = Vector3.ZERO
+	player.crouching = false
+	await get_tree().physics_frame
+	await _sim(2.5)
+	var hunted: bool = lk.target == player
+	_log("V33: пещерник в темноте — цель игрок %s, до игрока %.1f м" % [hunted, lk.position.distance_to(player.position)])
+	if not hunted:
+		errs.append("пещерник не нападает в темноте")
+	player.hp = 100.0
+	player.set_weapon("torch")
+	await _sim(1.5)
+	_log("V33: с факелом — бежит %.1f с, цель игрок %s" % [lk.flee_t, lk.target == player])
+	if lk.flee_t <= 0.0 and lk.target == player and lk.position.distance_to(player.position) < 3.0:
+		errs.append("пещерник не боится факела")
+	if Caves.cave_at(world, lk.position).is_empty():
+		errs.append("пещерник ушёл из пещеры")
+	lk.alive = false
+	lk.visible = false
+	player.set_weapon("fists")
+	player.hp = 100.0
+	if not player.alive:
+		player.alive = true
+	# 6. удочка: в подземном озере ловится слепая рыба
+	if not lake_cave.is_empty():
+		var lake: Dictionary = lake_cave["lake"]
+		var lc := Vector3(float(lake["x"]), float(lake["y"]), float(lake["z"]))
+		var best := Vector3.INF
+		for k in 24:
+			var ang := k * TAU / 24.0
+			var q := lc + Vector3(cos(ang), 0, sin(ang)) * (float(lake["r"]) + 1.2)
+			var qh: float = world.h(q.x, q.z)
+			if qh > lc.y and not Caves.cave_in(world, Vector3(q.x, qh + 1.0, q.z)).is_empty():
+				best = Vector3(q.x, qh, q.z)
+				break
+		if best == Vector3.INF:
+			errs.append("к озеру не подойти")
+		else:
+			player.position = best + Vector3(0, 0.05, 0)
+			player.velocity = Vector3.ZERO
+			await get_tree().physics_frame
+			_look_at(lc)
+			var ap: Vector3 = player.fishing.aim_point()
+			_log("V33: заброс в озеро — точка %s, вода %.2f" % [str(ap), lc.y])
+			if ap == Vector3.INF or absf(ap.y - lc.y) > 0.05:
+				errs.append("в подземное озеро не забросить: %s" % str(ap))
+	# 7. снимки
+	if shots_dir != "":
+		player.vm.visible = true
+		hud.console.run("weather clear")
+		hud.console.close()
+		var inner: Vector3 = cv["inner"]
+		player.position = inner + Vector3(0, 0.1, 0)
+		player.velocity = Vector3.ZERO
+		player.set_weapon("torch")
+		_look_at(deep + Vector3(0, 1.2, 0))
+		await get_tree().physics_frame
+		for i in 30:
+			_cave_tick(0.1)
+		sky.update(hour)
+		hud.update_hud(0.016)
+		await _frames(6)
+		await _shot("33_cave", 800)
+		player.set_weapon("fists")
+		for i in 30:
+			_cave_tick(0.1)
+		sky.update(hour)
+		await _frames(4)
+		await _shot("33_cave_dark", 640)
+		if not lake_cave.is_empty():
+			var lake2: Dictionary = lake_cave["lake"]
+			var lc2 := Vector3(float(lake2["x"]), float(lake2["y"]), float(lake2["z"]))
+			player.set_weapon("torch")
+			_look_at(lc2)
+			for i in 20:
+				_cave_tick(0.1)
+			await _frames(6)
+			await _shot("33_lake", 800)
+		player.position = mouth + Vector3(0, 0.1, 0) + (mouth - inner).normalized() * 6.0
+		player.position.y = world.h(player.position.x, player.position.z) + 0.1
+		_look_at(Vector3(float(cv["x"]), mouth.y + 2.5, float(cv["z"])))
+		await get_tree().physics_frame
+		for i in 30:
+			_cave_tick(0.1)
+		sky.update(hour)
+		await _frames(6)
+		await _shot("33_mouth", 800)
+		await _gallery_shot("33_held", ["crystal", "glow_mushroom", "cave_fish", "lens", "crystal_lamp"], false)
+	# вернуть всё как было
+	player.set_weapon(keep_weapon if keep_weapon != "" else "fists")
+	player.hp = 100.0
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	for i in 30:
+		_cave_tick(0.1)
+	hour = keep_hour
+	sky.update(hour)
+	if errs.is_empty():
+		_log("V33 OK")
+		return true
+	for e in errs:
+		_log("V33 ОШИБКА: " + str(e))
+	return false
+
 func _test_v310() -> bool:
 	var errs: Array = []
 	_log("V31: подводный мир")
@@ -11836,6 +12074,12 @@ func _run_autotest() -> void:
 		_log("V32 FAIL")
 		await _frames(2)
 		get_tree().quit(34)
+		return
+	var v330_ok: bool = await _test_v330()
+	if not v330_ok:
+		_log("V33 FAIL")
+		await _frames(2)
+		get_tree().quit(35)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:
