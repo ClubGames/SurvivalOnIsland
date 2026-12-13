@@ -62,6 +62,8 @@ ORDER = [
     "crude_oil", "gasoline", "engine", "motorbike", "car", "refinery", "pumpjack",
     # 0.31: подводный мир
     "pearl", "coral", "seaweed", "flippers", "diving_mask", "pearl_necklace", "ui_air",
+    # 0.32: детали и заготовки
+    "planks", "nails", "tanned_leather", "glue", "metal_sheet", "wire", "blade", "glass", "battery", "circuit",
 ]
 
 
