@@ -34,11 +34,15 @@ for i, l in enumerate(lines):
         cur = l[3:]
         continue
     low = l.lower()
-    if ("error" in low) and not any(x in low for x in secondary):
+    if ("error" in low) and not any(x in low for x in ("because of a parser error", "failed to compile depended", "cannot infer the type", "failed to load script")):
         at = lines[i + 1].strip() if i + 1 < len(lines) else ""
         item = f"{cur}: {l.strip()} {at}"
         if item not in prim:
             prim.append(item)
+sec = [l for l in lines if l.startswith("== scripts/caves")]
+if sec:
+    k = lines.index(sec[0])
+    print(f"::warning title={title} caves.gd::" + esc("\n".join(lines[k:k + 14]))[:3000])
 if prim:
     print(f"::error title={title} первичные ошибки::" + esc("\n".join(prim[:40]))[:3500])
 chunk = 60
