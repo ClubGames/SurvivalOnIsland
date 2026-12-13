@@ -11300,6 +11300,14 @@ func _flat_spot(c: Vector3, rad: float, w: float = 6.0) -> Vector3:
 		var hh := world.h(x, z)
 		if hh < 2.0 or hh > 35.0 or not world.near_monument(x, z, 25.0).is_empty():
 			continue
+		# 0.33: не в пещере и не у её входа
+		var by_cave := false
+		for cv in world.caves:
+			if Vector2(x - float(cv["x"]), z - float(cv["z"])).length() < float(cv["a"]) + 16.0:
+				by_cave = true
+				break
+		if by_cave:
+			continue
 		if not world.harvest_near(Vector3(x + w / 2.0 - 1.5, hh, z), 7.0).is_empty():
 			continue
 		var flat := true
@@ -11457,7 +11465,9 @@ func _test_building() -> bool:
 		await get_tree().physics_frame
 		npc_try_door(npc, PI)
 		if not bool(door["open"]):
-			errs.append("NPC не открыл незапертую дверь")
+			var dfrom := npc.position + Vector3(0, 1.0, 0)
+			var dr := _ray(dfrom, dfrom + Vector3(0, 0, -1.7), 1)
+			errs.append("NPC не открыл незапертую дверь (%s у %s, луч: %s, пещера %s)" % [npc.name, str(npc.position), str(dr.get("collider", "—")) + " " + str(dr.get("position", "")), str(Caves.cave_at(world, npc.position).get("name", "нет"))])
 		npc.position = npc_keep
 		# время закрытия — именно у этой двери; в проёме никого (по острову бродят NPC — на медленной машине кто-то
 		# мог забрести к дому, тогда дверь законно не захлопывается)
