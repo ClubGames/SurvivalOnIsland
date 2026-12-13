@@ -260,9 +260,9 @@ func wall_z(L: float, hh: float, t: float, lx: float, ly: float, lz: float, m: M
 		_reg_door(Vector3(lx, ly, lz), gap, gap_h if hh > gap_h else 99.0, Vector3.BACK)
 
 ## Контейнеры по ценности: бочка < ящик < сундук < военный ящик (Items.roll_loot)
-const CRATE_NAMES := {"sunken": "Затонувший сундук", "islet": "Тайник", "barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля",
+const CRATE_NAMES := {"sunken": "Затонувший сундук", "islet": "Тайник", "barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля", "cave": "Ящик шахтёров", "cave_chest": "Сундук шахтёров",
 	"elite": "Запертый ящик", "card_green": "Кейс смотрителя", "card_blue": "Кейс связиста", "card_red": "Кейс офицера"}
-const CRATE_RESPAWN := {"sunken": 1500.0, "islet": 1500.0, "barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0, "elite": 1200.0,
+const CRATE_RESPAWN := {"sunken": 1500.0, "cave": 900.0, "cave_chest": 1500.0, "islet": 1500.0, "barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0, "elite": 1200.0,
 	"card_green": 900.0, "card_blue": 900.0, "card_red": 900.0}
 ## Размер коллизии контейнера
 static func crate_size(kind: String) -> Vector3:
