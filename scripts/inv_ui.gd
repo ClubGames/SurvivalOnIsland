@@ -60,7 +60,7 @@ const TDX := 124.0       # шаг колонок
 const TDY := 108.0       # шаг рядов
 
 const CAT_ICONS := {"all": "chest", "tools": "stone_hatchet", "weapons": "machete", "ammo": "ammo_pistol", "medical": "medkit",
-	"clothing": "armor", "deploy": "workbench1", "resources": "wood"}
+	"clothing": "armor", "deploy": "workbench1", "resources": "wood", "parts": "gears"}
 
 func _init(h) -> void:
 	hud = h
@@ -1065,6 +1065,14 @@ func _set_cat(c: String) -> void:
 	cat = c
 	refresh_craft()
 
+## 0.32: переход к рецепту детали из списка «Нужно» (категория переключается, если рецепт в другой)
+func jump_recipe(rid: String) -> void:
+	if not Crafting.RECIPES.has(rid):
+		return
+	if cat != "all" and String(Crafting.RECIPES[rid]["cat"]) != cat:
+		cat = String(Crafting.RECIPES[rid]["cat"])
+	select_recipe(rid)
+
 func select_recipe(rid: String) -> void:
 	if sel_recipe != rid:
 		craft_n = 1
@@ -1177,12 +1185,19 @@ func _refresh_recipe(p, wb: int) -> void:
 	var known := Crafting.known(p, rid)
 	var n := craft_n if known else 1
 	var cost: Dictionary = r["cost"]
+	# длинные рецепты (пикап, двигатель) — плотнее, чтобы карточка не вылезала за окно
+	var dense := cost.size() > 5
+	var cbox := VBoxContainer.new()
+	cbox.add_theme_constant_override("separation", 2 if dense else 10)
+	rec_detail.add_child(cbox)
+	if dense:
+		dl.max_lines_visible = 3
 	for id in cost:
 		var need: int = int(cost[id]) * n
 		var have: int = p.count(id)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
-		row.add_child(Icons.rect(id, 30))
+		row.add_child(Icons.rect(id, 24 if dense else 30))
 		var l: Label = hud._label(Items.item_name(id), 15, Hud.C_TEXT)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -1190,7 +1205,21 @@ func _refresh_recipe(p, wb: int) -> void:
 		var v: Label = hud._label("%d / %d" % [have, need], 15, Hud.C_GOOD if have >= need else Hud.C_WARN, hud.f_bold)
 		v.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(v)
-		rec_detail.add_child(row)
+		# 0.32: деталь можно сделать — кнопка ведёт к её рецепту; если нет — подсказка, что её надо найти
+		var sub := Crafting.recipe_for(String(id))
+		if sub != "" and sub != rid:
+			var jb: Button = hud._button("›", jump_recipe.bind(sub), 18)
+			jb.custom_minimum_size = Vector2(34, 30)
+			jb.focus_mode = Control.FOCUS_NONE
+			jb.tooltip_text = "Рецепт: " + Items.item_name(String(id))
+			row.add_child(jb)
+		elif sub == "" and Items.COMPONENTS.has(String(id)):
+			var fl: Label = hud._label("найти", 12, Hud.C_DIM, hud.f_bold)
+			fl.tooltip_text = "Не крафтится: ищите в ящиках или купите у торговца"
+			fl.mouse_filter = Control.MOUSE_FILTER_STOP
+			fl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			row.add_child(fl)
+		cbox.add_child(row)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rec_detail.add_child(spacer)

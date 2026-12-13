@@ -28,10 +28,21 @@ const ITEMS := {
 	"gasoline": {"name": "Бензин", "icon": "⛽", "desc": "Топливо для машины, мотоцикла и моторной лодки. Берётся из инвентаря водителя или из багажника, когда кончается в баке. Одной канистры хватает машине на 1,5 минуты полного газа, мотоциклу — на 2,5, моторке — на 2.", "price": 8.0, "stack": 50},
 	# --- компоненты ---
 	"rope": {"name": "Верёвка", "icon": "∞", "desc": "Компонент для брони и построек. Ценится у жителей.", "price": 6.0, "stack": 50},
-	"gears": {"name": "Шестерёнки", "icon": "✲", "desc": "Компонент для сложного оружия.", "price": 10.0, "stack": 50},
-	"pipe": {"name": "Металлическая труба", "icon": "║", "desc": "Компонент для огнестрельного оружия.", "price": 12.0, "stack": 50},
+	"gears": {"name": "Шестерёнки", "icon": "✲", "desc": "Точёные зубчатые колёса. Винтовка, двигатель, моторная лодка, пикап.", "price": 10.0, "stack": 50},
+	"pipe": {"name": "Металлическая труба", "icon": "║", "desc": "Свёрнута из листа железа у верстака 2-го уровня. Стволы, глушитель, двигатель и выхлоп транспорта.", "price": 12.0, "stack": 50},
 	"engine": {"name": "Двигатель", "icon": "⚙", "desc": "Бензиновый мотор, собранный из труб, пружин и шестерёнок. Сердце машины, мотоцикла и нефтекачалки.", "price": 120.0, "stack": 5},
-	"spring": {"name": "Пружина", "icon": "§", "desc": "Компонент для огнестрельного оружия.", "price": 12.0, "stack": 50},
+	"spring": {"name": "Пружина", "icon": "§", "desc": "Навита из проволоки у верстака 2-го уровня. Спусковой механизм пистолета и винтовки, магазины, двигатель.", "price": 12.0, "stack": 50},
+	# --- 0.32: детали и заготовки — из сырья делаются у костра или верстака, часть попадается в ящиках и у торговцев ---
+	"planks": {"name": "Доски", "icon": "▤", "desc": "Распиленное бревно: 2 доски из 25 дерева. Ящики, двери, кровать, грядки, верстаки и шкаф строителя.", "price": 1.4, "stack": 200},
+	"nails": {"name": "Гвозди", "icon": "⊥", "desc": "Кованые гвозди: 10 штук из 5 металлических фрагментов. Скрепляют доски в ящиках, дверях, мебели и верстаках.", "price": 0.35, "stack": 500},
+	"tanned_leather": {"name": "Выделанная кожа", "icon": "▰", "desc": "Шкура, выдубленная у огня в отваре коры: мягкая и прочная. Ремни и рукояти инструментов, колчан, ласты, подкладка шлема и брони, седло мотоцикла.", "price": 4.0, "stack": 50},
+	"glue": {"name": "Клей", "icon": "◕", "desc": "Варится у огня из смолы с углём или из сырой рыбы. Склеивает маску, ласты, плот, лодку и глушитель.", "price": 3.0, "stack": 50},
+	"metal_sheet": {"name": "Лист железа", "icon": "▬", "desc": "Фрагменты, проплавленные и раскатанные в лист у верстака. Корпуса оружия, броня и шлем, трубы, кузова транспорта, верстак 2-го уровня.", "price": 16.0, "stack": 50},
+	"wire": {"name": "Проволока", "icon": "∿", "desc": "Тянется из металла у верстака: 3 мотка из 10 фрагментов. Пружины, проводка фонарей и транспорта, змеевик перегонного куба.", "price": 2.2, "stack": 100},
+	"blade": {"name": "Заготовка клинка", "icon": "⟋", "desc": "Кованая стальная полоса без рукояти. Из неё делают топор, мачете и меч.", "price": 24.0, "stack": 10},
+	"glass": {"name": "Стекло", "icon": "◇", "desc": "Дроблёный камень, сплавленный с углём у огня: мутное, с пузырьками, но прозрачное. Фонари и лампы, маска, часы, прицелы, фары.", "price": 3.0, "stack": 50},
+	"battery": {"name": "Батарейка", "icon": "▮", "desc": "Жестянка с серной кашей и угольным стержнем, обмотанная тканью. Питает фонарик, оружейный фонарь и лазер, заводит мотоцикл и пикап. Собирается у верстака или находится в ящиках.", "price": 10.0, "stack": 20},
+	"circuit": {"name": "Микросхема", "icon": "▦", "desc": "Плата из старой электроники. Сделать её на острове нельзя — только найти: в военных ящиках, сброшенных грузах, на островках и затонувших кораблях, у бандитов, или купить у оружейника. Нужна лазеру, голографическому прицелу и пикапу.", "price": 40.0, "stack": 10},
 	"watch": {"name": "Золотые часы", "icon": "◷", "desc": "Ценная вещь: можно продать. Пока часы в инвентаре, на экране видно точное время.", "price": 35.0, "stack": 10},
 	"wristwatch": {"name": "Часы", "icon": "◴", "desc": "Самодельные наручные часы. Пока они в инвентаре, на экране видно точное время; без часов — только время суток на глаз.", "price": 10.0, "stack": 5},
 	# --- ключ-карты монументов: зелёная → синяя → красная ---
@@ -250,40 +261,51 @@ static func mag_of(s) -> int:
 const TABLES := {
 	"common": [["bandage", 10, 1, 2], ["canned", 10, 1, 2], ["water", 10, 1, 2], ["rope", 6, 1, 2], ["gears", 4, 1, 1],
 		["ammo_pistol", 6, 4, 10], ["ammo_shell", 3, 2, 5], ["club", 2, 1, 1], ["berries", 4, 2, 4], ["cloth", 8, 5, 15],
-		["metal_frag", 8, 10, 30], ["pipe", 3, 1, 1], ["spring", 3, 1, 1], ["wood", 5, 30, 80], ["stone_hatchet", 1, 1, 1], ["burlap_shirt", 2, 1, 1], ["flashlight", 3, 1, 1]],
+		["metal_frag", 8, 10, 30], ["pipe", 3, 1, 1], ["spring", 3, 1, 1], ["wood", 5, 30, 80], ["stone_hatchet", 1, 1, 1], ["burlap_shirt", 2, 1, 1], ["flashlight", 3, 1, 1],
+		["nails", 8, 10, 30], ["planks", 6, 4, 10], ["wire", 4, 2, 6], ["glass", 3, 1, 2], ["battery", 2, 1, 1], ["tanned_leather", 3, 1, 2]],
 	"rare": [["medkit", 8, 1, 1], ["gasoline", 4, 1, 2], ["ammo_pistol", 10, 8, 16], ["ammo_shell", 8, 4, 8], ["ammo_rifle", 6, 4, 10],
 		["machete", 4, 1, 1], ["pistol", 4, 1, 1], ["shotgun", 2, 1, 1], ["rifle", 1, 1, 1], ["watch", 4, 1, 1], ["armor", 2, 1, 1],
 		["pipe", 6, 1, 2], ["spring", 6, 1, 2], ["gears", 5, 1, 2], ["metal_frag", 8, 30, 70], ["gunpowder", 5, 10, 30], ["helmet", 2, 1, 1],
-		["att_flashlight", 3, 1, 1], ["att_laser", 2, 1, 1], ["att_extmag", 2, 1, 1], ["att_silencer", 1, 1, 1], ["att_holo", 1, 1, 1]],
+		["att_flashlight", 3, 1, 1], ["att_laser", 2, 1, 1], ["att_extmag", 2, 1, 1], ["att_silencer", 1, 1, 1], ["att_holo", 1, 1, 1],
+		["metal_sheet", 6, 1, 3], ["battery", 5, 1, 2], ["circuit", 3, 1, 1], ["blade", 3, 1, 1], ["wire", 5, 3, 8], ["glass", 4, 1, 3]],
 	# бочки: всякая мелочь
 	"junk": [["cloth", 12, 3, 10], ["crude_oil", 5, 2, 4], ["wood", 10, 20, 50], ["metal_frag", 10, 5, 15], ["rope", 6, 1, 1], ["water", 8, 1, 1],
-		["canned", 5, 1, 1], ["berries", 5, 2, 3], ["bandage", 5, 1, 1], ["ammo_pistol", 3, 2, 5], ["spring", 1, 1, 1], ["gears", 1, 1, 1]],
+		["canned", 5, 1, 1], ["berries", 5, 2, 3], ["bandage", 5, 1, 1], ["ammo_pistol", 3, 2, 5], ["spring", 1, 1, 1], ["gears", 1, 1, 1],
+		["nails", 8, 5, 15], ["wire", 4, 1, 3], ["glass", 3, 1, 1], ["planks", 5, 2, 6]],
 	"bandit": [["arrow", 12, 4, 12], ["bandage", 8, 1, 2], ["canned", 6, 1, 1], ["water", 6, 1, 1],
 		["rope", 6, 1, 2], ["watch", 2, 1, 1], ["machete", 1, 1, 1], ["bow", 2, 1, 1], ["sword", 1, 1, 1], ["cloth", 6, 5, 12],
-		["gunpowder", 3, 5, 15], ["metal_frag", 6, 10, 25], ["burlap_hood", 2, 1, 1]],
+		["gunpowder", 3, 5, 15], ["metal_frag", 6, 10, 25], ["burlap_hood", 2, 1, 1],
+		["tanned_leather", 5, 1, 2], ["blade", 2, 1, 1], ["nails", 4, 5, 15], ["circuit", 1, 1, 1]],
 	# островки: то, чего на большом острове мало
 	"islet": [["rifle", 6, 1, 1], ["ammo_rifle", 12, 8, 16], ["gasoline", 8, 2, 4], ["att_holo", 6, 1, 1], ["att_silencer", 5, 1, 1], ["lamp_oil", 14, 4, 8],
-		["gears", 10, 2, 3], ["pipe", 10, 2, 3], ["spring", 8, 2, 3], ["medkit", 10, 1, 2], ["armor", 5, 1, 1], ["gunpowder", 8, 20, 40]],
+		["gears", 10, 2, 3], ["pipe", 10, 2, 3], ["spring", 8, 2, 3], ["medkit", 10, 1, 2], ["armor", 5, 1, 1], ["gunpowder", 8, 20, 40],
+		["circuit", 6, 1, 1], ["battery", 6, 1, 2], ["metal_sheet", 8, 2, 4]],
 	"fish": [["raw_fish", 70, 1, 1], ["raw_fish", 12, 2, 2], ["scrap", 8, 2, 6], ["rope", 4, 1, 1], ["cloth", 4, 3, 8], ["watch", 1, 1, 1], ["ammo_pistol", 1, 2, 5]],
 	# 0.31: затонувшие корабли — добыча морского дна
 	"sunken": [["pearl", 8, 1, 2], ["coral", 6, 2, 4], ["gears", 8, 1, 2], ["pipe", 6, 1, 2], ["spring", 6, 1, 2], ["watch", 5, 1, 1],
 		["metal_frag", 10, 20, 50], ["rope", 8, 1, 3], ["ammo_rifle", 4, 6, 12], ["rifle", 2, 1, 1], ["shotgun", 2, 1, 1], ["medkit", 5, 1, 1],
-		["diving_mask", 3, 1, 1], ["flippers", 3, 1, 1], ["pearl_necklace", 1, 1, 1], ["gunpowder", 4, 10, 25], ["lamp_oil", 5, 2, 5]],
-	"fish_deep": [["raw_fish", 60, 1, 1], ["raw_fish", 22, 2, 3], ["scrap", 8, 4, 10], ["rope", 3, 1, 1], ["watch", 3, 1, 1], ["gears", 2, 1, 1], ["spring", 2, 1, 1]],
+		["diving_mask", 3, 1, 1], ["flippers", 3, 1, 1], ["pearl_necklace", 1, 1, 1], ["gunpowder", 4, 10, 25], ["lamp_oil", 5, 2, 5],
+		["circuit", 4, 1, 1], ["battery", 3, 1, 1], ["glass", 4, 1, 3], ["nails", 5, 10, 25], ["metal_sheet", 5, 1, 3]],
+	"fish_deep": [["raw_fish", 60, 1, 1], ["raw_fish", 22, 2, 3], ["scrap", 8, 4, 10], ["rope", 3, 1, 1], ["watch", 3, 1, 1], ["gears", 2, 1, 1], ["spring", 2, 1, 1], ["wire", 2, 1, 3]],
 }
+
+## 0.32: детали (промежуточные компоненты) — не чинятся «напрямую»: при ремонте их цена берётся из сырья
+const COMPONENTS := ["rope", "gears", "pipe", "spring", "engine", "planks", "nails", "tanned_leather", "glue",
+	"metal_sheet", "wire", "blade", "glass", "battery", "circuit"]
 
 const SHOPS := {
 	"weapons": {"title": "Оружейник", "greet": "Железо не врёт, друг. Компоненты есть?",
 		"stock": [["club", 1], ["machete", 1], ["sword", 1], ["bow", 1], ["arrow", 10], ["pistol", 1], ["shotgun", 1], ["rifle", 1], ["ammo_pistol", 10], ["ammo_shell", 6], ["ammo_rifle", 5], ["armor", 1],
 			["metal_frag", 25], ["pipe", 1], ["spring", 1], ["gasoline", 1], ["gunpowder", 10], ["hatchet", 1], ["pickaxe", 1],
-			["flashlight", 1], ["att_flashlight", 1], ["att_laser", 1], ["att_holo", 1], ["att_extmag", 1]]},
+			["flashlight", 1], ["att_flashlight", 1], ["att_laser", 1], ["att_holo", 1], ["att_extmag", 1],
+			["nails", 20], ["metal_sheet", 1], ["wire", 5], ["blade", 1], ["glass", 2], ["battery", 1], ["circuit", 1]]},
 	"medic": {"title": "Знахарка", "greet": "Опять ранен? Садись, подлатаем.",
 		"stock": [["bandage", 1], ["medkit", 1], ["water", 1], ["cloth", 20]]},
 	"farmer": {"title": "Фермер", "greet": "Земля кормит тех, кто о ней заботится. Семян?",
 		"stock": [["seed_potato", 5], ["seed_corn", 5], ["seed_pumpkin", 3], ["seed_berry", 5], ["seed_cotton", 5], ["seed_flax", 5], ["seed_herbs", 5],
-			["manure", 5], ["bucket", 1], ["planter", 1], ["potato", 5], ["corn", 5], ["pumpkin", 1], ["baked_potato", 1], ["berry_mors", 1]]},
+			["manure", 5], ["bucket", 1], ["planter", 1], ["tanned_leather", 1], ["planks", 10], ["potato", 5], ["corn", 5], ["pumpkin", 1], ["baked_potato", 1], ["berry_mors", 1]]},
 	"food": {"title": "Рыбак", "greet": "Свежий улов! Ну... почти свежий.",
-		"stock": [["fish", 1], ["cooked_meat", 1], ["fishing_rod", 1], ["canned", 1], ["coconut", 1], ["water", 1], ["rope", 1], ["wood", 100], ["stones", 100]]},
+		"stock": [["fish", 1], ["cooked_meat", 1], ["fishing_rod", 1], ["canned", 1], ["coconut", 1], ["water", 1], ["rope", 1], ["wood", 100], ["stones", 100], ["glue", 2]]},
 }
 
 static func _roll_table(table: Array) -> Array:
@@ -325,6 +347,8 @@ static func roll_loot(kind: String) -> Dictionary:
 			if randf() < 0.7:
 				add.call(_roll_table(TABLES["rare"]))
 			add.call(_roll_table(TABLES["common"]))
+			if randf() < 0.25:
+				add.call(["circuit", 1])
 			if randf() < 0.12:
 				add.call(["keycard_green", 1])
 		# островки (0.20): добраться можно только на лодке — и добыча того стоит
@@ -377,6 +401,8 @@ static func roll_loot(kind: String) -> Dictionary:
 			add.call([ATTACH.keys()[randi() % ATTACH.size()], 1])
 			add.call(["canned", randi_range(2, 4)])
 			add.call(["water", randi_range(2, 3)])
+			add.call(["circuit", 1])
+			add.call(["battery", randi_range(1, 2)])
 			for i in 2:
 				add.call(_roll_table(TABLES["rare"]))
 			if randf() < 0.25:

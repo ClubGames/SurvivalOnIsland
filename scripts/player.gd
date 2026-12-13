@@ -766,10 +766,17 @@ static func repair_cost(s) -> Dictionary:
 	var out := {}
 	var rec: Dictionary = Crafting.RECIPES.get(id, {})
 	var base: Dictionary = rec.get("cost", {})
+	# 0.32: простые детали (доски, гвозди, кожа, клей, лист железа) считаются по своему сырью, сложные не нужны
+	var raw := {}
 	for r in base:
-		if r in ["rope", "pipe", "spring", "gears"]:
-			continue
-		out[r] = maxi(1, ceili(float(base[r]) * 0.5 * miss))
+		if Crafting.BASE_PARTS.has(r):
+			var pr: Dictionary = Crafting.RECIPES[r]
+			for rr in pr["cost"]:
+				raw[rr] = float(raw.get(rr, 0.0)) + float(pr["cost"][rr]) * float(base[r]) / float(pr["out"])
+		elif not Items.COMPONENTS.has(r):
+			raw[r] = float(raw.get(r, 0.0)) + float(base[r])
+	for r in raw:
+		out[r] = maxi(1, ceili(float(raw[r]) * 0.5 * miss))
 	if out.is_empty():
 		out["metal_frag"] = maxi(1, ceili(float(Items.ITEMS[id].get("price", 10.0)) * 0.5 * miss))
 	return out

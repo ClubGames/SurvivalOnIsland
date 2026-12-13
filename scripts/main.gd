@@ -7385,6 +7385,158 @@ func _model_stats(h: Humanoid) -> Vector2i:
 
 ## v0.30: у каждого предмета свой вид в руке (нет безликой коробки), новые текстуры загружаются из файлов
 ## 0.31: подводный мир — ныряние и воздух, маска и ласты, затонувшие корабли, рифы и дары моря
+func _test_v320() -> bool:
+	var errs: Array = []
+	_log("V32: детали и заготовки")
+	hud.close_panel(true)
+	var parts := ["planks", "nails", "tanned_leather", "glue", "metal_sheet", "wire", "blade", "glass", "battery", "circuit"]
+	# 1. предметы, иконки, рецепты; микросхему можно только найти
+	for id in parts:
+		if not Items.ITEMS.has(id):
+			errs.append("нет предмета " + id)
+		elif not Icons.has(id):
+			errs.append("нет иконки " + id)
+		if not Items.COMPONENTS.has(id):
+			errs.append("%s не в списке деталей" % id)
+		var rr := Crafting.recipe_for(id)
+		if id == "circuit":
+			if rr != "":
+				errs.append("микросхема крафтится")
+		elif rr == "" or String(Crafting.RECIPES[rr]["cat"]) != "parts":
+			errs.append("нет рецепта детали %s" % id)
+	if Crafting.out_id("glue_fish") != "glue":
+		errs.append("рыбий клей не даёт клей")
+	# 2. все составляющие рецептов существуют; каждую деталь можно сделать или найти; без циклов
+	var sources := {}
+	for t in Items.TABLES:
+		for e in Items.TABLES[t]:
+			sources[String(e[0])] = true
+	for sh in Items.SHOPS:
+		for e in Items.SHOPS[sh]["stock"]:
+			sources[String(e[0])] = true
+	var uses := {}
+	for rid in Crafting.RECIPES:
+		for id in Crafting.RECIPES[rid]["cost"]:
+			if not Items.ITEMS.has(String(id)):
+				errs.append("рецепт %s: неизвестная составляющая %s" % [rid, id])
+			uses[String(id)] = int(uses.get(String(id), 0)) + 1
+	for id in Items.COMPONENTS:
+		if Crafting.recipe_for(String(id)) == "" and not sources.has(String(id)):
+			errs.append("деталь %s нельзя ни сделать, ни найти" % id)
+	for id in parts:
+		if int(uses.get(id, 0)) < 2:
+			errs.append("деталь %s почти никуда не идёт (%d рецептов)" % [id, int(uses.get(id, 0))])
+		if id != "planks" and id != "nails" and not sources.has(id):
+			errs.append("деталь %s не попадается в добыче и у торговцев" % id)
+	var depth := {}
+	var ok_depth := true
+	for _pass in 12:
+		for rid in Crafting.RECIPES:
+			var d := 0
+			for id in Crafting.RECIPES[rid]["cost"]:
+				var sub := Crafting.recipe_for(String(id))
+				if sub != "" and sub != rid:
+					d = maxi(d, int(depth.get(sub, 0)) + 1)
+			depth[rid] = d
+	for rid in depth:
+		if int(depth[rid]) > 6:
+			ok_depth = false
+			errs.append("слишком длинная или зацикленная цепочка: %s (%d)" % [rid, int(depth[rid])])
+	_log("V32: глубина цепочек — пикап %d, винтовка %d, верстак 1 %d, ящик %d" % [int(depth["car"]), int(depth["rifle"]), int(depth["workbench1"]), int(depth["box"])])
+	if ok_depth and (int(depth["car"]) < 3 or int(depth["box"]) != 1):
+		errs.append("цепочки: пикап %d, ящик %d" % [int(depth["car"]), int(depth["box"])])
+	# ранняя игра: верстак 1 собирается без верстака из досок и гвоздей
+	for id in Crafting.RECIPES["workbench1"]["cost"]:
+		var sub := Crafting.recipe_for(String(id))
+		if sub != "" and int(Crafting.RECIPES[sub]["wb"]) > 0:
+			errs.append("верстак 1 требует деталь с верстака: " + String(id))
+	for rid in ["hatchet", "pistol", "box", "workbench1", "car", "armor"]:
+		var has_part := false
+		for id in Crafting.RECIPES[rid]["cost"]:
+			if parts.has(String(id)):
+				has_part = true
+		if not has_part:
+			errs.append("рецепт %s не переделан под детали" % rid)
+	# 3. крафт: доски и гвозди сразу, кожа — только у огня
+	var keep_main := Inv.copy(player.main)
+	var keep_belt := Inv.copy(player.belt)
+	player.main = Inv.make(24)
+	player.belt = Inv.make(6)
+	player.sel = -1
+	player.queue.clear()
+	player.changed()
+	player.give("wood", 60, true)
+	player.give("metal_frag", 5, true)
+	player.give("hide", 2, true)
+	var keep_fires := world.fires.duplicate()
+	world.fires.clear()
+	if Crafting.blocker(player, "tanned_leather", 1, 0) == "":
+		errs.append("кожа выделывается без огня")
+	world.fires.append(player.position + Vector3(1.5, 0, 0))
+	for rid in ["planks", "nails", "tanned_leather"]:
+		if not Crafting.enqueue(player, rid, 1, 0):
+			errs.append("не крафтится %s: %s" % [rid, Crafting.blocker(player, rid, 1, 0)])
+	if Crafting.enqueue(player, "metal_sheet", 1, 0):
+		errs.append("лист железа без верстака")
+	for i in 200:
+		_tick_crafting(0.1)
+		if player.queue.is_empty():
+			break
+	if player.count("planks") != 2 or player.count("nails") != 10 or player.count("tanned_leather") != 1:
+		errs.append("крафт деталей: доски %d, гвозди %d, кожа %d" % [player.count("planks"), player.count("nails"), player.count("tanned_leather")])
+	world.fires = keep_fires
+	# 4. ремонт: простые детали считаются по сырью, сложные — не нужны
+	var ps := Inv.new_stack("pistol", 1)
+	ps["dur"] = Items.max_dur("pistol") * 0.5
+	var rc := Player.repair_cost(ps)
+	_log("V32: ремонт пистолета наполовину: %s" % Building.cost_text(rc))
+	if not rc.has("metal_frag") or rc.has("pipe") or rc.has("spring") or rc.has("metal_sheet"):
+		errs.append("ремонт пистолета: %s" % str(rc))
+	# 5. добыча: микросхемы в военных ящиках и сброшенных грузах
+	var circ := 0
+	for i in 300:
+		circ += int(Items.roll_loot("military").get("circuit", 0))
+	if circ < 20:
+		errs.append("микросхем в 300 военных ящиках: %d" % circ)
+	if int(Items.roll_loot("airdrop").get("circuit", 0)) < 1:
+		errs.append("в сброшенном грузе нет микросхемы")
+	var has_c := false
+	for e in Items.SHOPS["weapons"]["stock"]:
+		if String(e[0]) == "circuit":
+			has_c = true
+	if not has_c:
+		errs.append("оружейник не продаёт микросхемы")
+	# 6. окно крафта: у пикапа длинный список, у детали — переход к её рецепту
+	hud.open_craft()
+	hud.inv_ui.cat = "deploy"
+	hud.inv_ui.select_recipe("car")
+	await _frames(4)
+	if hud.inv_ui.sel_recipe != "car":
+		errs.append("не выбрался пикап")
+	await _shot("32_craft_car")
+	hud.inv_ui.jump_recipe("metal_sheet")
+	await _frames(2)
+	if hud.inv_ui.sel_recipe != "metal_sheet" or hud.inv_ui.cat != "parts":
+		errs.append("переход к рецепту детали: %s / %s" % [hud.inv_ui.sel_recipe, hud.inv_ui.cat])
+	hud.inv_ui.cat = "parts"
+	hud.inv_ui.select_recipe("glue")
+	await _frames(4)
+	await _shot("32_craft_parts")
+	hud.close_panel(true)
+	player.main = keep_main
+	player.belt = keep_belt
+	player.queue.clear()
+	player.changed()
+	if shots_dir != "":
+		await _gallery_shot("32_held", ["planks", "nails", "tanned_leather", "glue", "metal_sheet"], false)
+		await _gallery_shot("32_held2", ["wire", "blade", "glass", "battery", "circuit"], false)
+	if errs.is_empty():
+		_log("V32 OK")
+		return true
+	for e in errs:
+		_log("V32 ОШИБКА: " + str(e))
+	return false
+
 func _test_v310() -> bool:
 	var errs: Array = []
 	_log("V31: подводный мир")
@@ -10499,6 +10651,7 @@ func _test_animals() -> bool:
 	player.give("rope", 2, true)
 	player.give("wood", 300, true)
 	player.give("stones", 50, true)
+	player.give("tanned_leather", 2, true)
 	for rid in ["hide_vest", "quiver", "fishing_rod", "campfire"]:
 		if not Crafting.enqueue(player, rid, 1, 0):
 			errs.append("не крафтится " + rid)
@@ -11262,6 +11415,11 @@ func _test_crafting() -> bool:
 	for id in ["wood", "stones", "cloth", "metal_frag", "scrap"]:
 		player.give(id, 1000, true)
 	player.give("metal_ore", 40, true)
+	# 0.32: верстак — из досок и гвоздей, топор — из заготовки клинка и выделанной кожи
+	for id in ["planks", "nails"]:
+		player.give(id, 100, true)
+	player.give("blade", 2, true)
+	player.give("tanned_leather", 2, true)
 	var n0 := player.count("stone_hatchet")
 	if not Crafting.enqueue(player, "stone_hatchet", 1, 0):
 		errs.append("каменный топор не ставится в очередь")
@@ -11599,6 +11757,12 @@ func _run_autotest() -> void:
 		_log("V31 FAIL")
 		await _frames(2)
 		get_tree().quit(33)
+		return
+	var v320_ok: bool = await _test_v320()
+	if not v320_ok:
+		_log("V32 FAIL")
+		await _frames(2)
+		get_tree().quit(34)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

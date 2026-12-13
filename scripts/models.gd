@@ -1404,6 +1404,118 @@ static func held_item(id: String) -> Node3D:
 			_mi(box(Vector3(0.086, 0.01, 0.0028)), Tex.color_mat(Color(0.06, 0.06, 0.07)), Vector3(0, -0.006, -0.0002), Vector3.ZERO, card)
 			_mi(cyl(0.004, 0.004, 0.003, 10), Tex.color_mat(Color(0.05, 0.05, 0.05)), Vector3(0.033, 0.017, 0), Vector3(PI / 2.0, 0, 0), card)
 			_mi(box(Vector3(0.02, 0.006, 0.003)), Tex.color_mat(cc.lightened(0.4)), Vector3(0.022, -0.019, 0), Vector3.ZERO, card)
+		# 0.32: детали и заготовки
+		"planks":
+			# три доски стопкой, чуть вразнобой, с торцами посветлее
+			var pw := Tex.mat("planks", Color(0.95, 0.85, 0.7), false, 3.0)
+			var endc := Tex.color_mat(Color(0.82, 0.66, 0.45))
+			for i in 3:
+				var pl := Node3D.new()
+				pl.position = Vector3(0, i * 0.024 - 0.024, 0)
+				pl.rotation = Vector3(0, (i - 1) * 0.08, 0)
+				m.add_child(pl)
+				_mi(box(Vector3(0.22, 0.022, 0.06)), pw, Vector3.ZERO, Vector3.ZERO, pl)
+				for ex: float in [-0.111, 0.111]:
+					_mi(box(Vector3(0.002, 0.021, 0.059)), endc, Vector3(ex, 0, 0), Vector3.ZERO, pl)
+		"nails":
+			# горсть гвоздей: стержень, шляпка и острие, вразброс
+			var nm := Tex.color_mat(Color(0.42, 0.4, 0.38), {"metallic": 0.5, "roughness": 0.5})
+			for i in 7:
+				var nl := Node3D.new()
+				nl.position = Vector3((i % 3 - 1) * 0.014, floorf(i / 3.0) * 0.008, (i % 2) * 0.012 - 0.006)
+				nl.rotation = Vector3(PI / 2.0 + (i % 2) * 0.3 - 0.15, i * 0.9, (i % 3 - 1) * 0.5)
+				m.add_child(nl)
+				_mi(cyl(0.0025, 0.0025, 0.07, 6), nm, Vector3.ZERO, Vector3.ZERO, nl)
+				_mi(cyl(0.0065, 0.0065, 0.003, 8), nm, Vector3(0, 0.036, 0), Vector3.ZERO, nl)
+				_mi(cyl(0.0025, 0.0003, 0.008, 6), nm, Vector3(0, -0.039, 0), Vector3.ZERO, nl)
+		"tanned_leather":
+			# скатка выделанной кожи, перехваченная шнурком
+			var lm := Tex.mat("leather", Color(0.72, 0.45, 0.26), false, 4.0)
+			_mi(cyl(0.032, 0.032, 0.15, 16), lm, Vector3.ZERO, rz, m)
+			_mi(cyl(0.012, 0.012, 0.152, 10), Tex.color_mat(Color(0.4, 0.24, 0.13)), Vector3.ZERO, rz, m)
+			_mi(box(Vector3(0.14, 0.004, 0.05)), lm, Vector3(0, -0.03, 0.03), Vector3(-0.5, 0, 0), m)
+			for cx: float in [-0.03, 0.035]:
+				var cord := TorusMesh.new()
+				cord.inner_radius = 0.032
+				cord.outer_radius = 0.036
+				cord.rings = 16
+				cord.ring_segments = 4
+				_mi(cord, Tex.color_mat(Color(0.3, 0.18, 0.1)), Vector3(cx, 0, 0), rz, m)
+		"glue":
+			# глиняный горшочек с янтарным клеем и палочкой
+			var clay := Tex.color_mat(Color(0.72, 0.42, 0.26), {"roughness": 0.8})
+			var amber := Tex.color_mat(Color(0.9, 0.55, 0.12), {"roughness": 0.15})
+			var pot := _mi(sphere(0.042, 14, 8), clay, Vector3(0, -0.005, 0), Vector3.ZERO, m)
+			pot.scale = Vector3(1.0, 0.85, 1.0)
+			_mi(cyl(0.03, 0.034, 0.016, 14), clay, Vector3(0, 0.032, 0), Vector3.ZERO, m)
+			_mi(cyl(0.027, 0.027, 0.004, 14), amber, Vector3(0, 0.038, 0), Vector3.ZERO, m)
+			_mi(cyl(0.004, 0.004, 0.09, 6), Tex.mat("wood", Color(0.85, 0.7, 0.5), false, 2.0), Vector3(0.008, 0.07, 0), Vector3(0, 0, -0.35), m)
+			_mi(cyl(0.004, 0.006, 0.03, 6), amber, Vector3(0.03, 0.02, 0.02), Vector3(0, 0, 0.1), m)
+		"metal_sheet":
+			# два листа железа со сверлёными углами
+			var sm := Tex.mat("metal", Color(0.6, 0.62, 0.66), false, 3.0, {"metallic": 0.4, "roughness": 0.5})
+			var holes := Tex.color_mat(Color(0.08, 0.08, 0.09))
+			for i in 2:
+				var sh2 := Node3D.new()
+				sh2.position = Vector3(i * 0.012, i * 0.007, i * 0.01)
+				sh2.rotation = Vector3(0, i * 0.12, 0)
+				m.add_child(sh2)
+				_mi(box(Vector3(0.16, 0.005, 0.12)), sm, Vector3.ZERO, Vector3.ZERO, sh2)
+				for hx: float in [-0.07, 0.07]:
+					for hz: float in [-0.05, 0.05]:
+						_mi(cyl(0.004, 0.004, 0.006, 6), holes, Vector3(hx, 0, hz), Vector3.ZERO, sh2)
+		"wire":
+			# моток медной проволоки со свободным концом
+			var cu := Tex.color_mat(Color(0.85, 0.48, 0.25), {"metallic": 0.7, "roughness": 0.3})
+			for i in 5:
+				var wt := TorusMesh.new()
+				wt.inner_radius = 0.032 + (i % 2) * 0.004
+				wt.outer_radius = wt.inner_radius + 0.005
+				wt.rings = 20
+				wt.ring_segments = 4
+				_mi(wt, cu, Vector3(0, i * 0.005 - 0.01, 0), Vector3(0.05 * (i % 2), 0, 0), m)
+			_mi(cyl(0.0025, 0.0025, 0.07, 5), cu, Vector3(0.06, 0.008, 0.02), Vector3(0.3, 0, PI / 2.0 - 0.2), m)
+		"blade":
+			# заготовка клинка: полоса с заточенной кромкой и голым хвостовиком
+			var st := Tex.mat("metal", Color(0.72, 0.74, 0.78), false, 3.0, {"metallic": 0.45, "roughness": 0.35})
+			var dk := Tex.color_mat(Color(0.25, 0.25, 0.27), {"metallic": 0.4, "roughness": 0.6})
+			_mi(box(Vector3(0.034, 0.17, 0.005)), st, Vector3(0, 0.04, 0), Vector3.ZERO, m)
+			_mi(box(Vector3(0.01, 0.17, 0.0055)), dk, Vector3(-0.013, 0.04, 0), Vector3.ZERO, m)
+			var tip := _mi(cyl(0.0, 0.024, 0.04, 3), st, Vector3(0.003, 0.144, 0), Vector3.ZERO, m)
+			tip.scale = Vector3(0.75, 1.0, 0.12)
+			_mi(box(Vector3(0.014, 0.06, 0.006)), dk, Vector3(-0.004, -0.075, 0), Vector3.ZERO, m)
+		"glass":
+			# толстое зеленоватое стекло с бликом
+			var gl := StandardMaterial3D.new()
+			gl.albedo_color = Color(0.62, 0.86, 0.78, 0.6)
+			gl.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			gl.roughness = 0.05
+			gl.metallic_specular = 0.9
+			_mi(box(Vector3(0.1, 0.14, 0.008)), gl, Vector3(0, 0.02, 0), Vector3(-0.2, 0.3, 0), m)
+			_mi(box(Vector3(0.012, 0.1, 0.009)), Tex.color_mat(Color(0.92, 1.0, 0.97), {"roughness": 0.05}), Vector3(-0.02, 0.03, 0.002), Vector3(-0.2, 0.3, 0.25), m)
+		"battery":
+			# самодельная батарейка: жестянка в ткани, перевязанная проволокой, две клеммы
+			var tin := Tex.mat("metal", Color(0.7, 0.72, 0.75), false, 3.0, {"metallic": 0.4, "roughness": 0.45})
+			var wrapm := Tex.mat("canvas", Color(0.75, 0.62, 0.42), false, 6.0)
+			_mi(cyl(0.026, 0.026, 0.1, 14), tin, Vector3.ZERO, Vector3.ZERO, m)
+			_mi(cyl(0.0275, 0.0275, 0.06, 14), wrapm, Vector3(0, -0.012, 0), Vector3.ZERO, m)
+			for wy: float in [-0.03, 0.006]:
+				_mi(cyl(0.0285, 0.0285, 0.004, 14), Tex.color_mat(Color(0.35, 0.25, 0.15)), Vector3(0, wy, 0), Vector3.ZERO, m)
+			_mi(cyl(0.006, 0.006, 0.016, 8), Tex.color_mat(Color(0.8, 0.15, 0.12)), Vector3(0.011, 0.056, 0), Vector3.ZERO, m)
+			_mi(cyl(0.006, 0.006, 0.016, 8), Tex.color_mat(Color(0.12, 0.12, 0.13)), Vector3(-0.011, 0.056, 0), Vector3.ZERO, m)
+		"circuit":
+			# зелёная плата: микросхема, дорожки, пара конденсаторов
+			var pcb := Tex.color_mat(Color(0.12, 0.45, 0.22), {"roughness": 0.5})
+			var cu2 := Tex.color_mat(Color(0.85, 0.6, 0.3), {"metallic": 0.6, "roughness": 0.35})
+			var bd := Node3D.new()
+			bd.rotation = Vector3(-0.9, 0.2, 0)
+			m.add_child(bd)
+			_mi(box(Vector3(0.12, 0.004, 0.085)), pcb, Vector3.ZERO, Vector3.ZERO, bd)
+			_mi(box(Vector3(0.034, 0.008, 0.034)), Tex.color_mat(Color(0.06, 0.06, 0.07)), Vector3(-0.01, 0.006, 0), Vector3.ZERO, bd)
+			for k in 4:
+				_mi(box(Vector3(0.05, 0.0012, 0.0025)), cu2, Vector3(0.03, 0.0026, -0.03 + k * 0.02), Vector3.ZERO, bd)
+			_mi(cyl(0.006, 0.006, 0.014, 8), Tex.color_mat(Color(0.15, 0.3, 0.75)), Vector3(0.045, 0.009, 0.028), Vector3.ZERO, bd)
+			_mi(cyl(0.005, 0.005, 0.012, 8), Tex.color_mat(Color(0.9, 0.5, 0.1)), Vector3(0.045, 0.008, -0.03), Vector3.ZERO, bd)
 		# 0.31: подводный мир
 		"pearl":
 			# жемчужина в половинке раковины, как на иконке
