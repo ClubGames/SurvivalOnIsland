@@ -24,6 +24,9 @@ var fog_k := 0.0
 var flash := 0.0
 var haze := 0.0
 var snow := 0.0
+# 0.31: камера под водой (0..1) и прозрачность воды (маска — видно дальше)
+var under := 0.0
+var under_clear := 0.0
 
 func _init(parent: Node, quality: String) -> void:
 	sky_mat = ShaderMaterial.new()
@@ -127,6 +130,16 @@ func update(hour: float) -> void:
 	env.fog_light_color = horizon
 	env.fog_depth_begin = lerpf(lerpf(15.0, 70.0, day), 1.0, fog_k)
 	env.fog_depth_end = lerpf(lerpf(170.0, 560.0, day), 38.0 if haze > 0.5 or snow > 0.5 else 55.0, fog_k)
+	# под водой: густая сине-зелёная толща — без маски видно метров на 12, в маске — на 30
+	if under > 0.0:
+		var deep := Color(0.05, 0.3, 0.36).lerp(Color(0.01, 0.04, 0.07), 1.0 - day)
+		env.fog_light_color = env.fog_light_color.lerp(deep, under)
+		env.fog_depth_begin = lerpf(env.fog_depth_begin, lerpf(0.0, 4.0, under_clear), under)
+		env.fog_depth_end = lerpf(env.fog_depth_end, lerpf(12.0, 30.0, under_clear), under)
+	env.fog_aerial_perspective = lerpf(0.55, 0.0, under)
+	env.fog_sky_affect = under
+	# у глубинного тумана плотность — его предел вдали: над водой прежняя (по умолчанию 0.01), под водой — почти сплошная толща
+	env.fog_density = lerpf(0.01, 0.96, under)
 	# свет: днём солнце, ночью луна
 	var ld := sun_dir if elev > -0.05 else -sun_dir
 	if ld.y < 0.15:

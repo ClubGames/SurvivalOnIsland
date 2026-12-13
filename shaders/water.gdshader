@@ -44,4 +44,11 @@ void fragment() {
 	ROUGHNESS = 0.06;
 	SPECULAR = 0.6;
 	ALPHA = clamp(0.62 + dk * 0.33 + fres * 0.2 + foam * 0.3, 0.0, 0.97);
+	// 0.31: поверхность снизу, из-под воды — светлое колышущееся «зеркало» с бликами солнца
+	if (!FRONT_FACING) {
+		float ripple = texture(wave_a, wpos.xz * 0.08 + vec2(t * 0.04, t * 0.03)).r;
+		ALBEDO = mix(shallow_color * 1.4, sky_color, 0.35 + ripple * 0.25) * light_k;
+		NORMAL_MAP_DEPTH = 1.2;
+		ALPHA = 0.55 + ripple * 0.2;
+	}
 }

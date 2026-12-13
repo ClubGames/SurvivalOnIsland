@@ -28,6 +28,14 @@ var yaw := 0.0
 var pitch := 0.0
 var crouching := false
 var swimming := false
+# 0.31: ныряние. Под водой (голова ниже поверхности) тратится воздух; кончился — тонем
+var air := 100.0
+var head_under := false
+const AIR_TIME := 30.0        # секунд под водой без маски
+const AIR_TIME_MASK := 60.0   # с маской и трубкой
+const AIR_REFILL := 35.0      # единиц воздуха в секунду над водой
+const DROWN_DPS := 12.0       # урон в секунду, когда воздух кончился
+const DIVE_SPEED := 2.2       # вниз/вверх (ласты — в полтора раза быстрее)
 var speed_now := 0.0
 var hp := 100.0
 var food := 85.0
@@ -38,7 +46,7 @@ var faction := "player"
 # инвентарь в стиле Rust: 24 ячейки, пояс на 6 (клавиши 1–6), 3 слота одежды
 var main: Array = Inv.make(24)
 var belt: Array = Inv.make(6)
-var wear: Array = Inv.make(3)
+var wear: Array = Inv.make_wear()
 var sel := 0                 # выбранная ячейка пояса (-1 — пустые руки)
 var known: Array = []        # изученные чертежи
 var queue: Array = []        # очередь крафта
@@ -949,6 +957,35 @@ func _die() -> void:
 	game.on_player_death()
 
 ## Расстояние до ближайшей суши: кольца проб рельефа вокруг игрока (до 64 м)
+## Надета ли вещь (0.31: маска, ласты)
+func has_worn(id: String) -> bool:
+	for s in wear:
+		if s != null and String(s["id"]) == id:
+			return true
+	return false
+
+## Воздух (0.31): голова под водой — расходуется (с маской вдвое медленнее), над водой — быстро набирается.
+## true — игрок утонул
+func _air_tick(dt: float) -> bool:
+	head_under = camera.global_position.y < WATER_Y - 0.05 and not riding() and not driving()
+	if not head_under:
+		air = minf(100.0, air + dt * AIR_REFILL)
+		return false
+	air = maxf(0.0, air - dt * 100.0 / (AIR_TIME_MASK if has_worn("diving_mask") else AIR_TIME))
+	if god:
+		air = maxf(air, 50.0)
+	if air > 0.0:
+		return false
+	hp -= dt * DROWN_DPS
+	hurt_t = maxf(hurt_t, 0.15)
+	if randf() < dt * 0.5:
+		game.hud.message("Нечем дышать — всплывайте! (Пробел)", "warn")
+	if hp <= 0.0:
+		death_cause = "Утонул"
+		_die()
+		return true
+	return false
+
 func shore_distance() -> float:
 	var W = game.world
 	if W.h(position.x, position.z) > WATER_Y + 0.2:
@@ -1783,6 +1820,8 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	elif food > 50.0 and water > 50.0 and hp < 100.0 and poison == 0 and nausea_t <= 0.0 and temp >= TEMP_FREEZE and temp <= TEMP_HEAT:
 		hp = minf(100.0, hp + dt * (0.7 if seated() else 0.35))
 	hurt_t = maxf(0.0, hurt_t - dt)
+	if _air_tick(dt):
+		return
 
 	# --- движение ---
 	var fx := 0.0
@@ -1800,6 +1839,10 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	ads_k = move_toward(ads_k, 1.0 if ads else 0.0, dt / 0.18)
 	var sprint := walk and Input.is_action_pressed("sprint") and moving and fz > 0.0 and stamina > 1.0 and not crouching and not ads
 	var speed := 2.6 if swimming else (2.2 if crouching else (7.2 if sprint else 4.4))
+	# 0.31: в ластах в воде быстрее, на суше — медленнее
+	var flippers := has_worn("flippers")
+	if flippers:
+		speed *= 1.5 if swimming else 0.8
 	if downed:
 		speed = 1.6 if swimming else 0.9     # ползком
 	if ads:
@@ -1809,7 +1852,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	else:
 		stamina = minf(100.0, stamina + dt * (4.0 if swimming else 14.0))
 	if swimming:
-		stamina = maxf(0.0, stamina - dt * 3.0)
+		stamina = maxf(0.0, stamina - dt * (1.0 if flippers else 3.0))
 	if food < 10.0 or water < 10.0:
 		speed *= 0.8
 	if slow_t > 0.0:
@@ -1852,6 +1895,8 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	else:
 		ground = g.world.h(position.x, position.z)
 		swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
+		if swimming and ground < WATER_Y - 2.2 and active:
+			g.hud.hint_once("dive", "Ныряние: Ctrl — вниз, Пробел — вверх. Под водой следите за воздухом", "info")
 		if _sea_check(dt, ground):
 			return
 		var on_ladder := not swimming and not downed and _climb(dt, fz, wish, walk)
@@ -1873,7 +1918,21 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		if on_ladder:
 			pass
 		elif swimming:
-			vy = (WATER_Y - position.y) * 4.0
+			# 0.31: ныряние — Ctrl/C вниз, Пробел вверх; под водой плывём туда, куда смотрим, без кнопок медленно всплываем
+			var dv := DIVE_SPEED * (1.5 if flippers else 1.0)
+			var go_down := walk and Input.is_action_pressed("crouch") and not downed
+			var go_up := walk and Input.is_action_pressed("jump")
+			if position.y > WATER_Y - 0.25 and not go_down:
+				vy = (WATER_Y - position.y) * 4.0
+			else:
+				var vt := 0.45
+				if go_down:
+					vt = -dv
+				elif go_up:
+					vt = dv
+				elif moving and fz > 0.1 and not downed:
+					vt = clampf(sin(pitch) * speed * fz, -dv, dv) + 0.15
+				vy = move_toward(velocity.y, vt, dt * 6.0)
 			if stamina <= 0.0:
 				hp -= dt * 4.0
 				if hp <= 0.0:

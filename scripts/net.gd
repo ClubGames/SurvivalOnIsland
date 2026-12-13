@@ -1663,7 +1663,7 @@ func apply_player_state(st: Dictionary) -> void:
 	p.water = float(st["water"])
 	p.main = Inv.copy(st["main"])
 	p.belt = Inv.copy(st["belt"])
-	p.wear = Inv.copy(st["wear"])
+	p.wear = Inv.wear_copy(st["wear"])
 	p.sel = int(st["sel"])
 	p.known = (st["known"] as Array).duplicate()
 	if st.has("markers"):

@@ -260,9 +260,9 @@ func wall_z(L: float, hh: float, t: float, lx: float, ly: float, lz: float, m: M
 		_reg_door(Vector3(lx, ly, lz), gap, gap_h if hh > gap_h else 99.0, Vector3.BACK)
 
 ## Контейнеры по ценности: бочка < ящик < сундук < военный ящик (Items.roll_loot)
-const CRATE_NAMES := {"islet": "Тайник", "barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля",
+const CRATE_NAMES := {"sunken": "Затонувший сундук", "islet": "Тайник", "barrel": "Бочка", "wood": "Ящик", "chest": "Сундук", "military": "Военный ящик", "wreck": "Ящик с корабля",
 	"elite": "Запертый ящик", "card_green": "Кейс смотрителя", "card_blue": "Кейс связиста", "card_red": "Кейс офицера"}
-const CRATE_RESPAWN := {"islet": 1500.0, "barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0, "elite": 1200.0,
+const CRATE_RESPAWN := {"sunken": 1500.0, "islet": 1500.0, "barrel": 300.0, "wood": 420.0, "chest": 540.0, "military": 720.0, "elite": 1200.0,
 	"card_green": 900.0, "card_blue": 900.0, "card_red": 900.0}
 ## Размер коллизии контейнера
 static func crate_size(kind: String) -> Vector3:
@@ -1045,7 +1045,7 @@ static func scene_key(m: Dictionary) -> String:
 ## layout — сцена монумента (MonumentScene); null — взять из scenes/monuments, если она там есть
 func build(layout: Node = null) -> void:
 	var own := false
-	if layout == null and not preview and String(mon["type"]) != "loose" and String(mon["type"]) != "islet":
+	if layout == null and not preview and not ["loose", "islet", "sunken"].has(String(mon["type"])):
 		layout = MonumentScene.instance_for(scene_key(mon))
 		own = layout != null
 	if layout != null:
@@ -1074,6 +1074,7 @@ func _build_code() -> void:
 		"village": _village()
 		"loose": crate(mon["kind"], 0, 0)
 		"islet": _islet()
+		"sunken": _sunken()
 
 ## Островок (0.20): тайник с особой добычей и следы тех, кто здесь бывал. Тема — по номеру островка
 func _islet() -> void:
@@ -1121,6 +1122,112 @@ func _islet() -> void:
 			# обрывок паруса на шесте
 			cyl(0.05, 0.06, 3.0, 3.0, _gy(3.0, 1.0), 1.0, wd, {"seg": 6})
 			box(0.04, 1.0, 1.2, 3.0, _gy(3.0, 1.0) + 1.8, 1.6, cloth, {"collide": false})
+
+## Затонувший корабль (0.31): лежит на дне у берега, сверху его отмечает буй. Тип — по номеру:
+## 0 — деревянный парусник, 1 — стальной траулер, 2 — рассыпанный груз (контейнеры). Сундуки с добычей морского дна
+func _sunken() -> void:
+	var idx: int = int(mon.get("idx", 0)) % 3
+	var lw := Player.WATER_Y - float(mon["baseY"])       # поверхность воды в локальных координатах
+	var hh := clampf(lw - 0.8, 1.0, 2.4)                 # высота бортов: ничего не торчит из воды
+	var wood := tinted("planks", Color(0.5, 0.52, 0.42))
+	var dark := tinted("planks", Color(0.3, 0.32, 0.26))
+	var algae := Tex.mat("leaves", Color(0.36, 0.46, 0.24), true, 0.8)
+	var rust := M("rust")
+	match idx:
+		0:
+			label("Затонувший парусник")
+			push(Vector3(0, -0.2, 0), 0.0, 0.05, 0.22)
+			box(9.0, 0.25, 2.8, 0, 0, 0, dark)
+			# правый борт целый, в левом — пролом посередине: через него заплывают внутрь
+			box(9.0, hh, 0.18, 0, 0, 1.4, wood)
+			box(3.2, hh, 0.18, -2.9, 0, -1.4, wood)
+			box(3.0, hh, 0.18, 3.0, 0, -1.4, wood)
+			box(2.8, hh * 0.3, 0.18, 0.1, 0, -1.4, wood)
+			# нос клином, транец, кормовая палуба
+			box(2.2, hh, 0.18, 5.3, 0, 0.72, wood, {"ry": 0.6})
+			box(2.2, hh, 0.18, 5.3, 0, -0.72, wood, {"ry": -0.6})
+			box(0.18, hh, 2.8, -4.5, 0, 0, wood)
+			box(2.4, 0.12, 2.8, -3.2, hh - 0.12, 0, dark)
+			cyl(0.14, 0.17, minf(1.4, hh), 0.8, 0.12, 0, dark, {"seg": 8})
+			# шпангоуты и водоросли на кромке бортов
+			for i in 6:
+				box(0.12, hh, 0.1, -3.6 + i * 1.5, 0, 1.28, dark, {"collide": false})
+			for i in 5:
+				box(0.6 + (i % 2) * 0.4, 0.06, 0.24, -3.5 + i * 1.8, hh, 1.4, algae, {"collide": false})
+			pop()
+			# упавшая мачта и обрывок паруса на песке
+			cyl(0.12, 0.15, 6.0, 0, 0, 0, dark, {"rz": PI / 2.0, "ry": 0.45, "collide": false, "center": Vector3(1.0, _gy(1.0, -4.2) + 0.12, -4.2), "seg": 8})
+			box(2.6, 0.03, 1.7, 2.2, _gy(2.2, -5.6) + 0.05, -5.6, Tex.mat("canvas", Color(0.7, 0.66, 0.55), true, 0.5, {"double": true}), {"collide": false, "ry": 0.3, "rx": 0.08})
+			crate("chest", 0.3, 0.3, maxf(_gy(0.3, 0.3), 0.2) + 0.06, 0.35, {"loot": "sunken", "name": "Сундук с парусника"})
+			crate("wood", -2.4, -3.4, _gy(-2.4, -3.4), 0.8, {"loot": "wreck"})
+			crate("barrel", 3.8, -3.0, _gy(3.8, -3.0), 0.2)
+		1:
+			label("Затонувший траулер")
+			var hullm := M("hull")
+			push(Vector3(0, -0.3, 0), 0.0, -0.04, -0.3)
+			box(12.0, 0.25, 3.6, 0, 0, 0, rust)
+			box(12.0, hh, 0.2, 0, 0, 1.8, hullm)
+			box(4.5, hh, 0.2, -3.75, 0, -1.8, hullm)
+			box(4.5, hh, 0.2, 3.75, 0, -1.8, hullm)
+			box(2.6, hh, 0.2, 6.9, 0, 0.95, hullm, {"ry": 0.65})
+			box(2.6, hh, 0.2, 6.9, 0, -0.95, hullm, {"ry": -0.65})
+			box(0.2, hh, 3.6, -6.0, 0, 0, hullm)
+			# кормовая палуба; рубка — если над ней хватает глубины
+			box(4.0, 0.12, 3.6, -4.0, hh - 0.12, 0, rust)
+			if hh + 1.6 < lw - 0.5:
+				box(2.4, 1.3, 0.12, -4.2, hh, -1.2, rust)
+				box(2.4, 1.3, 0.12, -4.2, hh, 1.2, rust)
+				box(0.12, 1.3, 2.4, -5.4, hh, 0, rust)
+				box(2.6, 0.1, 2.6, -4.2, hh + 1.3, 0, hullm)
+			# ржавые потёки, сеть на борту, обросшая кромка
+			for i in 5:
+				box(0.25, hh * 0.7, 0.02, -4.8 + i * 2.4, hh * 0.25, 1.92, M("dark"), {"collide": false})
+			box(5.0, 0.04, hh * 0.9, 1.5, hh * 0.5, 1.95, M("net"), {"collide": false, "rx": PI / 2.0})
+			for i in 6:
+				box(0.8, 0.06, 0.26, -5.0 + i * 2.0, hh, 1.8, algae, {"collide": false})
+			pop()
+			# стрела лебёдки на дне
+			cyl(0.1, 0.1, 5.0, 0, 0, 0, rust, {"rz": PI / 2.0, "ry": -0.6, "collide": false, "center": Vector3(2.0, _gy(2.0, -4.5) + 0.1, -4.5), "seg": 8})
+			crate("chest", 1.5, 0.2, maxf(_gy(1.5, 0.2), 0.2) + 0.08, 1.6, {"loot": "sunken", "name": "Сундук траулера"})
+			crate("wood", -1.5, -3.6, _gy(-1.5, -3.6), 0.4, {"loot": "wreck"})
+			crate("barrel", 4.5, 3.2, _gy(4.5, 3.2), 0.0)
+			crate("barrel", 5.3, 2.6, _gy(5.3, 2.6), 1.0)
+		_:
+			label("Затонувший груз")
+			var ch := clampf(lw - 0.8, 1.0, 2.4)
+			_sea_container(0.0, 0.0, 0.0, 0.0, Color(0.62, 0.22, 0.16), ch, true)
+			_sea_container(-1.8, 4.6, 0.5, 0.0, Color(0.22, 0.36, 0.6), ch, false)
+			_sea_container(4.2, -4.0, -0.8, 0.12, Color(0.28, 0.46, 0.3), ch, false)
+			crate("chest", 0.6, 0.0, _gy(0.0, 0.0) + 0.01, PI / 2.0, {"loot": "sunken", "name": "Сундук в контейнере"})
+			crate("wood", -3.8, -2.4, _gy(-3.8, -2.4), 0.6, {"loot": "wreck"})
+			crate("wood", 5.0, 1.8, _gy(5.0, 1.8), 1.9, {"loot": "wreck"})
+			crate("barrel", -4.6, 1.0, _gy(-4.6, 1.0), 0.0)
+	# буй над местом крушения: виден с берега и с лодки
+	var by := _gy(2.0, 2.0)
+	box(0.03, maxf(0.2, lw - 0.4 - by), 0.03, 2.0, by, 2.0, M("rope"), {"collide": false})
+	cyl(0.3, 0.3, 0.5, 2.0, lw - 0.35, 2.0, M("red"), {"collide": false, "seg": 12})
+	cyl(0.31, 0.31, 0.14, 2.0, lw + 0.12, 2.0, M("white"), {"collide": false, "seg": 12})
+	cyl(0.04, 0.04, 0.6, 2.0, lw + 0.26, 2.0, M("steel"), {"collide": false, "seg": 6})
+
+## Морской контейнер на дне: ch — высота (меньше, если мелко), open — створки распахнуты
+func _sea_container(lx: float, lz: float, ry: float, rz: float, c: Color, ch: float, open: bool) -> void:
+	var m := Tex.mat("rust", c, true, 0.4, {"metallic": 0.3, "roughness": 0.8})
+	var rib := Tex.mat("rust", c.darkened(0.35), true, 0.4, {"metallic": 0.3, "roughness": 0.8})
+	push(Vector3(lx, _gy(lx, lz) - 0.15, lz), ry, rz)
+	box(6.0, 0.15, 2.4, 0, 0, 0, m)
+	box(6.0, ch, 0.1, 0, 0, 1.15, m)
+	box(6.0, ch, 0.1, 0, 0, -1.15, m)
+	box(0.1, ch, 2.4, -2.95, 0, 0, m)
+	box(6.0, 0.1, 2.4, 0, ch - 0.1, 0, m)
+	if open:
+		box(0.08, ch, 1.15, 3.35, 0, 1.75, m, {"ry": 1.1})
+		box(0.08, ch, 1.15, 3.2, 0, -1.8, m, {"ry": -1.3})
+	else:
+		box(0.1, ch, 2.4, 2.95, 0, 0, m)
+	for sd: float in [-1.0, 1.0]:
+		for i in 8:
+			box(0.07, ch - 0.1, 0.03, -2.62 + i * 0.75, 0.05, sd * 1.215, rib, {"collide": false})
+	pop()
 
 ## Название на борту (0.25): белые буквы на стали; ry — поворот надписи (лицом к +Z при 0)
 func ship_name(txt: String, lp: Vector3, ry: float, px: float) -> void:

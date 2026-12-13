@@ -50,6 +50,7 @@ var compass: Control
 var crosshair: Control
 var scope: ColorRect          # оптический прицел винтовки (ПКМ)
 var vignette: ColorRect
+var under_fx: ColorRect      # 0.31: под водой — сине-зелёный оттенок и рамка маски
 var nearmiss: ColorRect
 var hit_t := 0.0
 var hit_head := false
@@ -139,6 +140,8 @@ const C_SLOT := Color(0.11, 0.115, 0.12, 0.86)
 const C_SLOT_HI := Color(0.17, 0.165, 0.15, 0.95)
 
 const VITALS := [
+	# 0.31: воздух — виден только под водой и пока не восстановился (как выносливость)
+	["air", "Воздух", Color(0.55, 0.86, 1.0), "ui_air"],
 	["hp", "Здоровье", Color(0.9, 0.27, 0.25), "ui_health"],
 	["food", "Сытость", Color(0.93, 0.62, 0.24), "ui_food"],
 	["water", "Жажда", Color(0.3, 0.64, 0.96), "ui_thirst"],
@@ -146,6 +149,7 @@ const VITALS := [
 ]
 
 const MON_ICONS := {
+	"sunken": ["⚓", Color(0.45, 0.8, 1.0)],
 	"wreck": ["⚓", Color(0.9, 0.9, 0.9)], "village": ["⌂", Color(0.5, 1.0, 0.5)], "bandit_base": ["☠", Color(1.0, 0.35, 0.3)],
 	"lighthouse": ["♜", Color(1.0, 0.95, 0.6)], "radio": ["⚡", Color(1.0, 0.8, 0.4)], "military": ["✪", Color(0.7, 0.85, 0.5)],
 	"ruins": ["▙", Color(0.85, 0.75, 0.6)], "plane": ["✈", Color(0.8, 0.9, 1.0)], "islet": ["◆", Color(0.55, 0.9, 1.0)],
@@ -448,6 +452,31 @@ func _build_hud() -> void:
 	vm.shader = vs
 	vignette.material = vm
 	hud_root.add_child(vignette)
+	under_fx = ColorRect.new()
+	under_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	under_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var us := Shader.new()
+	us.code = """shader_type canvas_item;
+uniform float mask = 0.0;
+uniform float t = 0.0;
+uniform vec2 res = vec2(1280.0, 720.0);
+void fragment() {
+	vec2 p = (UV - 0.5) * vec2(res.x / res.y, 1.0);
+	float d = length(UV - 0.5);
+	float caust = 0.5 + 0.5 * sin(p.x * 23.0 + t * 1.7) * sin(p.y * 19.0 - t * 1.3);
+	vec4 c = vec4(0.05, 0.32, 0.38, 0.16 + smoothstep(0.3, 0.8, d) * 0.4 - caust * 0.04);
+	// маска: два стекла в тёмной оправе
+	vec2 q = vec2(abs(p.x) - 0.36, p.y + 0.02);
+	float lens = length(q / vec2(0.5, 0.42));
+	float frame = smoothstep(0.98, 1.06, lens) * mask;
+	c = mix(c, vec4(0.02, 0.03, 0.035, 0.97), frame);
+	COLOR = c;
+}"""
+	var um := ShaderMaterial.new()
+	um.shader = us
+	under_fx.material = um
+	under_fx.visible = false
+	hud_root.add_child(under_fx)
 	nearmiss = ColorRect.new()
 	nearmiss.set_anchors_preset(Control.PRESET_FULL_RECT)
 	nearmiss.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -868,7 +897,7 @@ func _draw_minimap() -> void:
 	var inner := Rect2(Vector2(3, 3), sz - Vector2(6, 6))
 	minimap.draw_texture_rect_region(map_tex, inner, src, Color(1, 1, 1, 0.95))
 	var k := inner.size.x / span
-	for m in game.world.monuments + game.world.islets:
+	for m in game.world.monuments + game.world.islets + game.world.sunken:
 		var q := inner.position + (_w2map(Vector3(m["x"], 0, m["z"])) - src.position) * k
 		if q.x < -10 or q.y < -10 or q.x > sz.x + 10 or q.y > sz.y + 10:
 			continue
@@ -921,7 +950,7 @@ func _draw_compass() -> void:
 			compass.draw_line(Vector2(x, cy - 3), Vector2(x, cy + 4), Color(1, 1, 1, 0.45 * a), 1.5)
 	# монументы на компасе (в пределах 300 м)
 	var pp: Vector3 = game.player.position
-	for m in game.world.monuments + game.world.islets:
+	for m in game.world.monuments + game.world.islets + game.world.sunken:
 		var dx: float = float(m["x"]) - pp.x
 		var dz: float = float(m["z"]) - pp.z
 		var dist := sqrt(dx * dx + dz * dz)
@@ -1229,7 +1258,7 @@ func update_hud(dt: float) -> void:
 		if _death_spawn_t <= 0.0:
 			_death_spawn_t = 0.25
 			_tick_death_spawns()
-	var vals := {"hp": float(p.hp), "food": float(p.food), "water": float(p.water), "stamina": float(p.stamina)}
+	var vals := {"hp": float(p.hp), "food": float(p.food), "water": float(p.water), "stamina": float(p.stamina), "air": float(p.air)}
 	for k in bars:
 		var b: Dictionary = bars[k]
 		var v: float = vals[k]
@@ -1237,8 +1266,10 @@ func update_hud(dt: float) -> void:
 		(b["val"] as Label).text = str(int(ceil(v)))
 		var low: float = 30.0 if k == "hp" else 20.0
 		var row: Control = b["row"]
-		if k == "stamina":
-			row.modulate.a = move_toward(row.modulate.a, 1.0 if v < 98.0 else 0.0, dt * 3.0)
+		if k == "air" and v < 25.0 and bool(p.head_under):
+			row.modulate = Color(1, 1, 1, 0.55 + 0.45 * absf(sin(pulse * 7.0)))
+		elif k == "stamina" or k == "air":
+			row.modulate.a = move_toward(row.modulate.a, 1.0 if v < 98.0 or (k == "air" and bool(p.head_under)) else 0.0, dt * 3.0)
 		elif v < low:
 			row.modulate = Color(1, 1, 1, 0.55 + 0.45 * absf(sin(pulse * 5.0)))
 		else:
@@ -1354,6 +1385,11 @@ func update_hud(dt: float) -> void:
 	var vmat := vignette.material as ShaderMaterial
 	vmat.set_shader_parameter("amount", maxf(hurt_v, low_hp))
 	vmat.set_shader_parameter("base", 0.35)
+	if under_fx.visible:
+		var um2 := under_fx.material as ShaderMaterial
+		um2.set_shader_parameter("mask", 1.0 if p.has_worn("diving_mask") else 0.0)
+		um2.set_shader_parameter("t", Time.get_ticks_msec() / 1000.0)
+		um2.set_shader_parameter("res", under_fx.size)
 	nearmiss_t = maxf(0.0, nearmiss_t - dt)
 	nearmiss.color = Color(1, 1, 1, nearmiss_t * 0.6)
 	scope.visible = bool(p.scoped) and p.alive
@@ -1582,7 +1618,7 @@ void fragment(){
 	kg.add_theme_constant_override("h_separation", 18)
 	kg.add_theme_constant_override("v_separation", 7)
 	cc.add_child(kg)
-	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "удар, добыча, выстрел"], ["ПКМ", "прицелиться (с оружием)"], ["R", "перезарядка / поворот"],
+	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть (в воде — нырнуть)"], ["Пробел", "прыжок (в воде — всплыть)"], ["ЛКМ", "удар, добыча, выстрел"], ["ПКМ", "прицелиться (с оружием)"], ["R", "перезарядка / поворот"],
 			["E", "действие"], ["F", "фонарик (если есть)"], ["1–6, колесо", "пояс"], ["H / G / V", "лечение / еда / вода"],
 			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["B (держать)", "эмоции"], ["T (держать)", "быстрые фразы"], ["Enter", "чат"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
 		kg.add_child(_keycap(kv[0]))
@@ -2084,7 +2120,7 @@ func _draw_bigmap() -> void:
 		var bcol: Color = Terrain.BIOME_COLORS[i + 1]
 		bigmap.draw_string_outline(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, 5, Color(0, 0, 0, 0.45))
 		bigmap.draw_string(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, Color(bcol, 0.75))
-	for m in game.world.monuments + game.world.islets:
+	for m in game.world.monuments + game.world.islets + game.world.sunken:
 		var q := _w2map(Vector3(m["x"], 0, m["z"])) * k
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
 		bigmap.draw_circle(q, 21, Color(0, 0, 0, 0.45))

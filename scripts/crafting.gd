@@ -72,6 +72,11 @@ const RECIPES := {
 	"planter": {"cat": "food", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"wood": 150, "stones": 30}},
 	"composter": {"cat": "food", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"wood": 100}},
 	"bucket": {"cat": "food", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"wood": 60, "metal_frag": 10}},
+	"rope_seaweed": {"cat": "resources", "item": "rope", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"seaweed": 8}},
+	# 0.31: снаряжение ныряльщика и украшение из даров моря
+	"diving_mask": {"cat": "clothing", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"metal_frag": 20, "cloth": 6, "rope": 1}},
+	"flippers": {"cat": "clothing", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"hide": 6, "wood": 30, "rope": 1}},
+	"pearl_necklace": {"cat": "resources", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"pearl": 3, "coral": 2, "rope": 1}},
 	"rope_flax": {"cat": "resources", "item": "rope", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"flax_fiber": 4}},
 	"veg_stew": {"cat": "food", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "fire": true, "cost": {"baked_potato": 2, "grilled_corn": 1, "herbs": 1, "water": 1}},
 	"pumpkin_soup": {"cat": "food", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "fire": true, "cost": {"baked_pumpkin": 1, "herbs": 1, "water": 1}},

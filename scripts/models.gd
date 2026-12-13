@@ -1404,6 +1404,97 @@ static func held_item(id: String) -> Node3D:
 			_mi(box(Vector3(0.086, 0.01, 0.0028)), Tex.color_mat(Color(0.06, 0.06, 0.07)), Vector3(0, -0.006, -0.0002), Vector3.ZERO, card)
 			_mi(cyl(0.004, 0.004, 0.003, 10), Tex.color_mat(Color(0.05, 0.05, 0.05)), Vector3(0.033, 0.017, 0), Vector3(PI / 2.0, 0, 0), card)
 			_mi(box(Vector3(0.02, 0.006, 0.003)), Tex.color_mat(cc.lightened(0.4)), Vector3(0.022, -0.019, 0), Vector3.ZERO, card)
+		# 0.31: подводный мир
+		"pearl":
+			# жемчужина в половинке раковины, как на иконке
+			var sh := Tex.color_mat(Color(0.9, 0.86, 0.8), {"roughness": 0.45})
+			var nac := Tex.color_mat(Color(0.88, 0.86, 0.95), {"roughness": 0.12, "metallic": 0.35})
+			var shell := _mi(sphere(0.055, 14, 7), sh, Vector3(0, 0.0, 0), Vector3.ZERO, m)
+			shell.scale = Vector3(1.0, 0.3, 0.9)
+			var inner := _mi(sphere(0.048, 14, 7), nac, Vector3(0, 0.008, 0), Vector3.ZERO, m)
+			inner.scale = Vector3(1.0, 0.18, 0.88)
+			for i in 7:
+				var ra := -0.9 + i * 0.3
+				_mi(box(Vector3(0.004, 0.006, 0.05)), Tex.color_mat(Color(0.75, 0.7, 0.64)), Vector3(sin(ra) * 0.026, 0.006, cos(ra) * 0.026 - 0.004), Vector3(0, ra, 0), m)
+			_mi(sphere(0.022, 14, 10), Tex.color_mat(Color(1.0, 0.98, 0.96), {"roughness": 0.06, "metallic": 0.25}), Vector3(0, 0.026, 0.004), Vector3.ZERO, m)
+		"pearl_necklace":
+			# жемчуг на бечёвке кольцом, внизу — подвеска из красного коралла
+			var pm := Tex.color_mat(Color(1.0, 0.97, 0.94), {"roughness": 0.08, "metallic": 0.25})
+			var twine := Tex.color_mat(Color(0.6, 0.45, 0.3))
+			var cr := Tex.color_mat(Color(0.92, 0.3, 0.24), {"roughness": 0.55})
+			var tr := TorusMesh.new()
+			tr.inner_radius = 0.052
+			tr.outer_radius = 0.055
+			tr.rings = 24
+			tr.ring_segments = 4
+			_mi(tr, twine, Vector3(0, 0.0, 0), Vector3.ZERO, m)
+			for i in 18:
+				var a := i * TAU / 18.0
+				_mi(sphere(0.008, 8, 6), pm, Vector3(cos(a) * 0.0535, 0.0, sin(a) * 0.0535), Vector3.ZERO, m)
+			_mi(cyl(0.004, 0.006, 0.03, 5), cr, Vector3(0, -0.004, 0.068), Vector3(PI / 2.0, 0, 0), m)
+			_mi(cyl(0.003, 0.004, 0.018, 5), cr, Vector3(0.008, -0.004, 0.074), Vector3(PI / 2.0, 0, 0.7), m)
+			_mi(cyl(0.003, 0.004, 0.018, 5), cr, Vector3(-0.008, -0.004, 0.074), Vector3(PI / 2.0, 0, -0.7), m)
+		"coral":
+			# ветка красного коралла
+			var cm := Tex.color_mat(Color(0.95, 0.34, 0.26), {"roughness": 0.6})
+			_mi(cyl(0.008, 0.012, 0.09, 6), cm, Vector3(0, 0.0, 0), Vector3.ZERO, m)
+			for i in 5:
+				var ba := i * TAU / 5.0 + 0.3
+				var bas := Basis(Vector3.UP, ba) * Basis(Vector3.RIGHT, 0.65)
+				var bp := Vector3(0, 0.035, 0) + bas * Vector3(0, 0.03, 0)
+				_mi(cyl(0.004, 0.007, 0.06, 5), cm, bp, bas.get_euler(), m)
+				_mi(sphere(0.007, 6, 4), cm, Vector3(0, 0.035, 0) + bas * Vector3(0, 0.06, 0), Vector3.ZERO, m)
+		"seaweed":
+			# пучок ламинарии, перехваченный травинкой
+			var g1 := Tex.color_mat(Color(0.33, 0.48, 0.18), {"roughness": 0.6, "double": true})
+			var g2 := Tex.color_mat(Color(0.42, 0.4, 0.15), {"roughness": 0.6, "double": true})
+			for i in 7:
+				var a2 := (i - 3) * 0.16
+				var b2 := Basis(Vector3.FORWARD, a2) * Basis(Vector3.UP, i * 0.7)
+				_mi(box(Vector3(0.022, 0.15, 0.003)), g1 if i % 2 else g2, b2 * Vector3(0, -0.05, 0), b2.get_euler(), m)
+			_mi(cyl(0.017, 0.017, 0.012, 10), Tex.color_mat(Color(0.25, 0.32, 0.12)), Vector3(0, 0.025, 0), Vector3.ZERO, m)
+		"diving_mask":
+			# маска: латунная оправа, стекло, ремешок, трубка сбоку
+			var brass := Tex.color_mat(Color(0.7, 0.55, 0.3), {"metallic": 0.6, "roughness": 0.35})
+			var glass := StandardMaterial3D.new()
+			glass.albedo_color = Color(0.7, 0.9, 0.95, 0.45)
+			glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			glass.roughness = 0.05
+			var strap := Tex.mat("leather", Color(0.55, 0.4, 0.3), false, 4.0)
+			var rim := TorusMesh.new()
+			rim.inner_radius = 0.042
+			rim.outer_radius = 0.052
+			rim.rings = 20
+			rim.ring_segments = 8
+			var face := Node3D.new()
+			face.rotation = Vector3(-0.25, 0.3, 0)
+			m.add_child(face)
+			_mi(rim, brass, Vector3(0, 0.02, 0), Vector3(PI / 2.0, 0, 0), face)
+			_mi(cyl(0.044, 0.044, 0.004, 18), glass, Vector3(0, 0.02, 0), Vector3(PI / 2.0, 0, 0), face)
+			_mi(cyl(0.05, 0.052, 0.03, 18), Tex.color_mat(Color(0.12, 0.12, 0.12), {"roughness": 0.7}), Vector3(0, 0.02, 0.018), Vector3(PI / 2.0, 0, 0), face)
+			for i in 8:
+				var ra2 := i * TAU / 8.0
+				_mi(sphere(0.004, 5, 3), brass, Vector3(cos(ra2) * 0.047, 0.02 + sin(ra2) * 0.047, -0.004), Vector3.ZERO, face)
+			for sx: float in [-1.0, 1.0]:
+				_mi(box(Vector3(0.04, 0.016, 0.004)), strap, Vector3(sx * 0.07, 0.02, 0.02), Vector3(0, -sx * 0.6, 0), face)
+			_mi(cyl(0.007, 0.007, 0.13, 8), Tex.color_mat(Color(0.95, 0.75, 0.15), {"roughness": 0.4}), Vector3(0.06, 0.07, 0.02), Vector3.ZERO, face)
+			_mi(cyl(0.007, 0.007, 0.03, 8), Tex.color_mat(Color(0.12, 0.12, 0.12)), Vector3(0.05, 0.0, 0.02), Vector3(0, 0, 0.9), face)
+		"flippers":
+			# пара ласт: кожаная калоша, лопасть на деревянных рёбрах
+			var lth := Tex.mat("leather", Color(0.42, 0.3, 0.22), false, 4.0, {"roughness": 0.8})
+			var blade := Tex.mat("leather", Color(0.3, 0.22, 0.16), false, 4.0, {"roughness": 0.7, "double": true})
+			var rib := Tex.tint("wood", Color(0.6, 0.45, 0.28), 4.0)
+			for sx2: float in [-0.04, 0.04]:
+				var fp := Node3D.new()
+				fp.position = Vector3(sx2, sx2 * 0.3, 0)
+				fp.rotation = Vector3(0, sx2 * 2.0, 0)
+				m.add_child(fp)
+				var shoe := _mi(sphere(0.035, 10, 6), lth, Vector3(0, 0.012, 0.03), Vector3.ZERO, fp)
+				shoe.scale = Vector3(0.9, 0.55, 1.6)
+				_mi(box(Vector3(0.07, 0.005, 0.12)), blade, Vector3(0, 0.004, -0.06), Vector3(0.05, 0, 0), fp)
+				for k in 3:
+					_mi(box(Vector3(0.005, 0.008, 0.12)), rib, Vector3(-0.028 + k * 0.028, 0.008, -0.06), Vector3(0.05, 0, 0), fp)
+				_mi(box(Vector3(0.06, 0.012, 0.012)), Tex.color_mat(Color(0.7, 0.6, 0.42)), Vector3(0, 0.03, 0.065), Vector3.ZERO, fp)
 		"att_silencer", "att_laser", "att_flashlight", "att_holo", "att_extmag":
 			var an := attachment(id)
 			an.scale = Vector3.ONE * 1.6

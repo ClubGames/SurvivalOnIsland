@@ -1214,6 +1214,16 @@ func give_got(got: Dictionary, snd: String) -> void:
 	if snd != "" and not got.is_empty():
 		sfx.play(snd)
 
+## 0.31: камера под водой — туман толщи, оттенок экрана, приглушённый звук
+func _under_tick(dt: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	var u := cam != null and cam.global_position.y < Player.WATER_Y
+	sky.under = 1.0 if u else 0.0
+	sky.under_clear = move_toward(sky.under_clear, 1.0 if player.has_worn("diving_mask") else 0.0, dt * 4.0)
+	if hud.under_fx != null:
+		hud.under_fx.visible = u
+	sfx.muffle(u)
+
 ## Подобрать мелкий ресурс с земли (камни, хворост, руда, грибы, кокосы)
 func take_collect(it: Dictionary) -> void:
 	_take_or_request(it)
@@ -1693,7 +1703,7 @@ func _drop_all_to_bag(nm: String) -> Dictionary:
 		bag_items[i] = all[i]
 	player.main = Inv.make(24)
 	player.belt = Inv.make(6)
-	player.wear = Inv.make(3)
+	player.wear = Inv.make_wear()
 	player.queue.clear()
 	player.changed()
 	# тело игрока остаётся лежать (0.18) — вещи в его инвентаре, даже если их не было
@@ -1760,6 +1770,7 @@ func _revive(pos: Vector3) -> void:
 	player.food = maxf(player.food, 50.0)
 	player.water = maxf(player.water, 50.0)
 	player.stamina = 100.0
+	player.air = 100.0
 	player.last_attacker = ""
 	player.death_cause = ""
 	player.sea_death = false
@@ -3399,6 +3410,7 @@ func update(dt: float, input_active: bool) -> void:
 	_tick_vehicles(dt)
 	Farm.tick_fields(self, dt)
 	weather.tick_local(dt, player.camera, player.position)
+	_under_tick(dt)
 	sky.update(hour)
 	world.player_pos = player.position
 	world.update(dt, elapsed, sky.daylight, not client)
@@ -4398,7 +4410,7 @@ func _test_v13() -> bool:
 	# 2. прочность
 	player.main = Inv.make(24)
 	player.belt = Inv.make(6)
-	player.wear = Inv.make(3)
+	player.wear = Inv.make_wear()
 	player.belt[0] = Inv.new_stack("hatchet", 1)
 	player.sel = 0
 	player.changed()
@@ -4453,7 +4465,7 @@ func _test_v13() -> bool:
 		errs.append("ресурсов мало: камень %d, дерево %d" % [best_stone, best_tree])
 	player.main = Inv.make(24)
 	player.belt = Inv.make(6)
-	player.wear = Inv.make(3)
+	player.wear = Inv.make_wear()
 	player.sel = -1
 	player.changed()
 	player.hp = 100.0
@@ -4536,7 +4548,7 @@ func _test_v14() -> bool:
 	# 4. фонарик — отдельная вещь
 	player.main = Inv.make(24)
 	player.belt = Inv.make(6)
-	player.wear = Inv.make(3)
+	player.wear = Inv.make_wear()
 	player.sel = -1
 	player.changed()
 	if player.can_flash() or player.light_on():
@@ -4625,7 +4637,7 @@ func _test_v14() -> bool:
 		errs.append("снятие модуля: модулей %d, магазин %d, патронов %d" % [player.count("att_extmag"), int(player.belt[1]["mag"]), player.count("ammo_pistol")])
 	player.main = Inv.make(24)
 	player.belt = Inv.make(6)
-	player.wear = Inv.make(3)
+	player.wear = Inv.make_wear()
 	player.sel = -1
 	player.changed()
 	player.tick(0.05, true)
@@ -4700,7 +4712,7 @@ func _test_v15() -> bool:
 	var keep_hour := hour
 	while player.count("medkit") > 0:
 		player.take("medkit", 1)
-	player.wear = Inv.make(3)     # без брони — урон считаем как есть
+	player.wear = Inv.make_wear()     # без брони — урон считаем как есть
 	# 1. одиночная игра: удар, который убил бы, — игрок падает раненым
 	player.downs = 0
 	player.hp = 40.0
@@ -7372,6 +7384,246 @@ func _model_stats(h: Humanoid) -> Vector2i:
 	return Vector2i(verts, surf)
 
 ## v0.30: у каждого предмета свой вид в руке (нет безликой коробки), новые текстуры загружаются из файлов
+## 0.31: подводный мир — ныряние и воздух, маска и ласты, затонувшие корабли, рифы и дары моря
+func _test_v310() -> bool:
+	var errs: Array = []
+	_log("V31: подводный мир")
+	hud.close_panel(true)
+	if player.riding():
+		player.dismount(false)
+	if player.seated():
+		player.stand_up()
+	player.stop_gesture()
+	var keep_pos := player.position
+	var keep_hour := hour
+	var keep_sharks := sharks_off
+	var keep_wear := Inv.copy(player.wear)
+	sharks_off = true
+	player.hp = 100.0
+	player.stamina = 100.0
+	# 1. предметы, иконки, рецепты, слот ступней, удобрения, добыча
+	for id in ["pearl", "coral", "seaweed", "diving_mask", "flippers", "pearl_necklace"]:
+		if not Items.ITEMS.has(id):
+			errs.append("нет предмета %s" % id)
+		elif not Icons.has(id):
+			errs.append("нет иконки %s" % id)
+	if not Icons.has("ui_air"):
+		errs.append("нет иконки воздуха")
+	for rid in ["diving_mask", "flippers", "pearl_necklace", "rope_seaweed"]:
+		if not Crafting.RECIPES.has(rid):
+			errs.append("нет рецепта %s" % rid)
+	if String(Items.ITEMS["flippers"].get("wear", "")) != "feet" or not Inv.WEAR_SLOTS.has("feet"):
+		errs.append("ласты надеваются не на ступни")
+	if Inv.wear_copy([null, null, null]).size() != Inv.WEAR_SLOTS.size() or player.wear.size() != Inv.WEAR_SLOTS.size():
+		errs.append("слоты одежды: старое сохранение не дополняется до %d" % Inv.WEAR_SLOTS.size())
+	if not Farm.FERT.has("seaweed") or not Farm.FERT.has("coral"):
+		errs.append("водоросли и коралл — не удобрение")
+	if Items.roll_loot("sunken").size() < 2:
+		errs.append("бедная добыча затонувшего сундука: %s" % str(Items.roll_loot("sunken")))
+	# 2. мир: корабли у берега, сундуки под водой, дары моря на дне, стайки рыб
+	var counts := {"seaweed": 0, "coral": 0, "pearl_clam": 0}
+	var clam := {}
+	for it in world.interactables:
+		var kd := String(it.get("kind", ""))
+		if String(it.get("type", "")) == "collect" and counts.has(kd):
+			counts[kd] = int(counts[kd]) + 1
+			if (it["pos"] as Vector3).y > Player.WATER_Y - 0.3:
+				errs.append("%s не под водой: %.1f" % [kd, (it["pos"] as Vector3).y])
+			if clam.is_empty() and kd == "pearl_clam":
+				clam = it
+	_log("V31: кораблей %d, водорослей %d, кораллов %d, жемчужниц %d, стаек рыб %d" % [world.sunken.size(), counts["seaweed"], counts["coral"], counts["pearl_clam"], world.fish_schools.size()])
+	if world.sunken.size() < 3:
+		errs.append("затонувших кораблей мало: %d" % world.sunken.size())
+	if int(counts["seaweed"]) < 15 or int(counts["coral"]) < 10 or int(counts["pearl_clam"]) < 3:
+		errs.append("даров моря мало: %s" % str(counts))
+	if world.fish_schools.size() < 4:
+		errs.append("стаек рыб мало: %d" % world.fish_schools.size())
+	var chests := 0
+	for m in world.sunken:
+		var mc := Vector3(float(m["x"]), float(m["baseY"]), float(m["z"]))
+		if mc.y > Player.WATER_Y - 2.0:
+			errs.append("%s слишком мелко: дно %.1f" % [m["name"], mc.y])
+		var sd := Sea.shore_dist(world, mc.x, mc.z, 40.0)
+		if sd > Sea.SHORE_MAX + 0.1:
+			errs.append("%s далеко от берега: %.0f м" % [m["name"], sd])
+		for it in world.interactables:
+			if String(it.get("type", "")) == "container" and String(it.get("kind", "")) == "sunken" and (it["pos"] as Vector3).distance_to(mc) < 12.0:
+				chests += 1
+				if (it["pos"] as Vector3).y > Player.WATER_Y - 0.5:
+					errs.append("сундук %s не под водой" % m["name"])
+		_log("  %s: дно %.1f, до берега %.0f м" % [m["name"], mc.y, sd])
+	if chests < world.sunken.size():
+		errs.append("сундуков на затонувших кораблях %d из %d" % [chests, world.sunken.size()])
+	# 3. жемчужница даёт жемчуг (и потом вырастает снова)
+	if not clam.is_empty():
+		var got := take_obj(clam)
+		if int(got.get("pearl", 0)) != 1:
+			errs.append("жемчужница дала %s" % str(got))
+		clam["timer"] = 0.0
+		world.set_plant(clam, true)
+	if world.sunken.is_empty():
+		sharks_off = keep_sharks
+		for e in errs:
+			_log("V31 ОШИБКА: " + str(e))
+		return false
+	# 4. ныряние: место у первого корабля, где глубоко и свободно
+	var m0: Dictionary = world.sunken[0]
+	var c0 := Vector3(float(m0["x"]), 0.0, float(m0["z"]))
+	var dp := Vector3.INF
+	var best := 0.0
+	for k in 16:
+		var a := k * TAU / 16.0
+		var q := c0 + Vector3(cos(a), 0, sin(a)) * 11.0
+		var qd := Player.WATER_Y - world.h(q.x, q.z)
+		if qd > best:
+			best = qd
+			dp = q
+	_log("V31: место для ныряния — глубина %.1f м" % best)
+	player.wear = Inv.make_wear()
+	player.position = Vector3(dp.x, Player.WATER_Y, dp.z)
+	player.velocity = Vector3.ZERO
+	player.air = 100.0
+	player.pitch = 0.0
+	player.yaw = 0.0
+	await get_tree().physics_frame
+	var run := func(sec: float) -> void:
+		var tt := 0.0
+		while tt < sec:
+			player.tick(0.05, true)
+			tt += 0.05
+			if int(tt / 0.05) % 4 == 0:
+				await get_tree().physics_frame
+	Input.action_press("crouch")
+	await run.call(4.0)
+	_log("V31: нырнули до %.1f (дно %.1f), голова под водой %s, воздух %.0f" % [player.position.y, world.h(dp.x, dp.z), player.head_under, player.air])
+	if player.position.y > Player.WATER_Y - 1.0 or not player.head_under:
+		errs.append("не нырнули: высота %.1f, голова под водой %s" % [player.position.y, player.head_under])
+	var a0: float = player.air
+	await run.call(3.0)
+	var used_plain: float = a0 - player.air
+	player.wear[0] = Inv.new_stack("diving_mask", 1)
+	a0 = player.air
+	await run.call(3.0)
+	var used_mask: float = a0 - player.air
+	_log("V31: воздуха за 3 с без маски %.1f, в маске %.1f" % [used_plain, used_mask])
+	if used_plain < 6.0 or used_mask > used_plain * 0.7:
+		errs.append("расход воздуха: без маски %.1f, в маске %.1f" % [used_plain, used_mask])
+	# 5. воздух кончился — тонем
+	player.air = 0.0
+	var hp0: float = player.hp
+	await run.call(1.0)
+	Input.action_release("crouch")
+	_log("V31: без воздуха за 1 с урон %.1f" % (hp0 - player.hp))
+	if hp0 - player.hp < 5.0 or not player.alive:
+		errs.append("без воздуха: урон %.1f, жив %s" % [hp0 - player.hp, player.alive])
+	player.hp = 100.0
+	# 6. всплываем (Пробел) — воздух восстанавливается
+	Input.action_press("jump")
+	await run.call(5.0)
+	Input.action_release("jump")
+	await run.call(2.5)
+	_log("V31: всплыли до %.2f, голова под водой %s, воздух %.0f" % [player.position.y, player.head_under, player.air])
+	if player.head_under or player.position.y < Player.WATER_Y - 0.4 or player.air < 80.0:
+		errs.append("не всплыли: высота %.2f, воздух %.0f" % [player.position.y, player.air])
+	# 7. ласты: по поверхности быстрее
+	# вдоль берега (поперёк направления от корабля): до берега примерно столько же, течение не мешает
+	var far_dir := (dp - c0).normalized().cross(Vector3.UP).normalized()
+	var dist := func() -> float:
+		player.position = Vector3(dp.x, Player.WATER_Y, dp.z)
+		player.velocity = Vector3.ZERO
+		player.yaw = atan2(-far_dir.x, -far_dir.z)
+		await get_tree().physics_frame
+		var p0 := player.position
+		Input.action_press("move_forward")
+		await run.call(2.0)
+		Input.action_release("move_forward")
+		return Vector2(player.position.x - p0.x, player.position.z - p0.z).length()
+	player.wear = Inv.make_wear()
+	var d_plain: float = await dist.call()
+	player.wear[3] = Inv.new_stack("flippers", 1)
+	var d_flip: float = await dist.call()
+	_log("V31: за 2 с проплыли без ласт %.1f м, в ластах %.1f м" % [d_plain, d_flip])
+	if d_flip < d_plain * 1.25:
+		errs.append("ласты не ускоряют: %.1f против %.1f м" % [d_flip, d_plain])
+	# 8. вид из-под воды: туман толщи, оттенок экрана
+	player.wear[0] = Inv.new_stack("diving_mask", 1)
+	player.position = Vector3(dp.x, world.h(dp.x, dp.z) + 0.2, dp.z)
+	player.velocity = Vector3.ZERO
+	_look_at(c0 + Vector3(0, float(m0["baseY"]) + 1.0, 0))
+	player.camera.position.y = Player.EYE
+	await get_tree().physics_frame
+	_under_tick(0.5)
+	sky.update(hour)
+	if sky.under < 0.5 or sky.env.fog_density < 0.5 or not hud.under_fx.visible:
+		errs.append("под водой нет тумана: under %.1f, плотность %.2f" % [sky.under, sky.env.fog_density])
+	# 9. снимки
+	if shots_dir != "":
+		hour = 12.0
+		hud.console.run("weather clear")
+		hud.console.close()
+		player.vm.visible = false
+		player.air = 64.0
+		player.head_under = true
+		Sea.tick(world, 3.0)
+		_under_tick(0.5)
+		sky.update(hour)
+		hud.update_hud(0.016)
+		await _frames(6)
+		await _shot("31_wreck", 800)
+		# риф со стайкой рыб
+		var sc: Dictionary = world.fish_schools[0]
+		var rc: Vector3 = sc["c"]
+		var rp := rc + Vector3(5.5, 0, 0)
+		player.position = Vector3(rp.x, maxf(world.h(rp.x, rp.z) + 0.1, rc.y - 1.4), rp.z)
+		_look_at(Vector3(rc.x, world.h(rc.x, rc.z) + 0.6, rc.z))
+		_under_tick(0.5)
+		sky.update(hour)
+		hud.update_hud(0.016)
+		await _frames(6)
+		await _shot("31_reef", 800)
+		# без маски — мутно, видно недалеко
+		player.wear[0] = null
+		_under_tick(0.5)
+		sky.update(hour)
+		hud.update_hud(0.016)
+		await _frames(4)
+		await _shot("31_reef_nomask", 640)
+		# буй над кораблём — с поверхности
+		var rot := float(m0["rot"])
+		var buoy := Vector3(c0.x, Player.WATER_Y, c0.z) + Basis(Vector3.UP, rot) * Vector3(2.0, 0, 2.0)
+		var bp := buoy + (dp - c0).normalized() * 12.0
+		player.position = Vector3(bp.x, Player.WATER_Y, bp.z)
+		player.head_under = false
+		player.air = 100.0
+		_look_at(buoy + Vector3(0, -0.6, 0))
+		player.camera.position.y = Player.EYE
+		await get_tree().physics_frame
+		_under_tick(0.5)
+		sky.update(hour)
+		hud.update_hud(0.016)
+		await _frames(6)
+		await _shot("31_buoy", 800)
+		player.vm.visible = true
+		await _gallery_shot("31_held", ["pearl", "coral", "seaweed", "diving_mask", "flippers", "pearl_necklace"], false)
+	# вернуть всё как было
+	player.wear = keep_wear
+	player.air = 100.0
+	player.head_under = false
+	player.hp = 100.0
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	_under_tick(0.1)
+	sky.update(hour)
+	hour = keep_hour
+	sharks_off = keep_sharks
+	if errs.is_empty():
+		_log("V31 OK")
+		return true
+	for e in errs:
+		_log("V31 ОШИБКА: " + str(e))
+	return false
+
 func _test_v300() -> bool:
 	var errs: Array = []
 	_log("V30: предметы в руках и текстуры")
@@ -11340,6 +11592,12 @@ func _run_autotest() -> void:
 		_log("V30 FAIL")
 		await _frames(2)
 		get_tree().quit(32)
+		return
+	var v310_ok: bool = await _test_v310()
+	if not v310_ok:
+		_log("V31 FAIL")
+		await _frames(2)
+		get_tree().quit(33)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

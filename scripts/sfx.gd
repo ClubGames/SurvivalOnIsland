@@ -92,6 +92,22 @@ func start_ambient() -> void:
 		if p != null and p.stream != null and not p.playing:
 			p.play()
 
+## 0.31: под водой звуки глухие — фильтр низких частот на общей шине; нырнули/вынырнули — всплеск
+var _muffled := false
+var _lp_idx := -1
+func muffle(on: bool) -> void:
+	if on == _muffled:
+		return
+	_muffled = on
+	if _lp_idx < 0:
+		var lp := AudioEffectLowPassFilter.new()
+		lp.cutoff_hz = 650.0
+		lp.resonance = 0.4
+		AudioServer.add_bus_effect(0, lp)
+		_lp_idx = AudioServer.get_bus_effect_count(0) - 1
+	AudioServer.set_bus_effect_enabled(0, _lp_idx, on)
+	play("splash", 0.6, 0.15)
+
 func set_volume(v: float) -> void:
 	volume = v
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.0001, v)))

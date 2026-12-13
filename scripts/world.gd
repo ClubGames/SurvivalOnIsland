@@ -66,6 +66,10 @@ const COLLECT := {
 	"driftwood": {"name": "Плавник", "item": "wood", "amount": [30, 50], "respawn": 360.0},
 	# 0.28: нефтяной выход — чёрная лужа, где нефть сочится из земли (пустыня, пляжи, равнины)
 	"oil_seep": {"name": "Нефтяной выход", "item": "crude_oil", "amount": [3, 6], "respawn": 300.0},
+	# 0.31: дары моря — на дне у берега (Sea)
+	"seaweed": {"name": "Водоросли", "item": "seaweed", "amount": [3, 5], "respawn": 360.0},
+	"coral": {"name": "Коралл", "item": "coral", "amount": [1, 3], "respawn": 600.0},
+	"pearl_clam": {"name": "Жемчужница", "item": "pearl", "amount": [1, 1], "respawn": 1500.0},
 }
 ## Находки, появившиеся в 0.18: в отпечатке мира старых сохранений их не было (uid_sig_legacy)
 const COLLECT_018 := ["banana", "cactus_fruit", "pine_nuts", "herbs", "resin", "driftwood", "resin_drip"]
@@ -76,6 +80,8 @@ var islets: Array = []
 var story_spots := {}
 var seats: Array = []          # 0.25: места, где можно сесть (стулья, скамьи, кресла) — {type, pos, yaw, both, name}
 var oil_spots: Array = []     # 0.28: нефтяные выходы (записи из interactables)
+var sunken: Array = []        # 0.31: затонувшие корабли {type: "sunken", x, z, r, baseY, name, idx}
+var fish_schools: Array = []  # 0.31: стайки рыб над рифами (Sea.tick)
 var n_uid_019 := 0        # сколько объектов мира было в 0.19: объекты островков и сюжета идут после них
 
 func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
@@ -132,6 +138,8 @@ func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
 	late_spawns.clear()
 	# 0.28: нефтяные выходы — тоже в самом конце и своим генератором случайных чисел
 	scatter_oil()
+	# 0.31: подводный мир — тоже в конце и своим генератором
+	Sea.scatter(self)
 	for i in range(n_uid_019, interactables.size()):
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()
@@ -1620,6 +1628,7 @@ func update(dt: float, elapsed: float, daylight: float, authority: bool = true) 
 	if authority:
 		_update_regrowth(dt)
 	_tick_anims(dt)
+	Sea.tick(self, elapsed)
 	var night := 1.0 - daylight
 	for b in beams:
 		var node: Node3D = b["node"]

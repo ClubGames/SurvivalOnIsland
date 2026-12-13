@@ -160,13 +160,13 @@ func _build_inventory() -> void:
 	var lc := _card("СНАРЯЖЕНИЕ")
 	var left: PanelContainer = lc[0]
 	var lv: VBoxContainer = lc[1]
-	place(left, 0.5, 1.0, -gw / 2.0 - 24.0 - 330.0, top - 40.0, 330.0, -20.0 - (top - 40.0))
+	place(left, 0.5, 1.0, -gw / 2.0 - 24.0 - 350.0, top - 40.0, 350.0, -20.0 - (top - 40.0))
 	screen.add_child(left)
 	var wear_row := HBoxContainer.new()
 	wear_row.add_theme_constant_override("separation", int(G))
 	lv.add_child(wear_row)
 	widgets["wear"] = []
-	for i in 3:
+	for i in Inv.WEAR_SLOTS.size():
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 4)
 		var w := _make_slot("wear", i)
@@ -403,7 +403,7 @@ func refresh() -> void:
 				st = st_held
 			(ws[i] as Panel).add_theme_stylebox_override("panel", st)
 	prot_lbl.text = "Защита: %d%%" % roundi(p.protection() * 100.0)
-	var vals := {"hp": p.hp, "food": p.food, "water": p.water, "stamina": p.stamina}
+	var vals := {"hp": p.hp, "food": p.food, "water": p.water, "stamina": p.stamina, "air": p.air}
 	for k in vit_rows:
 		(vit_rows[k] as Label).text = "%d" % int(ceil(float(vals[k])))
 	var st: Dictionary = game.stats

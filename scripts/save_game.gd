@@ -436,7 +436,7 @@ static func apply_progress(g, d: Dictionary) -> void:
 	if pd.has("main"):
 		p.main = Inv.copy(pd["main"])
 		p.belt = Inv.copy(pd["belt"])
-		p.wear = Inv.copy(pd["wear"])
+		p.wear = Inv.wear_copy(pd["wear"])
 		p.sel = int(pd["sel"])
 		p.known = (pd["known"] as Array).duplicate()
 		p.queue = (pd["queue"] as Array).duplicate(true)
@@ -501,7 +501,7 @@ static func apply(g, d: Dictionary) -> void:
 	if pd.has("main"):
 		p.main = Inv.copy(pd["main"])
 		p.belt = Inv.copy(pd["belt"])
-		p.wear = Inv.copy(pd["wear"])
+		p.wear = Inv.wear_copy(pd["wear"])
 		p.sel = int(pd["sel"])
 		p.known = (pd["known"] as Array).duplicate()
 		p.queue = (pd["queue"] as Array).duplicate(true)
@@ -509,7 +509,7 @@ static func apply(g, d: Dictionary) -> void:
 		# перенос сохранения версии 1: словарь предметов и список оружия → слоты
 		p.main = Inv.make(24)
 		p.belt = Inv.make(6)
-		p.wear = Inv.make(3)
+		p.wear = Inv.make_wear()
 		p.give("rock", 1, true)
 		for wid in pd.get("weapons", []):
 			if wid != "fists":

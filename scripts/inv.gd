@@ -4,8 +4,18 @@ extends RefCounted
 ## Слоты инвентаря в стиле Rust. Слот — null или {"id": String, "n": int[, "mag": int]}.
 ## Массивы слотов: инвентарь игрока (24), пояс (6), одежда (3), ящики и сумки.
 
-const WEAR_SLOTS := ["head", "chest", "legs"]
-const WEAR_NAMES := {"head": "Голова", "chest": "Торс", "legs": "Ноги"}
+const WEAR_SLOTS := ["head", "chest", "legs", "feet"]
+const WEAR_NAMES := {"head": "Голова", "chest": "Торс", "legs": "Ноги", "feet": "Ступни"}
+
+## Слоты одежды (0.31: добавились ступни — для ласт). Старые сохранения с тремя слотами дополняются пустым
+static func make_wear() -> Array:
+	return make(WEAR_SLOTS.size())
+
+static func wear_copy(src: Array) -> Array:
+	var a := copy(src)
+	while a.size() < WEAR_SLOTS.size():
+		a.append(null)
+	return a
 
 static func make(n: int) -> Array:
 	var a := []
