@@ -8460,6 +8460,8 @@ func _test_v280() -> bool:
 			var seat_d := player.position.distance_to(car["base"])
 			var stat := player.boat_status()
 			_log("V28 пикап: проехал %.1f м, скорость до %.1f м/с, бензин %d → %d, бак %.1f с, водитель в %.2f м, «%s»" % [moved, vmax, g0, player.count("gasoline"), float(car["fuel"]), seat_d, stat])
+			if moved < 15.0:
+				_log("V28 пикап упёрся у %s (старт %s, пещера рядом %s): %s" % [str(car["base"]), str(b0), _near_cave(b0.x, b0.z, 30.0), _blockers(car)])
 			if moved < 15.0 or vmax < 8.0 or player.count("gasoline") != g0 - 1 or seat_d > 2.0 or not stat.contains("км/ч"):
 				errs.append("пикап: проехал %.1f м, до %.1f м/с, бензин %d → %d" % [moved, vmax, g0, player.count("gasoline")])
 			# на склоне машина повторяет рельеф: колёса на земле
@@ -8664,6 +8666,24 @@ func _lane_clear(c: Vector3, r: float) -> bool:
 	return true
 
 ## Ровная дорога для машины: точка и направление, где 40 м впереди суша, пологий склон, нет деревьев и камней
+## Что стоит прямо перед машиной (для отладки тестов)
+func _blockers(d: Dictionary) -> String:
+	var rot := float(d["rot"])
+	var fwd := Vector3(-sin(rot), 0, -cos(rot))
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(2.0, 1.2, 2.0)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = sh
+	q.transform = Transform3D(Basis(Vector3.UP, rot), (d["base"] as Vector3) + fwd * 2.8 + Vector3(0, 1.0, 0))
+	q.collision_mask = 1
+	var out := PackedStringArray()
+	for hit in game3d.get_world_3d().direct_space_state.intersect_shape(q, 8):
+		var c = hit.get("collider")
+		if c is Node:
+			var n := c as Node
+			out.append("%s<%s>%s" % [n.name, n.get_parent().name if n.get_parent() != null else "-", " terrain" if n.has_meta("terrain") else ""])
+	return ", ".join(out)
+
 ## 0.33: точка в пещере или ближе margin к её краю (для тестовых площадок)
 func _near_cave(x: float, z: float, margin: float) -> bool:
 	for cv in world.caves:
