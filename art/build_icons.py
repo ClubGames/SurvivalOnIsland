@@ -60,6 +60,8 @@ ORDER = [
     "compost", "manure", "bucket", "bucket_fresh", "bucket_salt", "planter", "composter",
     # 0.28: транспорт и нефть
     "crude_oil", "gasoline", "engine", "motorbike", "car", "refinery", "pumpjack",
+    # 0.31: подводный мир
+    "pearl", "coral", "seaweed", "flippers", "diving_mask", "pearl_necklace", "ui_air",
 ]
 
 
