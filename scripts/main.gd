@@ -7697,6 +7697,64 @@ func _test_v330() -> bool:
 		if String(c["type"]) == "cave":
 			cv = c
 			break
+	# 3а. 0.34: пещеры под землёй — дыра спуска в рельефе, свод и штольня ниже поверхности, от входа можно дойти до зала
+	for c in world.caves:
+		var hc: float = world.h(float(c["x"]), float(c["z"]))
+		if float(c["top"]) > hc - 1.0:
+			errs.append("%s: свод %.1f не под землёй (поверхность %.1f)" % [c["name"], float(c["top"]), hc])
+		for cell in c["cells"]:
+			if not world.terrain.holes.has(cell):
+				errs.append("%s: в рельефе нет дыры спуска" % c["name"])
+				break
+	var v34_mx: float = (float(cv["xT"]) + float(cv["xE"])) * 0.5
+	var v34_tm := Caves.to_world(cv, v34_mx, 0.0)
+	var v34_tf := Caves.corr_floor(cv, v34_mx)
+	var v34_hs: float = world.h(v34_tm.x, v34_tm.y)
+	var v34_hit := _ray(Vector3(v34_tm.x, v34_hs + 5.0, v34_tm.y), Vector3(v34_tm.x, v34_tf - 3.0, v34_tm.y), 1)
+	var v34_cc := Vector3(float(cv["x"]), float(cv["fy"]) + 1.0, float(cv["z"]))
+	var v34_up := _ray(v34_cc, v34_cc + Vector3(0, 80, 0), 1)
+	_log("V34: %s — пол зала %.1f, свод %.1f, земля над залом %.1f; спуск %d кл., штольня %.1f м; луч в спуск: %s (пол %.1f, рельеф %.1f), луч к своду: %s" % [cv["name"], float(cv["fy"]), float(cv["top"]),
+		world.h(v34_cc.x, v34_cc.z), int(cv["L"]), float(cv["Lt"]), str(v34_hit.get("position", "—")), v34_tf, v34_hs, str(v34_up.get("position", "—"))])
+	if v34_hit.is_empty() or absf(float(v34_hit["position"].y) - v34_tf) > 0.35:
+		errs.append("луч сверху не дошёл до пола спуска: %s" % str(v34_hit.get("position", "—")))
+	if v34_up.is_empty() or float(v34_up["position"].y) > world.h(v34_cc.x, v34_cc.z) - 0.5:
+		errs.append("свод зала не под землёй: %s" % str(v34_up.get("position", "—")))
+	# пешком: от входа вниз по спуску, через штольню в зал
+	var v34_path: Array = [float(cv["xE"]) + 2.5, float(cv["xE"]) - 1.0, float(cv["xT"]) + 1.0, (float(cv["a"]) + float(cv["xT"])) * 0.5, float(cv["a"]) - 1.5, float(cv["a"]) * 0.2]
+	var v34_p0 := Caves.to_world(cv, float(v34_path[0]), 0.0)
+	player.set_weapon("fists")
+	player.position = Vector3(v34_p0.x, world.h(v34_p0.x, v34_p0.y) + 0.1, v34_p0.y)
+	player.velocity = Vector3.ZERO
+	player.crouching = false
+	player.climbing = false
+	player.pitch = 0.0
+	await get_tree().physics_frame
+	var v34_ymin := INF
+	var v34_ok := true
+	var v34_time := 0.0
+	Input.action_press("move_forward")
+	for wi in range(1, v34_path.size()):
+		var v34_tg := Caves.to_world(cv, float(v34_path[wi]), 0.0)
+		var v34_t := 0.0
+		while Vector2(player.position.x - v34_tg.x, player.position.z - v34_tg.y).length() > 0.9 and v34_t < 14.0:
+			var v34_d := Vector2(v34_tg.x - player.position.x, v34_tg.y - player.position.z)
+			player.yaw = atan2(-v34_d.x, -v34_d.y)
+			player.rotation.y = player.yaw
+			player.tick(1.0 / 60.0, true)
+			v34_t += 1.0 / 60.0
+			v34_ymin = minf(v34_ymin, player.position.y)
+		v34_time += v34_t
+		if v34_t >= 14.0:
+			v34_ok = false
+			errs.append("%s: игрок не дошёл до точки %d пути в пещеру, застрял у %s (пол %.1f)" % [cv["name"], wi, str(player.position), Caves.floor_y(cv, player.position.x, player.position.z)])
+			break
+	Input.action_release("move_forward")
+	for i in 5:
+		player.tick(1.0 / 60.0, true)
+	var v34_in := not Caves.cave_in(world, player.position + Vector3(0, 1.0, 0)).is_empty()
+	_log("V34: пешком от входа в зал за %.1f с — дошёл %s, в зале %s, ниже всего %.1f (пол зала %.1f), темнота %.2f" % [v34_time, v34_ok, v34_in, v34_ymin, float(cv["fy"]), Caves.darkness(world, player.position + Vector3(0, 1.6, 0))])
+	if v34_ok and (not v34_in or v34_ymin < float(cv["fy"]) - 1.0):
+		errs.append("путь в зал: в зале %s, провал до %.1f" % [v34_in, v34_ymin])
 	# 3. темнота: снаружи светло, в глубине темно, под сводом нет дождя
 	var deep: Vector3 = cv["lair"]
 	var mouth: Vector3 = cv["mouth"]
@@ -7746,7 +7804,7 @@ func _test_v330() -> bool:
 			a.alive = false
 	var lk := spawn_animal("lurker", deep)
 	player.position = deep + Vector3(5.0, 0.2, 0.0)
-	var pc := world.h(player.position.x, player.position.z)
+	var pc := Caves.ground_y(world, player.position)
 	player.position.y = pc + 0.05
 	player.velocity = Vector3.ZERO
 	player.crouching = false
@@ -7778,7 +7836,7 @@ func _test_v330() -> bool:
 		for k in 24:
 			var ang := k * TAU / 24.0
 			var q := lc + Vector3(cos(ang), 0, sin(ang)) * (float(lake["r"]) + 1.2)
-			var qh: float = world.h(q.x, q.z)
+			var qh: float = Caves.floor_y(lake_cave, q.x, q.z)
 			if qh > lc.y and not Caves.cave_in(world, Vector3(q.x, qh + 1.0, q.z)).is_empty():
 				best = Vector3(q.x, qh, q.z)
 				break
@@ -7825,9 +7883,29 @@ func _test_v330() -> bool:
 				_cave_tick(0.1)
 			await _frames(6)
 			await _shot("33_lake", 800)
+		# 0.34: штольня — от входа к залу, с факелом
+		var v34_tun: Vector3 = cv["tunnel"]
+		player.position = v34_tun + Vector3(0, 0.1, 0)
+		player.velocity = Vector3.ZERO
+		player.set_weapon("torch")
+		_look_at(inner + Vector3(0, 1.4, 0))
+		await get_tree().physics_frame
+		for i in 20:
+			_cave_tick(0.1)
+		sky.update(hour)
+		await _frames(6)
+		await _shot("34_tunnel", 800)
+		# и обратно — к свету входа
+		var v34_out := Caves.to_world(cv, float(cv["xE"]), 0.0)
+		_look_at(Vector3(v34_out.x, world.h(v34_out.x, v34_out.y) + 1.0, v34_out.y))
+		for i in 10:
+			_cave_tick(0.1)
+		await _frames(4)
+		await _shot("34_tunnel_out", 640)
 		player.position = mouth + Vector3(0, 0.1, 0) + (mouth - inner).normalized() * 6.0
 		player.position.y = world.h(player.position.x, player.position.z) + 0.1
-		_look_at(Vector3(float(cv["x"]), mouth.y + 2.5, float(cv["z"])))
+		var v34_te := Caves.to_world(cv, float(cv["xT"]), 0.0)
+		_look_at(Vector3(v34_te.x, Caves.corr_floor(cv, float(cv["xT"])) + 2.0, v34_te.y))
 		await get_tree().physics_frame
 		for i in 30:
 			_cave_tick(0.1)
@@ -7905,6 +7983,10 @@ func _test_v310() -> bool:
 		errs.append("даров моря мало: %s" % str(counts))
 	if world.fish_schools.size() < 4:
 		errs.append("стаек рыб мало: %d" % world.fish_schools.size())
+	# 0.34: живое дно — мелочь вдоль всех мелководий, леса ламинарии, больше рифов и рыб
+	_log("V34: живое дно — %d штук в %d кусках, лесов ламинарии %d, стаек рыб %d" % [world.sea_life, world.sea_life_chunks, world.kelp_forests.size(), world.fish_schools.size()])
+	if world.sea_life < 3000 or world.kelp_forests.size() < 20 or world.fish_schools.size() < 25:
+		errs.append("дно пустое: мелочи %d, лесов %d, стаек %d" % [world.sea_life, world.kelp_forests.size(), world.fish_schools.size()])
 	var chests := 0
 	for m in world.sunken:
 		var mc := Vector3(float(m["x"]), float(m["baseY"]), float(m["z"]))
@@ -8056,6 +8138,20 @@ func _test_v310() -> bool:
 		hud.update_hud(0.016)
 		await _frames(4)
 		await _shot("31_reef_nomask", 640)
+		# 0.34: живое дно — лес ламинарии, взморник, камни, кораллы
+		if not world.kelp_forests.is_empty():
+			player.wear[0] = Inv.new_stack("diving_mask", 1)
+			var kf: Vector3 = world.kelp_forests[0]
+			var kp := Vector3(kf.x + 7.0, 0, kf.z + 2.5)
+			player.position = Vector3(kp.x, maxf(world.h(kp.x, kp.z) + 0.3, kf.y + 0.9), kp.z)
+			_look_at(Vector3(kf.x, kf.y + 1.0, kf.z))
+			Sea.tick(world, 3.0)
+			_under_tick(0.5)
+			sky.update(hour)
+			hud.update_hud(0.016)
+			await _frames(6)
+			await _shot("34_seabed", 800)
+			player.wear[0] = null
 		# буй над кораблём — с поверхности
 		var rot := float(m0["rot"])
 		var buoy := Vector3(c0.x, Player.WATER_Y, c0.z) + Basis(Vector3.UP, rot) * Vector3(2.0, 0, 2.0)
@@ -8690,10 +8786,7 @@ func _blockers(d: Dictionary) -> String:
 
 ## 0.33: точка в пещере или ближе margin к её краю (для тестовых площадок)
 func _near_cave(x: float, z: float, margin: float) -> bool:
-	for cv in world.caves:
-		if Vector2(x - float(cv["x"]), z - float(cv["z"])).length() < float(cv["a"]) + margin:
-			return true
-	return false
+	return Caves.near_cave(world, x, z, margin)
 
 func _vehicle_lane(c: Vector3) -> Dictionary:
 	for t in 400:

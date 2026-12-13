@@ -1611,6 +1611,8 @@ func _drive(dt: float, walk: bool, fx: float, fz: float) -> float:
 
 ## Мешает ли что-то (дерево, скала, стена, другая постройка) машине в точке p. Низкие кочки и сам рельеф не считаются
 func _veh_blocked(d: Dictionary, p: Vector3, rot: float, base_y: float) -> bool:
+	if Caves.in_hole(game.world, p.x, p.z):
+		return true      # 0.34: спуск в пещеру — машине туда не съехать
 	var kind := String(d["kind"])
 	var sz: Vector3 = Deploy.SIZES[kind]
 	var sh := BoxShape3D.new()
@@ -2194,7 +2196,7 @@ func set_fly(on: bool) -> void:
 	else:
 		# выключили полёт под землёй — выходим наверх
 		var gh: float = game.world.h(position.x, position.z)
-		if position.y < gh + 0.1:
+		if position.y < gh + 0.1 and Caves.cave_in(game.world, position + Vector3(0, 0.5, 0)).is_empty() and not Caves.in_hole(game.world, position.x, position.z):
 			position.y = maxf(gh, WATER_Y) + 0.3
 
 var _fly_mask := 1

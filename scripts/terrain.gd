@@ -534,6 +534,10 @@ func build(parent: Node3D) -> void:
 	mi.mesh = mesh
 	mi.name = "Terrain"
 	parent.add_child(mi)
+	_mesh = mesh
+	_arrays = arrays
+	_idx0 = idx
+	_faces0 = faces
 
 	var body := StaticBody3D.new()
 	body.set_meta("terrain", true)
@@ -547,6 +551,53 @@ func build(parent: Node3D) -> void:
 	cs.shape = shape
 	body.add_child(cs)
 	parent.add_child(body)
+	_shape = shape
+
+## 0.34: дыры в рельефе (спуски в пещеры). cells — клетки сетки Vector2i(i, j): их треугольники убираются
+## из меша и коллизии; края дыры закрывают стены спуска (Caves)
+var holes := {}
+var _mesh: ArrayMesh
+var _arrays: Array
+var _idx0 := PackedInt32Array()
+var _faces0 := PackedVector3Array()
+var _shape: ConcavePolygonShape3D
+
+func punch(cells: Array) -> void:
+	for c in cells:
+		holes[c] = true
+	if _mesh == null or holes.is_empty():
+		return
+	var ps: Array = []
+	for c in holes.keys():
+		var cv: Vector2i = c
+		if cv.x >= 0 and cv.y >= 0 and cv.x < GRID and cv.y < GRID:
+			ps.append((cv.y * GRID + cv.x) * 6)
+	ps.sort()
+	var idx := PackedInt32Array()
+	var faces := PackedVector3Array()
+	var prev := 0
+	for p in ps:
+		var pk: int = p
+		if pk > prev:
+			idx.append_array(_idx0.slice(prev, pk))
+			faces.append_array(_faces0.slice(prev, pk))
+		prev = pk + 6
+	idx.append_array(_idx0.slice(prev))
+	faces.append_array(_faces0.slice(prev))
+	var mat := _mesh.surface_get_material(0)
+	_arrays[Mesh.ARRAY_INDEX] = idx
+	_mesh.clear_surfaces()
+	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
+	_mesh.surface_set_material(0, mat)
+	_shape.set_faces(faces)
+
+## Клетка сетки, в которой лежит точка
+static func cell_of(x: float, z: float) -> Vector2i:
+	return Vector2i(floori((x + WORLD_SIZE / 2.0) / CELL), floori((z + WORLD_SIZE / 2.0) / CELL))
+
+## Мировые координаты вершины сетки
+static func vert_xz(i: int, j: int) -> Vector2:
+	return Vector2(-WORLD_SIZE / 2.0 + i * CELL, -WORLD_SIZE / 2.0 + j * CELL)
 
 func build_water(parent: Node3D) -> ShaderMaterial:
 	var plane := PlaneMesh.new()

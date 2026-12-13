@@ -319,3 +319,203 @@ static func tick(w, t: float) -> void:
 		(sc["node"] as Node3D).visible = near
 		if near:
 			_place_school(sc, t)
+
+# ---------------- 0.34: живое дно ----------------
+## Вдоль всех мелководий (по вершинам сетки рельефа): трава-взморник, камни, ракушки и морские звёзды,
+## кустики кораллов, леса ламинарии; плюс ещё рифы со стайками рыб. Мелочь — MultiMesh кусками по 96 м
+## (рисуется только вблизи). Ставится после пещер своим генератором: прежние номера объектов не сдвигаются.
+const LIFE_CHUNK := 96.0
+const REEF2_N := 48
+const KELP_FOREST_N := 70
+
+static func _inst_mat(rough: float, double: bool = false) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color.WHITE
+	m.roughness = rough
+	if double:
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+## Меши мелочи дна (нормализованы: высота ~1 м, масштаб — в экземпляре)
+static func _life_mesh(kind: String) -> Mesh:
+	var key := "life_" + kind
+	if _meshes.has(key):
+		return _meshes[key]
+	var parts: Array = []
+	match kind:
+		"grass":
+			# пучок узких лент взморника
+			var gm := _inst_mat(0.8, true)
+			for i in 9:
+				var a := i * 2.4
+				var hl := 0.55 + float((i * 7) % 5) * 0.11
+				var b := Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, 0.12 + float(i % 3) * 0.1)
+				parts.append([Models.box(Vector3(0.035, hl, 0.006)), Transform3D(b, Vector3(cos(a) * 0.07, 0, sin(a) * 0.07) + b * Vector3(0, hl * 0.5, 0)), gm])
+		"rock":
+			var rm := Tex.mat("rock", Color(0.5, 0.52, 0.5), true, 0.6, {"roughness": 0.95})
+			parts.append([Models.deformed(Models.sphere(0.5, 9, 6), 0.35, 77, Vector3(1.0, 0.6, 0.85)), Transform3D(Basis.IDENTITY, Vector3(0, 0.1, 0)), rm])
+		"star":
+			# морская звезда: пять лучей
+			var sm := _inst_mat(0.6)
+			parts.append([Models.cyl(0.035, 0.04, 0.025, 8), Transform3D(Basis.IDENTITY, Vector3(0, 0.012, 0)), sm])
+			for i in 5:
+				var a2 := i * TAU / 5.0
+				var bs := Basis(Vector3.UP, a2)
+				parts.append([Models.box(Vector3(0.16, 0.02, 0.045)), Transform3D(bs * Basis(Vector3.FORWARD, 0.0), bs * Vector3(0.08, 0.01, 0)), sm])
+		"shell":
+			# ракушки и галька горсткой
+			var shm := _inst_mat(0.45)
+			for i in 4:
+				var a3 := i * 1.7
+				parts.append([Models.sphere(0.05 + 0.015 * float(i % 2), 8, 5), Transform3D(Basis(Vector3.UP, a3).scaled(Vector3(1.0, 0.45, 0.75)), Vector3(cos(a3) * 0.12, 0.012, sin(a3) * 0.1)), shm])
+		"coral":
+			# кустик коралла: веточки и «мозг»
+			var cm := _inst_mat(0.7)
+			parts.append([Models.sphere(0.22, 10, 6), Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 0.55, 0.9)), Vector3(0.18, 0.06, 0.05)), cm])
+			parts.append([Models.cyl(0.035, 0.05, 0.35, 6), Transform3D(Basis.IDENTITY, Vector3(-0.1, 0.17, 0)), cm])
+			for i in 4:
+				var a4 := i * TAU / 4.0 + 0.4
+				var bb := Basis(Vector3.UP, a4) * Basis(Vector3.RIGHT, 0.65)
+				parts.append([Models.cyl(0.018, 0.03, 0.3, 5), Transform3D(bb, Vector3(-0.1, 0.32, 0) + bb * Vector3(0, 0.15, 0)), cm])
+		"kelp":
+			# лента ламинарии из двух звеньев, высота 1
+			var kc := Tex.mat("leaves", Color(0.42, 0.55, 0.22), false, 1.0, {"double": true, "roughness": 0.8})
+			var b1 := Basis(Vector3.FORWARD, 0.12)
+			parts.append([Models.box(Vector3(0.15, 0.55, 0.012)), Transform3D(b1, b1 * Vector3(0, 0.275, 0)), kc])
+			var top := b1 * Vector3(0, 0.55, 0)
+			var b2 := Basis(Vector3.FORWARD, 0.38)
+			parts.append([Models.box(Vector3(0.12, 0.48, 0.012)), Transform3D(b2, top + b2 * Vector3(0, 0.24, 0)), kc])
+	var m := Models.merge(parts)
+	_meshes[key] = m
+	return m
+
+static func scatter_life(w) -> void:
+	var t0 := Time.get_ticks_msec()
+	var r := RandomNumberGenerator.new()
+	r.seed = int(w.seed_v) * 7919 + 977
+	var T: Terrain = w.terrain
+	var CELL := Terrain.CELL
+	var bins := {}      # [вид, кусок] -> [Transform3D…], [Color…]
+	var add := func(kind: String, tf: Transform3D, col: Color) -> void:
+		var key := "%s|%d|%d" % [kind, floori(tf.origin.x / LIFE_CHUNK), floori(tf.origin.z / LIFE_CHUNK)]
+		if not bins.has(key):
+			bins[key] = [kind, [], []]
+		bins[key][1].append(tf)
+		bins[key][2].append(col)
+	var grass_cols := [Color(0.3, 0.5, 0.18), Color(0.38, 0.55, 0.2), Color(0.45, 0.5, 0.2), Color(0.25, 0.42, 0.2)]
+	var star_cols := [Color(0.95, 0.45, 0.2), Color(0.9, 0.3, 0.35), Color(0.95, 0.75, 0.3), Color(0.55, 0.35, 0.8)]
+	var shell_cols := [Color(0.92, 0.88, 0.8), Color(0.85, 0.7, 0.62), Color(0.75, 0.72, 0.7), Color(0.95, 0.82, 0.75)]
+	var n_inst := 0
+	var mon_ok := {}
+	for j in range(1, Terrain.GRID):
+		for i in range(1, Terrain.GRID):
+			var hv: float = T.h[j * Terrain.N + i]
+			if hv > -1.8 or hv < -12.5:
+				continue
+			var cx := -Terrain.WORLD_SIZE / 2.0 + i * CELL
+			var cz := -Terrain.WORLD_SIZE / 2.0 + j * CELL
+			# не на монументах (корабли, причалы): проверка кусками по 32 м
+			var mk := Vector2i(floori(cx / 32.0), floori(cz / 32.0))
+			if not mon_ok.has(mk):
+				mon_ok[mk] = w._mon_gap(cx, cz) > 14.0
+			if not mon_ok[mk]:
+				continue
+			var by_wreck := false
+			for sm in w.sunken:
+				if Vector2(float(sm["x"]) - cx, float(sm["z"]) - cz).length() < 15.0:
+					by_wreck = true
+			if by_wreck:
+				continue
+			var snow := T.biome(cx, cz) == Terrain.B_SNOW
+			var tries := 3 if hv > -7.0 else 2
+			for k in tries:
+				var x := cx + r.randf_range(-0.5, 0.5) * CELL
+				var z := cz + r.randf_range(-0.5, 0.5) * CELL
+				var y: float = w.h(x, z)
+				var room := Player.WATER_Y - y - 0.3
+				if room < 0.35:
+					continue
+				var roll := r.randf()
+				var yaw := Basis(Vector3.UP, r.randf() * TAU)
+				if roll < 0.55:
+					var s := minf(r.randf_range(0.6, 1.3), room / 1.2)
+					add.call("grass", Transform3D(yaw * Basis.from_scale(Vector3(s, s, s)), Vector3(x, y - 0.03, z)), grass_cols[r.randi() % 4])
+					if r.randf() < 0.5:
+						var x2 := x + r.randf_range(-0.6, 0.6)
+						var z2 := z + r.randf_range(-0.6, 0.6)
+						add.call("grass", Transform3D(Basis(Vector3.UP, r.randf() * TAU) * Basis.from_scale(Vector3.ONE * s * 0.8), Vector3(x2, w.h(x2, z2) - 0.03, z2)), grass_cols[r.randi() % 4])
+				elif roll < 0.7:
+					var s2 := r.randf_range(0.5, 1.6)
+					add.call("rock", Transform3D(yaw * Basis.from_scale(Vector3(s2, s2 * r.randf_range(0.6, 1.1), s2)), Vector3(x, y - 0.12 * s2, z)), Color.WHITE)
+				elif roll < 0.8 and hv > -7.0:
+					add.call("shell", Transform3D(yaw, Vector3(x, y, z)), shell_cols[r.randi() % 4])
+				elif roll < 0.86:
+					add.call("star", Transform3D(yaw * Basis.from_scale(Vector3.ONE * r.randf_range(0.8, 1.4)), Vector3(x, y + 0.005, z)), star_cols[r.randi() % 4])
+				elif not snow and hv < -2.2:
+					var s3 := minf(r.randf_range(0.7, 1.5), room / 0.7)
+					add.call("coral", Transform3D(yaw * Basis.from_scale(Vector3.ONE * s3), Vector3(x, y - 0.04, z)), CORAL_COLORS[r.randi() % CORAL_COLORS.size()])
+				n_inst += 1
+	# леса ламинарии и ещё рифы — по местам у берегов
+	var cand := _candidates(w, r, 9000)
+	w.kelp_forests = []
+	var used: Array = []
+	for m in w.sunken:
+		used.append(Vector2(float(m["x"]), float(m["z"])))
+	var forests := 0
+	for c: Vector4 in cand:
+		if forests >= KELP_FOREST_N:
+			break
+		if c.z > -2.8 or c.z < -10.0 or not _far(used, c.x, c.y, 34.0):
+			continue
+		used.append(Vector2(c.x, c.y))
+		forests += 1
+		w.kelp_forests.append(Vector3(c.x, c.z, c.y))
+		var rad := r.randf_range(3.5, 6.5)
+		for b in r.randi_range(26, 44):
+			var a := r.randf() * TAU
+			var dd := sqrt(r.randf()) * rad
+			var x3 := c.x + cos(a) * dd
+			var z3 := c.y + sin(a) * dd
+			var y3: float = w.h(x3, z3)
+			var hl := minf(r.randf_range(1.2, 3.4), Player.WATER_Y - y3 - 0.45)
+			if hl < 0.5:
+				continue
+			add.call("kelp", Transform3D(Basis(Vector3.UP, r.randf() * TAU) * Basis(Vector3.FORWARD, r.randf_range(-0.2, 0.2)) * Basis.from_scale(Vector3(1.0, hl, 1.0)), Vector3(x3, y3 - 0.05, z3)), Color.WHITE)
+			n_inst += 1
+		add_collect(w, "seaweed", c.x + r.randf_range(-1.5, 1.5), c.y + r.randf_range(-1.5, 1.5), r.randf() * TAU)
+		if r.randf() < 0.5 and Player.WATER_Y - c.z > 2.0:
+			add_school(w, r, Vector3(c.x, (c.z + Player.WATER_Y) * 0.5, c.y), minf(1.0, (Player.WATER_Y - c.z) * 0.25))
+	var reefs := 0
+	for c: Vector4 in cand:
+		if reefs >= REEF2_N:
+			break
+		if c.z < -8.0 or c.z > -2.4 or not _far(used, c.x, c.y, 30.0):
+			continue
+		used.append(Vector2(c.x, c.y))
+		reefs += 1
+		_reef(w, r, c.x, c.y)
+	# мелочь — MultiMesh по кускам
+	for key in bins:
+		var bin: Array = bins[key]
+		var kind: String = bin[0]
+		var tfs: Array = bin[1]
+		var cols: Array = bin[2]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = _life_mesh(kind)
+		mm.instance_count = tfs.size()
+		for q in tfs.size():
+			mm.set_instance_transform(q, tfs[q])
+			mm.set_instance_color(q, cols[q])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.name = "SeaLife_" + kind
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = {"grass": 60.0, "rock": 110.0, "star": 40.0, "shell": 40.0, "coral": 75.0, "kelp": 90.0}[kind]
+		mi.visibility_range_end_margin = 8.0
+		w.root.add_child(mi)
+	w.sea_life = n_inst
+	w.sea_life_chunks = bins.size()
+	print("  живое дно: %d штук в %d кусках, лесов ламинарии %d, рифов ещё %d — %d мс" % [n_inst, bins.size(), forests, reefs, Time.get_ticks_msec() - t0])

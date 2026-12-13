@@ -96,7 +96,7 @@ func aim_point() -> Vector3:
 			if lk.is_empty():
 				continue
 			var kl := (float(lk["y"]) - eye.y) / fwd.y
-			if kl <= 0.0:
+			if kl <= 0.0 or eye.y - float(lk["y"]) > 4.0:      # 0.34: озеро под землёй — с поверхности над ним не забросить
 				continue
 			var lp := eye + fwd * kl
 			var ld := Vector2(lp.x - eye.x, lp.z - eye.z).length()

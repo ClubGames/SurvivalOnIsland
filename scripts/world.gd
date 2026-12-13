@@ -85,6 +85,9 @@ var oil_spots: Array = []     # 0.28: нефтяные выходы (запис�
 var caves: Array = []         # 0.33: пещеры и гроты {type: "cave"/"grotto", x, z, rot, a, b, name, …} (см. Caves)
 var sunken: Array = []        # 0.31: затонувшие корабли {type: "sunken", x, z, r, baseY, name, idx}
 var fish_schools: Array = []  # 0.31: стайки рыб над рифами (Sea.tick)
+var sea_life := 0             # 0.34: сколько мелочи на дне (Sea.scatter_life)
+var sea_life_chunks := 0
+var kelp_forests: Array = []  # Vector3(x, дно, z)
 var n_uid_019 := 0        # сколько объектов мира было в 0.19: объекты островков и сюжета идут после них
 
 func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
@@ -145,6 +148,8 @@ func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
 	Sea.scatter(self)
 	# 0.33: пещеры — тоже в конце и своим генератором
 	Caves.scatter(self)
+	# 0.34: живое дно — заросли, камни, ракушки, кораллы вдоль всех мелководий, ещё рифы и стайки рыб
+	Sea.scatter_life(self)
 	for i in range(n_uid_019, interactables.size()):
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()

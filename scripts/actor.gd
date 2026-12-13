@@ -93,7 +93,7 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	model.build("trader" if k == "trader" else k, opts.get("weapon", ""))
 	add_child(model)
 	game.actors_root.add_child(self)
-	var gy: float = game.world.h(pos.x, pos.z)
+	var gy: float = Caves.ground_y(game.world, pos)   # 0.34: в пещере — её пол, а не земля над ней
 	position = Vector3(pos.x, maxf(gy, pos.y) + 0.05, pos.z)
 	rotation.y = opts.get("yaw", randf() * TAU)
 	phase = randf() * 10.0

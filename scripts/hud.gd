@@ -900,7 +900,7 @@ func _draw_minimap() -> void:
 	minimap.draw_texture_rect_region(map_tex, inner, src, Color(1, 1, 1, 0.95))
 	var k := inner.size.x / span
 	for m in game.world.monuments + game.world.islets + game.world.sunken + game.world.caves:
-		var q := inner.position + (_w2map(Vector3(m["x"], 0, m["z"])) - src.position) * k
+		var q := inner.position + (_w2map(Vector3(m.get("ex", m["x"]), 0, m.get("ez", m["z"]))) - src.position) * k
 		if q.x < -10 or q.y < -10 or q.x > sz.x + 10 or q.y > sz.y + 10:
 			continue
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
@@ -953,8 +953,8 @@ func _draw_compass() -> void:
 	# монументы на компасе (в пределах 300 м)
 	var pp: Vector3 = game.player.position
 	for m in game.world.monuments + game.world.islets + game.world.sunken + game.world.caves:
-		var dx: float = float(m["x"]) - pp.x
-		var dz: float = float(m["z"]) - pp.z
+		var dx: float = float(m.get("ex", m["x"])) - pp.x
+		var dz: float = float(m.get("ez", m["z"])) - pp.z
 		var dist := sqrt(dx * dx + dz * dz)
 		if dist > 300.0 or dist < 25.0:
 			continue
@@ -2130,7 +2130,7 @@ func _draw_bigmap() -> void:
 		bigmap.draw_string_outline(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, 5, Color(0, 0, 0, 0.45))
 		bigmap.draw_string(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, Color(bcol, 0.75))
 	for m in game.world.monuments + game.world.islets + game.world.sunken + game.world.caves:
-		var q := _w2map(Vector3(m["x"], 0, m["z"])) * k
+		var q := _w2map(Vector3(m.get("ex", m["x"]), 0, m.get("ez", m["z"]))) * k
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
 		bigmap.draw_circle(q, 21, Color(0, 0, 0, 0.45))
 		if not Icons.draw_at(bigmap, "map_" + String(m["type"]), q, 40.0):
