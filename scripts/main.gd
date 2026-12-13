@@ -8711,7 +8711,8 @@ func _vehicle_lane(c: Vector3) -> Dictionary:
 				if qh < 0.8 or absf(qh - prev) > 1.0 or world.terrain.slope(q.x, q.z) > 0.12 or not Building.cell_at(self, Vector3(q.x, qh, q.z), 3.0).is_empty():
 					ok = false
 					break
-				if _near_cave(q.x, q.z, 6.0) or not _lane_clear(Vector3(q.x, qh + 1.0, q.z), 3.2):
+				# коллизии деревьев появляются только рядом с игроком — деревья и глыбы проверяем ещё и по списку ресурсов
+				if _near_cave(q.x, q.z, 6.0) or not world.harvest_near(Vector3(q.x, qh, q.z), 3.6).is_empty() or not _lane_clear(Vector3(q.x, qh + 1.0, q.z), 3.2):
 					ok = false
 					break
 				prev = qh
