@@ -252,14 +252,14 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 	var L := {
 		"kind": kind, "fem": fem, "zombie": zomb,
 		"sx": 0.205 if fem else 0.225,
-		"skin": Tex.color_mat(skin_c, {"roughness": 0.62}),
-		"hair": Tex.color_mat(hair_c, {"roughness": 0.85}),
+		"skin": Tex.tint("skin", skin_c, 3.0, {"roughness": 0.62}), "skin_c": skin_c,
+		"hair": Tex.tint("hair", hair_c, 2.0, {"roughness": 0.75}),
 		"top": _cloth(top_c), "sleeve_l": null, "sleeve_r": null,
 		"pants": _cloth(pal["pants"]), "pants_shin_l": null, "pants_shin_r": null,
 		"boot": _leather(Color(0.36, 0.25, 0.17)), "boot_l": null, "boot_r": null,
-		"sole": Tex.color_mat(Color(0.1, 0.09, 0.08), {"roughness": 0.85}),
+		"sole": Tex.tint("rubber", Color(0.1, 0.09, 0.08), 4.0, {"roughness": 0.85}),
 		"belt": _leather(Color(0.3, 0.2, 0.12)),
-		"metal": Tex.color_mat(Color(0.62, 0.6, 0.55), {"roughness": 0.4, "metallic": 0.5}),
+		"metal": Tex.mat("metal", Color(0.75, 0.73, 0.68), false, 4.0, {"roughness": 0.4, "metallic": 0.5}),
 		"sleeves": "long", "hairstyle": "short", "beard": false, "tall_boots": false,
 		"cargo": false, "buttons": true, "belt_on": true,
 	}
@@ -391,7 +391,7 @@ func _head(L: Dictionary) -> void:
 		if not zomb:
 			_bx(hp, hair, Vector3(s * 0.037, 0.169, 0.093), Vector3(0.04, 0.009 if fem else 0.011, 0.014), Vector3(0, 0, -s * 0.12))
 		_sp(hp, sk, Vector3(s * 0.096, 0.136, -0.006), Vector3(0.013, 0.027, 0.02))
-	var lip := Tex.color_mat((sk as StandardMaterial3D).albedo_color.lerp(Color(0.6, 0.25, 0.22), 0.45 if fem else 0.3), {"roughness": 0.5})
+	var lip := Tex.color_mat((L["skin_c"] as Color).lerp(Color(0.6, 0.25, 0.22), 0.45 if fem else 0.3), {"roughness": 0.5})
 	if zomb:
 		# рот приоткрыт: тёмная щель и зубы
 		_bx(hp, Tex.color_mat(Color(0.15, 0.04, 0.04)), Vector3(0, 0.087, 0.098), Vector3(0.04, 0.018, 0.012))
@@ -590,7 +590,7 @@ func _outfit(L: Dictionary) -> void:
 				var s := 1.0 if a == arm_l else -1.0
 				_sp(a, lea, Vector3(s * 0.012, -0.03, 0), Vector3(0.085, 0.07, 0.088), Vector3(0, 0, s * 0.35), true)
 				_cy(a, dark, Vector3(0, -0.47, 0), 0.05, 0.042, 0.15)
-			var helm := Tex.color_mat(Color(0.55, 0.55, 0.52), {"roughness": 0.45, "metallic": 0.45})
+			var helm := Tex.tint("paint", Color(0.55, 0.55, 0.52), 2.0, {"roughness": 0.45, "metallic": 0.45})
 			_sp(hp, helm, Vector3(0, 0.172, -0.01), Vector3(0.113, 0.106, 0.124), Vector3.ZERO, true)
 			_tor(hp, dark, Vector3(0, 0.174, -0.01), 0.104, 0.12, Vector3.ZERO, Vector3(1, 1, 1.08))
 			_bx(hp, helm, Vector3(0, 0.15, 0.118), Vector3(0.014, 0.055, 0.01))
@@ -606,7 +606,7 @@ func _outfit(L: Dictionary) -> void:
 			var cord := Tex.color_mat(Color(0.9, 0.9, 0.88))
 			for s in [-1.0, 1.0]:
 				_bx(h, cord, Vector3(s * 0.03, 0.53, _front_z(0.53, fem) + 0.016), Vector3(0.006, 0.09, 0.006))
-			var cap := Tex.color_mat(_pick([Color(0.18, 0.2, 0.22), Color(0.6, 0.15, 0.12), Color(0.85, 0.85, 0.82)]), {"roughness": 0.8})
+			var cap := _cloth(_pick([Color(0.18, 0.2, 0.22), Color(0.6, 0.15, 0.12), Color(0.85, 0.85, 0.82)]))
 			if randi() % 4 != 0:
 				_sp(hp, cap, Vector3(0, 0.178, -0.008), Vector3(sw + 0.01, 0.088, 0.117), Vector3.ZERO, true)
 				_cy(hp, cap, Vector3(0, 0.181, 0.1), 0.072, 0.072, 0.01, Vector3(-0.12, 0, 0), 0.85, 14)

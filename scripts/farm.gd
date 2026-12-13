@@ -548,10 +548,10 @@ static func mat(name: String) -> Material:
 		"tassel": m = Tex.color_mat(Color(0.75, 0.6, 0.35), {"roughness": 0.9})
 		"tassel_red": m = Tex.color_mat(Color(0.7, 0.3, 0.2), {"roughness": 0.9})
 		"capsule": m = Tex.color_mat(Color(0.6, 0.45, 0.25), {"roughness": 0.9})
-		"soil": m = Tex.mat("sand", Color(0.55, 0.42, 0.3), false, 1.0)
-		"soil_wet": m = Tex.mat("sand", Color(0.32, 0.24, 0.17), false, 1.0)
-		"soil_dry": m = Tex.mat("sand", Color(0.75, 0.62, 0.45), false, 1.0)
-		"soil_salt": m = Tex.mat("sand", Color(0.85, 0.82, 0.78), false, 1.0)
+		"soil": m = Tex.mat("soil", Color(1.1, 1.05, 1.0), false, 1.0)
+		"soil_wet": m = Tex.mat("soil", Color(0.62, 0.58, 0.55), false, 1.0, {"roughness": 0.55})
+		"soil_dry": m = Tex.mat("soil", Color(1.5, 1.4, 1.25), false, 1.0)
+		"soil_salt": m = Tex.mat("soil", Color(1.9, 1.95, 2.0), false, 1.0)
 		_: m = Tex.color_mat(Color.MAGENTA)
 	_mats[name] = m
 	return m

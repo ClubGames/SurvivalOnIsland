@@ -47,7 +47,9 @@ static func M(name: String) -> Material:
 		"dark": return Tex.color_mat(Color(0.1, 0.1, 0.1))
 		"white": return Tex.mat("concrete", Color(0.95, 0.95, 0.95), true, 0.3)
 		"red": return Tex.mat("concrete", Color(0.72, 0.13, 0.13), true, 0.3)
-		"stone": return Tex.mat("rock", Color(0.6, 0.6, 0.58), true, 0.6)
+		"stone": return Tex.mat("cobble", Color(1.05, 1.03, 1.0), true, 0.55)     # 0.30: бутовая кладка (была текстура скалы)
+		"rock": return Tex.mat("rock", Color(0.6, 0.6, 0.58), true, 0.6)
+		"shingles": return Tex.mat("shingles", Color.WHITE, true, 0.45)
 		"bark": return Tex.mat("bark", Color.WHITE, true, 0.6)
 		"wood_dark": return Tex.mat("planks", Color(0.55, 0.42, 0.32), true, 0.5)
 		"wood_light": return Tex.mat("planks", Color(1.0, 0.92, 0.8), true, 0.5)
@@ -71,7 +73,7 @@ static func M(name: String) -> Material:
 		"soot": return Tex.color_mat(Color(0.08, 0.07, 0.06), {"roughness": 1.0})
 		"fish": return Tex.color_mat(Color(0.78, 0.55, 0.3), {"roughness": 0.5})
 		"crop": return Tex.mat("leaves", Color(0.55, 0.85, 0.35), true, 1.2)
-		"soil": return Tex.mat("sand", Color(0.36, 0.27, 0.19), true, 0.5)
+		"soil": return Tex.mat("soil", Color.WHITE, true, 0.5)
 	return Tex.color_mat(Color.MAGENTA)
 
 static func tinted(tex: String, c: Color, extra: Dictionary = {}) -> Material:
@@ -759,7 +761,7 @@ static var _bush_mesh: Mesh
 func rock_deco(lx: float, lz: float, s: float) -> void:
 	if _rock_mesh == null:
 		_rock_mesh = Models.deformed(Models.sphere(1.0, 9, 6), 0.3, 77, Vector3(1.1, 0.65, 1.0))
-	mesh_part(_rock_mesh, Transform3D(Basis(Vector3.UP, lx * 1.7).scaled(Vector3(s, s, s)), Vector3(lx, s * 0.2, lz)), M("stone"))
+	mesh_part(_rock_mesh, Transform3D(Basis(Vector3.UP, lx * 1.7).scaled(Vector3(s, s, s)), Vector3(lx, s * 0.2, lz)), M("rock"))
 	if s > 0.6:
 		collider_box(Vector3(s * 1.6, s * 0.8, s * 1.6), Vector3(lx, s * 0.4, lz))
 
@@ -2405,7 +2407,7 @@ func _vstyle() -> Dictionary:
 	if mon.get("fishing", false):
 		return {"kind": "fish", "walls": [tinted("planks", Color(0.72, 0.24, 0.2)), tinted("planks", Color(0.92, 0.72, 0.35)), tinted("planks", Color(0.45, 0.62, 0.8)),
 			tinted("planks", Color(0.95, 0.93, 0.88)), tinted("planks", Color(0.5, 0.7, 0.62))],
-			"roofs": [tinted("planks", Color(0.32, 0.3, 0.3)), M("thatch"), tinted("planks", Color(0.45, 0.25, 0.2))],
+			"roofs": [Tex.mat("shingles", Color(0.8, 0.8, 0.85), true, 0.45), M("thatch"), Tex.mat("shingles", Color(1.0, 0.65, 0.55), true, 0.45)],
 			"trim": M("white"), "shutters": [Color(0.2, 0.35, 0.55), Color(0.95, 0.95, 0.92), Color(0.25, 0.45, 0.3)], "tree": "palm", "fence": "picket"}
 	if nm.find("Пальм") >= 0:
 		# 0.25: светлая штукатурка пастельных цветов (были брёвна)
@@ -2417,7 +2419,7 @@ func _vstyle() -> Dictionary:
 			"roofs": [M("thatch"), Tex.mat("thatch", Color(0.85, 0.78, 0.6), true, 0.5)],
 			"trim": tinted("planks", Color(0.3, 0.45, 0.7)), "shutters": [Color(0.3, 0.5, 0.8), Color(0.35, 0.6, 0.4)], "tree": "round", "fence": "wattle"}
 	return {"kind": "forest", "walls": [M("logs"), Tex.mat("logwall", Color(0.85, 0.72, 0.58), true, 0.25), tinted("planks", Color(0.62, 0.3, 0.22))],
-		"roofs": [tinted("planks", Color(0.42, 0.34, 0.3)), tinted("planks", Color(0.3, 0.38, 0.32)), M("thatch")],
+		"roofs": [M("shingles"), Tex.mat("shingles", Color(0.75, 0.9, 0.78), true, 0.45), M("thatch")],
 		"trim": tinted("planks", Color(0.93, 0.9, 0.82)), "shutters": [Color(0.25, 0.5, 0.35), Color(0.7, 0.2, 0.18), Color(0.25, 0.4, 0.65)], "tree": "pine", "fence": "rail"}
 
 ## Опции дома для стиля: i — номер дома (материалы по кругу)

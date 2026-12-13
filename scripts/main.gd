@@ -7371,6 +7371,83 @@ func _model_stats(h: Humanoid) -> Vector2i:
 					verts += (m.mesh as ArrayMesh).surface_get_array_len(i)
 	return Vector2i(verts, surf)
 
+## v0.30: у каждого предмета свой вид в руке (нет безликой коробки), новые текстуры загружаются из файлов
+func _test_v300() -> bool:
+	var errs: Array = []
+	_log("V30: предметы в руках и текстуры")
+	hud.close_panel(true)
+	var keep_pos := player.position
+	var keep_hour := hour
+	var base := player.position + Vector3(0, -60, 0)
+	# 1. все предметы: не запасная коробка, разумный размер в руке
+	var n := 0
+	for id in Items.ITEMS:
+		if Items.WEAPONS.has(id) or id == "torch":
+			continue
+		var m := Models.held_item(String(id))
+		game3d.add_child(m)
+		m.global_position = base
+		var bb := _model_box(m)
+		var big := maxf(bb.size.x, maxf(bb.size.y, bb.size.z))
+		if m.has_meta("fallback"):
+			errs.append("%s: в руке безликая коробка" % id)
+		elif big > 1.6 or big < 0.02:
+			errs.append("%s: размер в руке %.2f м" % [id, big])
+		m.queue_free()
+		n += 1
+	_log("V30: проверено предметов в руке: %d" % n)
+	# 2. новые текстуры — из файлов (а не процедурные заглушки), серые — тонируются точно в заданный цвет
+	for tn in ["fur", "hair", "skin", "paint", "rubber", "wood", "soil", "shingles", "cobble"]:
+		var t: Dictionary = Tex.get_tex(tn)
+		if not t.get("file", false) or not t.has("normal"):
+			errs.append("текстура %s не из файла" % tn)
+	var fm := Tex.tint("fur", Color(0.4, 0.3, 0.2))
+	if absf(fm.albedo_color.r - 0.5) > 0.01 or fm.albedo_texture == null:
+		errs.append("Tex.tint: цвет %s" % str(fm.albedo_color))
+	if (Farm.mat("soil") as StandardMaterial3D).albedo_texture != Tex.get_tex("soil")["albedo"]:
+		errs.append("грядки не на текстуре земли")
+	await get_tree().physics_frame
+	# 3. снимки: новые и переделанные предметы в руках, витрина текстур
+	if shots_dir != "":
+		hour = 12.0
+		hud.console.run("weather clear")
+		hud.console.close()
+		await _gallery_shot("30_held_new", ["gasoline", "crude_oil", "engine", "radio_tubes", "canned", "coconut"], false)
+		await _gallery_shot("30_held_res", ["wood", "metal_frag", "scrap", "sulfur", "charcoal", "cloth", "pipe", "hide"], false)
+		await _gallery_shot("30_held_gear", ["watch", "armor", "wood_armor", "door_wood", "fat", "hide_vest", "car", "motorbike"], false)
+		var cam: Camera3D = player.camera
+		var row := Node3D.new()
+		cam.add_child(row)
+		player.vm.visible = false
+		var sw := [["fur", Color(0.5, 0.36, 0.22)], ["hair", Color(0.3, 0.2, 0.12)], ["skin", Color(0.85, 0.66, 0.52)],
+			["paint", Color(0.24, 0.29, 0.19)], ["rubber", Color(0.08, 0.08, 0.085)], ["wood", Color(0.5, 0.34, 0.18)],
+			["soil", Color.WHITE], ["shingles", Color.WHITE], ["cobble", Color.WHITE]]
+		for i in sw.size():
+			var tn2: String = sw[i][0]
+			var mt: Material = Tex.tint(tn2, sw[i][1], 1.0) if Tex.GRAY_MEAN.has(tn2) else Tex.mat(tn2, Color.WHITE, false, 1.0)
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.42, 0.42, 0.42)
+			mi.mesh = bm
+			mi.material_override = mt
+			mi.position = Vector3(-0.6 + (i % 3) * 0.6, 0.5 - floorf(i / 3.0) * 0.5, -1.9)
+			mi.rotation = Vector3(0.35, 0.6, 0)
+			row.add_child(mi)
+		await _frames(4)
+		await _shot("30_textures", 800)
+		row.queue_free()
+		player.vm.visible = true
+		await _frames(1)
+	hour = keep_hour
+	player.position = keep_pos
+	player.velocity = Vector3.ZERO
+	if errs.is_empty():
+		_log("V30 OK")
+		return true
+	for e in errs:
+		_log("V30 ОШИБКА: " + str(e))
+	return false
+
 func _test_v290() -> bool:
 	var errs: Array = []
 	_log("V29: модели людей и животных")
@@ -11257,6 +11334,12 @@ func _run_autotest() -> void:
 		_log("V29 FAIL")
 		await _frames(2)
 		get_tree().quit(31)
+		return
+	var v300_ok: bool = await _test_v300()
+	if not v300_ok:
+		_log("V30 FAIL")
+		await _frames(2)
+		get_tree().quit(32)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

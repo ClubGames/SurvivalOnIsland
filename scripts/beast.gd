@@ -23,9 +23,9 @@ func build(kind: String, _weapon_id: String = "") -> Humanoid:
 	var tone := 0.88 + 0.055 * float(randi() % 5)
 	var col: Color = (L["col"] as Color) * tone
 	col.a = 1.0
-	var fur := Tex.color_mat(col, {"roughness": 0.95})
-	var fur_d := Tex.color_mat(col.darkened(0.3), {"roughness": 0.95})
-	var belly := Tex.color_mat(L["belly"], {"roughness": 0.95})
+	var fur := Tex.tint("fur", col, 2.0, {"roughness": 0.95})
+	var fur_d := Tex.tint("fur", col.darkened(0.3), 2.0, {"roughness": 0.95})
+	var belly := Tex.tint("fur", L["belly"], 2.0, {"roughness": 0.95})
 	var dark := Tex.color_mat(Color(0.06, 0.05, 0.05), {"roughness": 0.35})
 	var hoof := Tex.color_mat(Color(0.13, 0.1, 0.08), {"roughness": 0.6})
 	var ln: float = L["len"]
@@ -53,7 +53,7 @@ func build(kind: String, _weapon_id: String = "") -> Humanoid:
 			_sp(torso, fur, Vector3(0, th * 0.52, -ln * 0.3), Vector3(w * 0.5, th * 0.46, ln * 0.22))
 			_sp(torso, belly, Vector3(0, th * 0.22, 0), Vector3(w * 0.42, th * 0.26, ln * 0.38))
 			# щетина по хребту
-			var bristle := Tex.color_mat(col.darkened(0.45), {"roughness": 1.0})
+			var bristle := Tex.tint("hair", col.darkened(0.45), 1.0, {"roughness": 1.0})
 			for i in 7:
 				var hgt := 0.12 - absf(float(i) - 1.5) * 0.012
 				_pr(torso, bristle, Vector3(0, th * 0.98 + hgt * 0.3 - float(i) * 0.012, ln * 0.4 - float(i) * 0.11), Vector3(0.16, hgt, 0.05), 0.65, Basis(Vector3.UP, PI / 2.0))
@@ -107,7 +107,7 @@ func build(kind: String, _weapon_id: String = "") -> Humanoid:
 				_sp(hp, belly, Vector3(s * 0.094, 0.53, 0.16), Vector3(0.012, 0.05, 0.022), Vector3(0, 0, -s * 0.75))
 			if randi() % 20 < 11:
 				# рога у самца: ствол, отростки
-				var horn := Tex.color_mat(Color(0.82, 0.74, 0.6), {"roughness": 0.8})
+				var horn := Tex.tint("wood", Color(0.82, 0.74, 0.6), 1.0, {"roughness": 0.8})
 				for s in [-1.0, 1.0]:
 					_cy(hp, horn, Vector3(s * 0.07, 0.66, 0.12), 0.012, 0.02, 0.32, Vector3(-0.35, 0, -s * 0.45), 1.0, 6)
 					_cy(hp, horn, Vector3(s * 0.17, 0.8, 0.18), 0.008, 0.014, 0.2, Vector3(0.5, 0, -s * 0.2), 1.0, 6)

@@ -6,9 +6,9 @@ var tail: Node3D
 var jaw: Node3D
 
 func build(_kind: String, _weapon_id: String = "") -> Humanoid:
-	var skin := Tex.color_mat(Color(0.38, 0.44, 0.5), {"roughness": 0.45})
-	var back := Tex.color_mat(Color(0.3, 0.35, 0.41), {"roughness": 0.45})
-	var belly := Tex.color_mat(Color(0.86, 0.88, 0.88), {"roughness": 0.5})
+	var skin := Tex.tint("skin", Color(0.38, 0.44, 0.5), 2.0, {"roughness": 0.45})
+	var back := Tex.tint("skin", Color(0.3, 0.35, 0.41), 2.0, {"roughness": 0.45})
+	var belly := Tex.tint("skin", Color(0.86, 0.88, 0.88), 2.0, {"roughness": 0.5})
 	var dark := Tex.color_mat(Color(0.04, 0.04, 0.05), {"roughness": 0.2})
 	var gum := Tex.color_mat(Color(0.45, 0.12, 0.12), {"roughness": 0.5})
 	var tooth := Tex.color_mat(Color(0.95, 0.93, 0.86), {"roughness": 0.4})

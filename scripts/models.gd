@@ -185,8 +185,8 @@ static func npc_weapon(id: String) -> Node3D:
 ## дубина с гвоздями, револьвер с барабаном, двустволка-вертикалка и т. д.)
 static func weapon(id: String, att: Dictionary = {}) -> Node3D:
 	var g := Node3D.new()
-	var wood := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
-	var light_wood := Tex.mat("planks", Color(0.95, 0.76, 0.54), false, 3.0)
+	var wood := Tex.tint("wood", Color(0.42, 0.26, 0.13), 2.0)
+	var light_wood := Tex.tint("wood", Color(0.55, 0.37, 0.2), 2.5)
 	var dark_wood := Tex.mat("bark", Color(0.62, 0.47, 0.34), false, 3.0)
 	var iron := Tex.mat("metal", Color(0.52, 0.53, 0.55), false, 3.0, {"metallic": 0.25, "roughness": 0.45})
 	var steel := Tex.color_mat(Color(0.88, 0.88, 0.86), {"metallic": 0.15, "roughness": 0.35})
@@ -730,16 +730,146 @@ static func held_item(id: String) -> Node3D:
 			for ci in 10:
 				var ca := float(ci) * TAU / 10.0
 				_mi(box(Vector3(0.003, 0.018, 0.003)), Tex.color_mat(Color(0.09, 0.3, 0.7)), Vector3(cos(ca) * 0.0148, 0.159, sin(ca) * 0.0148), Vector3.ZERO, m)
+		"gasoline":
+			# канистра: красная штампованная жесть с X-образным рельефом, ручка на трёх стойках, носик с крышкой
+			var jc := Tex.tint("paint", Color(0.72, 0.1, 0.07), 3.0, {"metallic": 0.3, "roughness": 0.45})
+			var jd := Tex.tint("paint", Color(0.5, 0.07, 0.05), 3.0, {"metallic": 0.3, "roughness": 0.5})
+			var can := Node3D.new()
+			can.rotation = Vector3(0, 0.35, 0)
+			m.add_child(can)
+			_mi(box(Vector3(0.1, 0.13, 0.045)), jc, Vector3.ZERO, Vector3.ZERO, can)
+			_mi(box(Vector3(0.104, 0.134, 0.006)), jd, Vector3.ZERO, Vector3.ZERO, can)
+			for sz: float in [-1.0, 1.0]:
+				for d: float in [-1.0, 1.0]:
+					_mi(box(Vector3(0.01, 0.14, 0.004)), jd, Vector3(0, -0.004, sz * 0.0235), Vector3(0, 0, d * 0.62), can)
+				_mi(box(Vector3(0.026, 0.018, 0.002)), Tex.color_mat(Color(0.95, 0.8, 0.15)), Vector3(-0.026, 0.044, sz * 0.0237), Vector3.ZERO, can)
+			for hx: float in [-0.03, 0.0, 0.03]:
+				_mi(box(Vector3(0.008, 0.022, 0.012)), jc, Vector3(hx, 0.075, 0), Vector3.ZERO, can)
+			_mi(box(Vector3(0.072, 0.009, 0.014)), jc, Vector3(0, 0.088, 0), Vector3.ZERO, can)
+			_mi(cyl(0.009, 0.009, 0.02, 12), metal, Vector3(0.038, 0.072, 0), Vector3(0, 0, -0.5), can)
+			_mi(cyl(0.011, 0.011, 0.01, 12), jd, Vector3(0.044, 0.082, 0), Vector3(0, 0, -0.5), can)
+			_mi(box(Vector3(0.004, 0.02, 0.016)), metal, Vector3(0.03, 0.082, 0), Vector3(0, 0, -0.5), can)
+		"crude_oil":
+			# нефть: ржавый жестяной бидон с ручкой, доверху чёрная блестящая жижа, потёки по бокам
+			var tin2 := Tex.mat("rust", Color(0.9, 0.85, 0.8), false, 5.0, {"metallic": 0.35, "roughness": 0.6})
+			var oil := Tex.color_mat(Color(0.03, 0.025, 0.02), {"roughness": 0.06, "metallic": 0.25})
+			_mi(cyl(0.04, 0.042, 0.1, 18), tin2, Vector3.ZERO, Vector3.ZERO, m)
+			for ry: float in [-0.03, 0.0, 0.03]:
+				_mi(cyl(0.0428, 0.0428, 0.004, 18), tin2, Vector3(0, ry, 0), Vector3.ZERO, m)
+			var rim := TorusMesh.new()
+			rim.inner_radius = 0.037
+			rim.outer_radius = 0.043
+			rim.rings = 18
+			rim.ring_segments = 4
+			_mi(rim, tin2, Vector3(0, 0.05, 0), Vector3.ZERO, m)
+			_mi(cyl(0.038, 0.038, 0.002, 18), oil, Vector3(0, 0.047, 0), Vector3.ZERO, m)
+			for i in 6:
+				var a := i * 1.05 + 0.3
+				var ln := 0.025 + (i % 3) * 0.018
+				_mi(cyl(0.0035, 0.0045, ln, 5), oil, Vector3(cos(a) * 0.0425, 0.05 - ln / 2.0, sin(a) * 0.0425), Vector3.ZERO, m)
+				_mi(sphere(0.0048, 6, 4), oil, Vector3(cos(a) * 0.0425, 0.05 - ln, sin(a) * 0.0425), Vector3.ZERO, m)
+			var hd := TorusMesh.new()
+			hd.inner_radius = 0.041
+			hd.outer_radius = 0.044
+			hd.rings = 20
+			hd.ring_segments = 4
+			_mi(hd, metal, Vector3(0, 0.05, 0), rz, m)
+		"engine":
+			# двигатель: двухцилиндровый блок с рёбрами охлаждения, свечи, маховик, карбюратор с фильтром, медные выхлопные трубы
+			var castm := Tex.tint("paint", Color(0.3, 0.31, 0.33), 3.0, {"metallic": 0.45, "roughness": 0.5})
+			var alu := Tex.mat("metal", Color(0.8, 0.81, 0.82), false, 5.0, {"metallic": 0.55, "roughness": 0.35})
+			var blk2 := Tex.color_mat(Color(0.08, 0.08, 0.09), {"roughness": 0.6})
+			var copper := Tex.color_mat(Color(0.75, 0.42, 0.22), {"metallic": 0.7, "roughness": 0.35})
+			var en := Node3D.new()
+			en.rotation = Vector3(0, 0.5, 0)
+			en.position = Vector3(0, -0.005, 0)
+			m.add_child(en)
+			_mi(box(Vector3(0.12, 0.05, 0.07)), castm, Vector3(0, -0.02, 0), Vector3.ZERO, en)
+			_mi(box(Vector3(0.1, 0.014, 0.056)), blk2, Vector3(0, -0.051, 0), Vector3.ZERO, en)
+			for cx: float in [-0.03, 0.03]:
+				_mi(cyl(0.02, 0.02, 0.06, 12), castm, Vector3(cx, 0.03, 0), Vector3.ZERO, en)
+				for k in 5:
+					_mi(cyl(0.028, 0.028, 0.0035, 14), alu, Vector3(cx, 0.01 + k * 0.01, 0), Vector3.ZERO, en)
+				_mi(box(Vector3(0.05, 0.012, 0.05)), alu, Vector3(cx, 0.066, 0), Vector3.ZERO, en)
+				_mi(cyl(0.004, 0.004, 0.016, 6), Tex.color_mat(Color(0.95, 0.95, 0.92)), Vector3(cx, 0.08, 0), Vector3.ZERO, en)
+				_mi(cyl(0.0025, 0.0025, 0.006, 6), alu, Vector3(cx, 0.091, 0), Vector3.ZERO, en)
+				_mi(cyl(0.005, 0.005, 0.05, 8), copper, Vector3(cx, 0.045, -0.035), Vector3(-0.6, 0, 0), en)
+			_mi(cyl(0.036, 0.036, 0.012, 20), castm, Vector3(0.067, -0.01, 0), rz, en)
+			_mi(cyl(0.01, 0.01, 0.016, 10), alu, Vector3(0.069, -0.01, 0), rz, en)
+			_mi(box(Vector3(0.022, 0.02, 0.02)), alu, Vector3(0, 0.035, 0.045), Vector3.ZERO, en)
+			_mi(cyl(0.019, 0.019, 0.012, 16), blk2, Vector3(0, 0.035, 0.062), r90, en)
+		"radio_tubes":
+			# радиолампы: картонная коробка с ватой, в ней три стеклянные лампы с серебристым напылением, анодом и цоколем
+			var card := Tex.mat("canvas", Color(0.85, 0.72, 0.5), false, 4.0)
+			var cotton := Tex.tint("fur", Color(0.96, 0.96, 0.94), 6.0, {"roughness": 1.0})
+			var glass := StandardMaterial3D.new()
+			glass.albedo_color = Color(0.85, 0.92, 0.98, 0.32)
+			glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			glass.roughness = 0.05
+			var getter := Tex.color_mat(Color(0.78, 0.79, 0.83), {"metallic": 0.9, "roughness": 0.2})
+			var base_m := Tex.color_mat(Color(0.12, 0.1, 0.08), {"roughness": 0.6})
+			var plate := Tex.color_mat(Color(0.4, 0.4, 0.42), {"metallic": 0.6, "roughness": 0.4})
+			_mi(box(Vector3(0.12, 0.004, 0.08)), card, Vector3(0, -0.02, 0), Vector3.ZERO, m)
+			for sz: float in [-1.0, 1.0]:
+				_mi(box(Vector3(0.12, 0.03, 0.004)), card, Vector3(0, -0.005, sz * 0.038), Vector3.ZERO, m)
+				_mi(box(Vector3(0.004, 0.03, 0.08)), card, Vector3(sz * 0.058, -0.005, 0), Vector3.ZERO, m)
+			_mi(box(Vector3(0.112, 0.012, 0.072)), cotton, Vector3(0, -0.012, 0), Vector3.ZERO, m)
+			for i in 3:
+				var tn := Node3D.new()
+				tn.position = Vector3(-0.036 + i * 0.036, 0.005, 0.004)
+				tn.rotation = Vector3(PI / 2.0, 0, 0)
+				m.add_child(tn)
+				_mi(cyl(0.011, 0.011, 0.045, 14), glass, Vector3(0, 0.005, 0), Vector3.ZERO, tn)
+				_mi(sphere(0.011, 14, 7), glass, Vector3(0, 0.0275, 0), Vector3.ZERO, tn)
+				_mi(cyl(0.0105, 0.0105, 0.008, 14), getter, Vector3(0, 0.024, 0), Vector3.ZERO, tn)
+				_mi(box(Vector3(0.012, 0.022, 0.004)), plate, Vector3(0, 0.004, 0), Vector3.ZERO, tn)
+				_mi(cyl(0.012, 0.012, 0.012, 14), base_m, Vector3(0, -0.023, 0), Vector3.ZERO, tn)
+				for pk in 4:
+					var pa := pk * TAU / 4.0
+					_mi(cyl(0.0012, 0.0012, 0.008, 4), getter, Vector3(cos(pa) * 0.006, -0.032, sin(pa) * 0.006), Vector3.ZERO, tn)
 		"canned":
-			_mi(cyl(0.036, 0.036, 0.085, 14), metal, Vector3(0, 0.01, 0), Vector3.ZERO, m)
-			_mi(cyl(0.037, 0.037, 0.06, 14), Tex.color_mat(Color(0.85, 0.35, 0.15)), Vector3(0, 0.01, 0), Vector3.ZERO, m)
-			_mi(cyl(0.0372, 0.0372, 0.02, 14), Tex.color_mat(Color(0.95, 0.85, 0.4)), Vector3(0, 0.012, 0), Vector3.ZERO, m)
+			# консервная банка: жесть с завальцованными краями, бумажная этикетка с рисунком, кольцо-открывашка
+			var tin := Tex.tint("paint", Color(0.78, 0.79, 0.8), 3.0, {"metallic": 0.6, "roughness": 0.35})
+			_mi(cyl(0.035, 0.035, 0.085, 18), tin, Vector3(0, 0.01, 0), Vector3.ZERO, m)
+			for ry: float in [-0.0325, 0.0525]:
+				_mi(cyl(0.0368, 0.0368, 0.006, 18), tin, Vector3(0, ry, 0), Vector3.ZERO, m)
+			for ry2: float in [-0.024, 0.044]:
+				_mi(cyl(0.0356, 0.0356, 0.003, 18), Tex.color_mat(Color(0.6, 0.61, 0.63), {"metallic": 0.6, "roughness": 0.4}), Vector3(0, ry2, 0), Vector3.ZERO, m)
+			_mi(cyl(0.0358, 0.0358, 0.058, 18), Tex.tint("paint", Color(0.82, 0.3, 0.12), 2.0, {"roughness": 0.6}), Vector3(0, 0.01, 0), Vector3.ZERO, m)
+			_mi(cyl(0.0361, 0.0361, 0.02, 18), Tex.color_mat(Color(0.96, 0.88, 0.5)), Vector3(0, 0.012, 0), Vector3.ZERO, m)
+			# рисунок на этикетке — кусок мяса на белом овале
+			var ov := _mi(cyl(0.013, 0.013, 0.002, 14), Tex.color_mat(Color(0.97, 0.95, 0.9)), Vector3(0, 0.012, -0.0362), r90, m)
+			ov.scale = Vector3(1.4, 1.0, 1.0)
+			var meat_l := _mi(sphere(0.009, 8, 6), Tex.color_mat(Color(0.62, 0.2, 0.12), {"roughness": 0.5}), Vector3(0, 0.012, -0.0372), Vector3.ZERO, m)
+			meat_l.scale = Vector3(1.4, 0.8, 0.25)
+			# крышка: концентрические выдавки и кольцо-открывашка
+			for k in 2:
+				var tr := TorusMesh.new()
+				tr.inner_radius = 0.012 + k * 0.01
+				tr.outer_radius = tr.inner_radius + 0.002
+				tr.rings = 18
+				tr.ring_segments = 3
+				_mi(tr, tin, Vector3(0, 0.0555, 0), Vector3.ZERO, m)
+			var pull := TorusMesh.new()
+			pull.inner_radius = 0.006
+			pull.outer_radius = 0.009
+			pull.rings = 12
+			pull.ring_segments = 3
+			_mi(pull, metal, Vector3(0, 0.057, 0.012), Vector3.ZERO, m)
+			_mi(box(Vector3(0.006, 0.002, 0.01)), metal, Vector3(0, 0.057, 0.002), Vector3.ZERO, m)
 		"coconut":
-			var cn := _mi(sphere(0.062, 12, 8), Tex.mat("bark", Color(0.55, 0.38, 0.22), false, 4.0), Vector3(0, 0.01, 0), Vector3.ZERO, m)
-			cn.scale = Vector3(1.0, 1.1, 1.0)
+			# кокос: волокнистая бурая скорлупа (волокна — текстура волос), три «глазка» и пучок волокон на макушке
+			var husk := Tex.tint("hair", Color(0.42, 0.28, 0.15), 3.0, {"roughness": 1.0})
+			var husk_l := Tex.tint("hair", Color(0.6, 0.45, 0.28), 3.0, {"roughness": 1.0})
+			var cn := _mi(sphere(0.062, 18, 12), husk, Vector3(0, 0.01, 0), Vector3.ZERO, m)
+			cn.scale = Vector3(1.0, 1.12, 1.0)
 			for i in 3:
 				var a := i * TAU / 3.0
-				_mi(sphere(0.008, 6, 4), Tex.color_mat(Color(0.15, 0.08, 0.04)), Vector3(cos(a) * 0.015, 0.075, sin(a) * 0.015), Vector3.ZERO, m)
+				_mi(sphere(0.008, 6, 4), Tex.color_mat(Color(0.15, 0.08, 0.04)), Vector3(cos(a) * 0.015, 0.077, sin(a) * 0.015), Vector3.ZERO, m)
+			for k in 7:
+				var a2 := k * TAU / 7.0
+				var tl := 0.5 + (k % 2) * 0.3
+				_mi(cyl(0.001, 0.003, 0.028, 4), husk_l, Vector3(cos(a2) * 0.008, 0.083, sin(a2) * 0.008), Vector3(sin(a2) * tl, 0, -cos(a2) * tl), m)
 		"berries":
 			var bm := Tex.color_mat(Color(0.78, 0.08, 0.2), {"roughness": 0.25})
 			for p in [Vector3(0, 0, 0), Vector3(0.03, 0.005, 0.01), Vector3(-0.028, 0.004, 0.012), Vector3(0.012, 0.004, -0.03), Vector3(-0.012, 0.03, -0.006), Vector3(0.014, 0.028, 0.012)]:
@@ -783,14 +913,21 @@ static func held_item(id: String) -> Node3D:
 				for i in 3:
 					_mi(box(Vector3(0.05, 0.004, 0.006)), Tex.color_mat(Color(0.93, 0.85, 0.78)), Vector3(-0.01 + i * 0.01, 0.026, -0.005 + i * 0.022), Vector3(0, 0.4 * i - 0.3, 0), m)
 		"hide":
-			var hm := Tex.mat("cloth", Color(0.48, 0.33, 0.2), false, 4.0, {"roughness": 1.0})
-			for i in 3:
-				_mi(box(Vector3(0.13, 0.018, 0.1)), hm, Vector3(0, i * 0.018, 0), Vector3(0, i * 0.15, 0), m)
-			_mi(box(Vector3(0.006, 0.06, 0.104)), Tex.color_mat(Color(0.3, 0.2, 0.12)), Vector3(0, 0.025, 0), Vector3.ZERO, m)
+			# шкура: сложена мехом наружу, по краю светлая мездра, по углам лапы, сбоку хвост
+			var furm := Tex.tint("fur", Color(0.5, 0.36, 0.22), 4.0, {"roughness": 1.0})
+			var furd := Tex.tint("fur", Color(0.36, 0.25, 0.15), 4.0, {"roughness": 1.0})
+			var flesh := Tex.mat("leather", Color(1.0, 0.9, 0.75), false, 4.0, {"roughness": 0.9})
+			_mi(box(Vector3(0.13, 0.014, 0.1)), flesh, Vector3.ZERO, Vector3(0, 0.05, 0), m)
+			_mi(box(Vector3(0.124, 0.02, 0.094)), furm, Vector3(0, 0.016, 0), Vector3(0, 0.05, 0), m)
+			_mi(box(Vector3(0.116, 0.022, 0.086)), furd, Vector3(0.004, 0.036, -0.003), Vector3(0, -0.06, 0), m)
+			_mi(box(Vector3(0.006, 0.016, 0.09)), flesh, Vector3(0.062, 0.03, -0.003), Vector3(0, -0.06, 0), m)
+			for c: Vector2 in [Vector2(0.07, 0.045), Vector2(-0.07, 0.045), Vector2(0.07, -0.045), Vector2(-0.07, -0.045)]:
+				_mi(box(Vector3(0.034, 0.008, 0.018)), furm, Vector3(c.x, 0.003, c.y), Vector3(0, -atan2(c.y, c.x), 0), m)
+			_mi(cyl(0.004, 0.01, 0.055, 6), furd, Vector3(-0.02, 0.012, 0.072), Vector3(PI / 2.0 - 0.15, 0.4, 0), m)
 		"fishing_rod":
 			# удилище по оси хвата (+Y), как рукоять оружия; вперёд его наклоняет поза кисти. Кончик — маркер Tip
 			# как на иконке: пробковая рукоять, катушка с ручкой, кольца, красно-белый поплавок на леске
-			var rw := Tex.mat("planks", Color(0.72, 0.55, 0.36), false, 2.5)
+			var rw := Tex.tint("wood", Color(0.38, 0.23, 0.11), 2.0)
 			var cork := Tex.mat("cloth", Color(0.78, 0.6, 0.4), false, 5.0)
 			_mi(cyl(0.006, 0.014, 1.12, 6), rw, Vector3(0, 0.71, 0), Vector3.ZERO, m)
 			_mi(cyl(0.017, 0.019, 0.18, 10), cork, Vector3(0, -0.01, 0), Vector3.ZERO, m)
@@ -818,7 +955,7 @@ static func held_item(id: String) -> Node3D:
 			_mi(sphere(0.0125, 8, 6), Tex.color_mat(Color(0.96, 0.96, 0.94), {"roughness": 0.3}), Vector3(0, 0.008, 0.075), Vector3.ZERO, m).scale = Vector3(1.0, 1.1, 1.0)
 			_marker("Tip", Vector3(0, 1.27, 0), m)
 		"arrow":
-			var wd := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
+			var wd := Tex.tint("wood", Color(0.42, 0.26, 0.13), 2.0)
 			for i in 3:
 				var x := (i - 1) * 0.014
 				_mi(cyl(0.005, 0.005, 0.36, 5), wd, Vector3(x, 0.04, 0), Vector3(0, 0, 0.12), m)
@@ -836,14 +973,37 @@ static func held_item(id: String) -> Node3D:
 					_mi(cyl(0.008, 0.008, ln, 10), brass, Vector3(x, 0.0, 0), Vector3.ZERO, m)
 					_mi(cyl(0.002, 0.0075, 0.02, 10), Tex.color_mat(Color(0.65, 0.45, 0.3), {"metallic": 0.7}), Vector3(x, ln / 2.0 + 0.01, 0), Vector3.ZERO, m)
 		"scrap":
+			# металлолом: ржавый лист с дырами, мятая труба, шестерёнка и пружина
 			var rust := Tex.mat("rust", Color.WHITE, false, 5.0, {"metallic": 0.3, "roughness": 0.7})
-			_mi(box(Vector3(0.09, 0.008, 0.06)), rust, Vector3(0, 0, 0), Vector3(0.2, 0.4, 0.1), m)
-			_mi(box(Vector3(0.06, 0.008, 0.05)), metal, Vector3(0.01, 0.015, 0.005), Vector3(-0.3, -0.5, 0.2), m)
-			_mi(cyl(0.022, 0.022, 0.01, 10), metal, Vector3(-0.02, 0.03, -0.01), Vector3(0.4, 0, 0.3), m)
+			var steel2 := Tex.mat("metal", Color(0.66, 0.67, 0.7), false, 5.0, {"metallic": 0.5, "roughness": 0.45})
+			_mi(box(Vector3(0.1, 0.005, 0.07)), rust, Vector3(0, -0.005, 0), Vector3(0.12, 0.4, 0.06), m)
+			for hp: Vector2 in [Vector2(-0.03, 0.02), Vector2(0.03, -0.018)]:
+				_mi(cyl(0.006, 0.006, 0.0065, 8), Tex.color_mat(Color(0.05, 0.04, 0.03)), Vector3(hp.x, -0.003, hp.y), Vector3(0.12, 0.4, 0.06), m)
+			_mi(cyl(0.011, 0.011, 0.08, 10), steel2, Vector3(0.0, 0.016, 0.008), Vector3(0.2, 0.9, PI / 2.0), m)
+			_mi(cyl(0.007, 0.007, 0.082, 8), Tex.color_mat(Color(0.04, 0.04, 0.04)), Vector3(0.0, 0.016, 0.008), Vector3(0.2, 0.9, PI / 2.0), m)
+			_mi(cyl(0.02, 0.02, 0.008, 12), rust, Vector3(-0.025, 0.032, -0.012), Vector3(0.5, 0, 0.3), m)
+			for i in 8:
+				var a := i * TAU / 8.0
+				var gp := Vector3(cos(a) * 0.023, 0.0, sin(a) * 0.023)
+				_mi(box(Vector3(0.007, 0.008, 0.007)), rust, Vector3(-0.025, 0.032, -0.012) + Basis.from_euler(Vector3(0.5, 0, 0.3)) * gp, Vector3(0.5, a, 0.3), m)
 		"wood":
-			_mi(cyl(0.042, 0.046, 0.24, 10), Tex.mat("bark", Color(0.6, 0.45, 0.3), false, 4.0), Vector3.ZERO, rz, m)
-			for s in [-1.0, 1.0]:
-				_mi(cyl(0.039, 0.039, 0.004, 10), Tex.color_mat(Color(0.85, 0.7, 0.48)), Vector3(s * 0.121, 0, 0), rz, m)
+			# полено: кора с сучком, торцы — светлая древесина с годовыми кольцами и трещиной
+			var bark_m := Tex.mat("bark", Color(0.6, 0.45, 0.3), false, 4.0)
+			var endw := Tex.tint("wood", Color(0.8, 0.64, 0.44), 6.0)
+			var ring_m := Tex.color_mat(Color(0.55, 0.4, 0.24))
+			_mi(cyl(0.044, 0.044, 0.24, 14), bark_m, Vector3.ZERO, rz, m)
+			for s: float in [-1.0, 1.0]:
+				_mi(cyl(0.041, 0.041, 0.004, 14), endw, Vector3(s * 0.1205, 0, 0), rz, m)
+				for k in 3:
+					var t := TorusMesh.new()
+					t.inner_radius = 0.008 + k * 0.01
+					t.outer_radius = t.inner_radius + 0.0016
+					t.rings = 16
+					t.ring_segments = 3
+					_mi(t, ring_m, Vector3(s * 0.1225, 0, 0), rz, m)
+				_mi(box(Vector3(0.002, 0.03, 0.0025)), Tex.color_mat(Color(0.18, 0.12, 0.07)), Vector3(s * 0.1228, 0.014, 0.003), Vector3(0.2, 0, 0), m)
+			_mi(cyl(0.008, 0.012, 0.022, 8), bark_m, Vector3(0.03, 0.048, 0.0), Vector3(0, 0, -0.3), m)
+			_mi(cyl(0.0075, 0.0075, 0.002, 8), endw, Vector3(0.0333, 0.0589, 0), Vector3(0, 0, -0.3), m)
 		"stones", "metal_ore", "sulfur_ore":
 			var r1 := _mi(sphere(0.045, 9, 6), stone, Vector3(-0.015, 0.0, 0.0), Vector3(0.3, 0.6, 0.0), m)
 			r1.scale = Vector3(1.2, 0.85, 1.0)
@@ -854,25 +1014,67 @@ static func held_item(id: String) -> Node3D:
 				for p in [Vector3(-0.03, 0.03, -0.02), Vector3(0.01, 0.035, 0.015), Vector3(0.045, 0.035, -0.02), Vector3(-0.05, 0.0, 0.02)]:
 					_mi(box(Vector3(0.018, 0.014, 0.016)), vm_, p, Vector3(0.5, 0.7, 0.2), m)
 		"metal_frag":
-			for i in 5:
-				var a := i * 1.3
-				_mi(box(Vector3(0.03, 0.012, 0.022)), metal, Vector3(cos(a) * 0.025, (i % 2) * 0.012, sin(a) * 0.025), Vector3(a, a * 0.7, 0.3), m)
+			# обрезки металла: гнутые пластины, уголок, гайки и болт — часть со ржавчиной
+			var rustm := Tex.mat("rust", Color.WHITE, false, 6.0, {"metallic": 0.3, "roughness": 0.7})
+			var steel := Tex.mat("metal", Color(0.7, 0.71, 0.74), false, 6.0, {"metallic": 0.5, "roughness": 0.4})
+			var hole := Tex.color_mat(Color(0.05, 0.05, 0.05))
+			_mi(box(Vector3(0.06, 0.004, 0.04)), steel, Vector3(-0.015, 0, 0), Vector3(0.15, 0.3, 0.1), m)
+			_mi(box(Vector3(0.05, 0.004, 0.035)), rustm, Vector3(0.02, 0.008, 0.01), Vector3(-0.2, -0.6, 0.15), m)
+			var ang := Node3D.new()
+			ang.position = Vector3(0.0, 0.02, -0.022)
+			ang.rotation = Vector3(0, 0.9, 0.1)
+			m.add_child(ang)
+			_mi(box(Vector3(0.055, 0.004, 0.016)), rustm, Vector3(0, 0, 0.006), Vector3.ZERO, ang)
+			_mi(box(Vector3(0.055, 0.016, 0.004)), rustm, Vector3(0, 0.006, -0.002), Vector3.ZERO, ang)
+			for p: Vector3 in [Vector3(-0.03, 0.012, 0.025), Vector3(0.035, 0.02, -0.015)]:
+				_mi(cyl(0.008, 0.008, 0.006, 6), steel, p, Vector3(0.3, 0, 0.2), m)
+				_mi(cyl(0.0035, 0.0035, 0.0065, 8), hole, p, Vector3(0.3, 0, 0.2), m)
+			_mi(cyl(0.004, 0.004, 0.04, 8), steel, Vector3(0.01, 0.015, 0.03), Vector3(0, 0, 1.3), m)
+			_mi(cyl(0.007, 0.007, 0.005, 6), steel, Vector3(-0.0117, 0.021, 0.03), Vector3(0, 0, 1.3), m)
 		"sulfur":
-			for i in 6:
-				var a := i * 1.1
-				_mi(box(Vector3(0.022, 0.03, 0.022)), Tex.color_mat(Color(0.98, 0.88, 0.25), {"roughness": 0.35}), Vector3(cos(a) * 0.025, (i % 2) * 0.014, sin(a) * 0.025), Vector3(a, a, 0.4), m)
+			# сера: жёлтые кристаллы-иглы на пористом жёлтом комке
+			var sy := Tex.mat("rock", Color(1.4, 1.22, 0.42), false, 6.0, {"roughness": 0.6})
+			var lump := _mi(sphere(0.036, 12, 8), sy, Vector3.ZERO, Vector3(0.3, 0.5, 0), m)
+			lump.scale = Vector3(1.3, 0.75, 1.0)
+			var cr := Tex.color_mat(Color(0.98, 0.86, 0.2), {"roughness": 0.2})
+			for i in 10:
+				var a := i * 2.4
+				var tilt := 0.3 + (i % 3) * 0.25
+				_mi(cyl(0.0015, 0.0075, 0.028 + (i % 4) * 0.008, 6), cr, Vector3(cos(a) * 0.022, 0.016, sin(a) * 0.017), Vector3(sin(a) * tilt, 0, -cos(a) * tilt), m)
 		"charcoal":
-			for i in 5:
-				var a := i * 1.4
-				_mi(box(Vector3(0.035, 0.022, 0.025)), Tex.color_mat(Color(0.08, 0.08, 0.08), {"roughness": 0.95}), Vector3(cos(a) * 0.025, (i % 2) * 0.015, sin(a) * 0.025), Vector3(a, a * 0.5, 0.2), m)
+			# уголь: обугленные чурки с сизым отливом, торцы чёрные с кольцами
+			var chm := Tex.mat("bark", Color(0.17, 0.16, 0.16), false, 5.0, {"roughness": 0.5, "metallic": 0.2})
+			var che := Tex.tint("wood", Color(0.07, 0.065, 0.065), 6.0, {"roughness": 0.45})
+			for i in 4:
+				var a := i * 1.6
+				var ln := 0.05 + (i % 2) * 0.02
+				var pc := Node3D.new()
+				pc.position = Vector3(cos(a) * 0.022, (i % 2) * 0.02, sin(a) * 0.022)
+				pc.rotation = Vector3(0.25 * i, a, PI / 2.0)
+				m.add_child(pc)
+				var rr := 0.013 + (i % 3) * 0.003
+				_mi(cyl(rr, rr * 1.1, ln, 7), chm, Vector3.ZERO, Vector3.ZERO, pc)
+				for sy2: float in [-1.0, 1.0]:
+					_mi(cyl(rr * 0.92, rr * 0.92, 0.002, 7), che, Vector3(0, sy2 * ln / 2.0, 0), Vector3.ZERO, pc)
 		"gunpowder":
 			var sk := _mi(sphere(0.045, 10, 7), Tex.mat("canvas", Color(0.5, 0.45, 0.4), false, 5.0), Vector3(0, 0.0, 0), Vector3.ZERO, m)
 			sk.scale = Vector3(1.0, 0.85, 1.0)
 			_mi(cyl(0.012, 0.022, 0.03, 8), Tex.mat("canvas", Color(0.5, 0.45, 0.4), false, 5.0), Vector3(0, 0.045, 0), Vector3.ZERO, m)
 			_mi(cyl(0.014, 0.014, 0.006, 8), Tex.color_mat(Color(0.7, 0.55, 0.3)), Vector3(0, 0.045, 0), Vector3.ZERO, m)
 		"cloth":
+			# ткань: стопка сложенных отрезов разного цвета, сгибы скруглены, перевязана бечёвкой
+			var cols := [Color(0.92, 0.88, 0.78), Color(0.55, 0.62, 0.72), Color(0.78, 0.7, 0.52)]
 			for i in 3:
-				_mi(box(Vector3(0.11, 0.018, 0.08)), Tex.mat("cloth", Color(0.92, 0.88, 0.78).darkened(i * 0.06), false, 5.0), Vector3(i * 0.004, i * 0.018 - 0.01, -i * 0.004), Vector3(0, i * 0.08, 0), m)
+				var cm := Tex.mat("cloth", cols[i], false, 6.0)
+				var ly := Node3D.new()
+				ly.position = Vector3(i * 0.003, i * 0.017 - 0.012, -i * 0.003)
+				ly.rotation = Vector3(0, i * 0.06 - 0.06, 0)
+				m.add_child(ly)
+				_mi(box(Vector3(0.104, 0.016, 0.08)), cm, Vector3.ZERO, Vector3.ZERO, ly)
+				_mi(cyl(0.008, 0.008, 0.08, 10), cm, Vector3(0.052, 0, 0), r90, ly)
+			var twine := Tex.mat("canvas", Color(0.8, 0.66, 0.44), false, 8.0)
+			_mi(box(Vector3(0.004, 0.056, 0.086)), twine, Vector3(-0.015, 0.006, -0.003), Vector3(0, -0.02, 0), m)
+			_mi(box(Vector3(0.012, 0.006, 0.006)), twine, Vector3(-0.015, 0.036, -0.003), Vector3(0, 0.5, 0), m)
 		"rope":
 			for i in 2:
 				var t := TorusMesh.new()
@@ -889,9 +1091,15 @@ static func held_item(id: String) -> Node3D:
 				var a := i * TAU / 10.0
 				_mi(box(Vector3(0.014, 0.014, 0.016)), gm, Vector3(cos(a) * 0.045, sin(a) * 0.045, 0), Vector3(0, 0, a), m)
 		"pipe":
-			_mi(cyl(0.018, 0.018, 0.22, 12), metal, Vector3.ZERO, rz, m)
-			for s in [-1.0, 1.0]:
-				_mi(cyl(0.011, 0.011, 0.003, 10), Tex.color_mat(Color(0.05, 0.05, 0.05)), Vector3(s * 0.111, 0, 0), rz, m)
+			# стальная труба: резьба на одном конце, муфта на другом, ржавое пятно, тёмный просвет
+			var pm := Tex.mat("metal", Color(0.6, 0.62, 0.66), false, 4.0, {"metallic": 0.5, "roughness": 0.45})
+			var rustp := Tex.mat("rust", Color.WHITE, false, 4.0, {"metallic": 0.3, "roughness": 0.7})
+			_mi(cyl(0.018, 0.018, 0.2, 14), pm, Vector3.ZERO, rz, m)
+			_mi(cyl(0.0183, 0.0183, 0.05, 14), rustp, Vector3(0.02, 0, 0), rz, m)
+			for k in 6:
+				_mi(cyl(0.0188, 0.0188, 0.0018, 14), pm, Vector3(0.098 - k * 0.004, 0, 0), rz, m)
+			_mi(cyl(0.024, 0.024, 0.03, 8), pm, Vector3(-0.1, 0, 0), rz, m)
+			_mi(cyl(0.013, 0.013, 0.218, 10), Tex.color_mat(Color(0.04, 0.04, 0.04)), Vector3(-0.0075, 0, 0), rz, m)
 		"spring":
 			for i in 6:
 				var t2 := TorusMesh.new()
@@ -901,10 +1109,40 @@ static func held_item(id: String) -> Node3D:
 				t2.ring_segments = 5
 				_mi(t2, metal, Vector3(0, i * 0.014 - 0.02, 0), Vector3(0.12, 0, 0), m)
 		"watch":
-			var gold := Tex.color_mat(Color(0.95, 0.75, 0.3), {"metallic": 0.95, "roughness": 0.2})
-			_mi(cyl(0.032, 0.032, 0.012, 16), gold, Vector3.ZERO, Vector3(0.5, 0, 0), m)
-			_mi(cyl(0.027, 0.027, 0.014, 16), Tex.color_mat(Color(0.96, 0.94, 0.88)), Vector3.ZERO, Vector3(0.5, 0, 0), m)
-			_mi(box(Vector3(0.022, 0.004, 0.12)), Tex.color_mat(Color(0.35, 0.22, 0.12)), Vector3(0, -0.01, 0.0), Vector3(0.5, 0, 0), m)
+			# карманные часы: золотой корпус с ободком, циферблат с метками и стрелками, заводная головка, кольцо и цепочка
+			var gold := Tex.color_mat(Color(0.95, 0.75, 0.3), {"metallic": 0.9, "roughness": 0.22})
+			var ink2 := Tex.color_mat(Color(0.1, 0.1, 0.1))
+			var fc := Node3D.new()
+			fc.rotation = Vector3(0.5, 0, 0)
+			m.add_child(fc)
+			_mi(cyl(0.032, 0.032, 0.012, 24), gold, Vector3.ZERO, Vector3.ZERO, fc)
+			var bz := TorusMesh.new()
+			bz.inner_radius = 0.027
+			bz.outer_radius = 0.0325
+			bz.rings = 24
+			bz.ring_segments = 6
+			_mi(bz, gold, Vector3(0, 0.006, 0), Vector3.ZERO, fc)
+			_mi(cyl(0.027, 0.027, 0.0125, 24), Tex.color_mat(Color(0.97, 0.95, 0.88)), Vector3.ZERO, Vector3.ZERO, fc)
+			for hi in 12:
+				var ha := float(hi) * TAU / 12.0
+				var big := hi % 3 == 0
+				_mi(box(Vector3(0.0025 if big else 0.0015, 0.001, 0.006 if big else 0.004)), ink2, Vector3(sin(ha) * 0.022, 0.0065, cos(ha) * 0.022), Vector3(0, ha, 0), fc)
+			_mi(box(Vector3(0.0025, 0.001, 0.016)), ink2, Vector3(0.0, 0.0072, -0.007), Vector3.ZERO, fc)
+			_mi(box(Vector3(0.002, 0.001, 0.02)), ink2, Vector3(0.007, 0.0076, 0.005), Vector3(0, 2.2, 0), fc)
+			_mi(cyl(0.0045, 0.0045, 0.008, 10), gold, Vector3(0, 0, -0.036), r90, fc)
+			var ringw := TorusMesh.new()
+			ringw.inner_radius = 0.005
+			ringw.outer_radius = 0.0075
+			ringw.rings = 12
+			ringw.ring_segments = 4
+			_mi(ringw, gold, Vector3(0, 0, -0.046), rz, fc)
+			for k in 7:
+				var lk := TorusMesh.new()
+				lk.inner_radius = 0.0028
+				lk.outer_radius = 0.0042
+				lk.rings = 8
+				lk.ring_segments = 3
+				_mi(lk, gold, Vector3(0.004 * k, -0.003 * k, -0.054 - k * 0.0058), rz if k % 2 == 0 else Vector3.ZERO, fc)
 		"wristwatch":
 			# часы, как на иконке: латунный корпус с заводной головкой, светлый циферблат с метками и стрелками, кожаный ремешок с пряжкой
 			var face := Node3D.new()
@@ -942,11 +1180,28 @@ static func held_item(id: String) -> Node3D:
 			_mi(hs, Tex.mat("rust", Color.WHITE, false, 4.0, {"metallic": 0.4, "roughness": 0.6}), Vector3(0, -0.01, 0), Vector3.ZERO, m)
 			_mi(box(Vector3(0.15, 0.008, 0.03)), metal, Vector3(0, -0.01, -0.06), Vector3.ZERO, m)
 		"armor", "wood_armor":
-			var am: Material = Tex.mat("planks", Color(0.75, 0.58, 0.4), false, 4.0) if id == "wood_armor" else Tex.mat("rust", Color.WHITE, false, 4.0, {"metallic": 0.4, "roughness": 0.6})
-			for i in 3:
-				_mi(box(Vector3(0.14, 0.035, 0.012)), am, Vector3(0, i * 0.038 - 0.02, 0), Vector3(-0.15, 0, 0), m)
-			for x in [-0.045, 0.045]:
-				_mi(box(Vector3(0.014, 0.12, 0.016)), Tex.color_mat(Color(0.3, 0.2, 0.12)), Vector3(x, 0.02, -0.004), Vector3(-0.15, 0, 0), m)
+			# нагрудник: пластины на кожаной основе, наплечные ремни с пряжками; деревянный — из дощечек, металлический — из ржавых листов с заклёпками
+			var wooden := id == "wood_armor"
+			var am: Material = Tex.tint("wood", Color(0.55, 0.38, 0.22), 4.0) if wooden else Tex.mat("rust", Color.WHITE, false, 4.0, {"metallic": 0.4, "roughness": 0.6})
+			var strap_m := Tex.mat("leather", Color(0.55, 0.38, 0.24), false, 5.0, {"roughness": 0.7})
+			var rivet := Tex.color_mat(Color(0.75, 0.75, 0.72), {"metallic": 0.8, "roughness": 0.3})
+			var ar := Node3D.new()
+			ar.rotation = Vector3(-0.15, 0.25, 0)
+			m.add_child(ar)
+			_mi(box(Vector3(0.13, 0.13, 0.008)), strap_m, Vector3(0, 0.0, 0.006), Vector3.ZERO, ar)
+			if wooden:
+				for i in 5:
+					_mi(box(Vector3(0.024, 0.124 - absf(i - 2.0) * 0.012, 0.01)), am, Vector3(-0.052 + i * 0.026, -0.004, 0), Vector3.ZERO, ar)
+				for y: float in [-0.035, 0.03]:
+					_mi(box(Vector3(0.136, 0.01, 0.004)), strap_m, Vector3(0, y, -0.006), Vector3.ZERO, ar)
+			else:
+				for i in 3:
+					_mi(box(Vector3(0.14, 0.042, 0.008)), am, Vector3(0, 0.04 - i * 0.04, -0.002 - i * 0.002), Vector3(-0.08, 0, 0), ar)
+					for sx: float in [-0.06, 0.06]:
+						_mi(sphere(0.0035, 6, 4), rivet, Vector3(sx, 0.04 - i * 0.04, -0.007 - i * 0.002), Vector3.ZERO, ar)
+			for sx2: float in [-0.04, 0.04]:
+				_mi(box(Vector3(0.018, 0.05, 0.006)), strap_m, Vector3(sx2, 0.085, 0.012), Vector3(0.5, 0, 0), ar)
+				_mi(box(Vector3(0.016, 0.004, 0.012)), rivet, Vector3(sx2, 0.068, -0.004), Vector3.ZERO, ar)
 		"building_plan":
 			# план строительства, как на иконке: синий лист с белой схемой и свёрнутый рулон, перевязанный верёвкой
 			var paper := Tex.color_mat(Color(0.2, 0.42, 0.72), {"roughness": 0.8})
@@ -970,10 +1225,25 @@ static func held_item(id: String) -> Node3D:
 			for tx: float in [-0.045, 0.045]:
 				_mi(cyl(0.0195, 0.0195, 0.008, 12), Tex.mat("canvas", Color(0.8, 0.66, 0.44), false, 5.0), Vector3(tx, 0.025, 0.06), rz, m)
 		"door_wood":
-			var dw := Tex.mat("planks", Color(0.62, 0.45, 0.3), false, 6.0)
-			_mi(box(Vector3(0.1, 0.17, 0.012)), dw, Vector3.ZERO, Vector3(0, 0.3, 0), m)
-			for y in [-0.05, 0.05]:
-				_mi(box(Vector3(0.095, 0.012, 0.016)), Tex.color_mat(Color(0.38, 0.27, 0.18)), Vector3(0, y, 0), Vector3(0, 0.3, 0), m)
+			# дверь в миниатюре: вертикальные доски, Z-образная обвязка, кованые петли и кольцо-ручка
+			var dr := Node3D.new()
+			dr.rotation = Vector3(0, 0.3, 0)
+			m.add_child(dr)
+			var dw := Tex.tint("wood", Color(0.5, 0.34, 0.2), 6.0)
+			var dk := Tex.tint("wood", Color(0.36, 0.24, 0.14), 6.0)
+			var iron2 := Tex.color_mat(Color(0.16, 0.16, 0.17), {"metallic": 0.6, "roughness": 0.5})
+			for i in 4:
+				_mi(box(Vector3(0.0235, 0.17, 0.012)), dw if i % 2 == 0 else dk, Vector3(-0.0375 + i * 0.025, 0, 0), Vector3.ZERO, dr)
+			for y: float in [-0.06, 0.06]:
+				_mi(box(Vector3(0.095, 0.016, 0.008)), dk, Vector3(0, y, 0.009), Vector3.ZERO, dr)
+				_mi(box(Vector3(0.045, 0.008, 0.003)), iron2, Vector3(-0.03, y, 0.0145), Vector3.ZERO, dr)
+			_mi(box(Vector3(0.012, 0.13, 0.008)), dk, Vector3(0, 0, 0.009), Vector3(0, 0, atan2(0.095, 0.12)), dr)
+			var rg := TorusMesh.new()
+			rg.inner_radius = 0.006
+			rg.outer_radius = 0.0085
+			rg.rings = 12
+			rg.ring_segments = 4
+			_mi(rg, iron2, Vector3(0.033, -0.008, 0.016), r90, dr)
 		"wall_spikes":
 			# связка заострённых кольев на перекладине
 			var bk := Tex.mat("bark", Color(0.62, 0.47, 0.32), false, 3.0)
@@ -999,7 +1269,7 @@ static func held_item(id: String) -> Node3D:
 			_mi(cyl(0.045, 0.035, 0.32, 10), qm, Vector3(0, 0.1, 0), Vector3.ZERO, m)
 			_mi(cyl(0.05, 0.05, 0.03, 10), Tex.color_mat(Color(0.3, 0.22, 0.15)), Vector3(0, 0.26, 0), Vector3.ZERO, m)
 			var fe := Tex.color_mat(Color(0.82, 0.82, 0.8))
-			var sh := Tex.mat("planks", Color(0.8, 0.62, 0.44), false, 2.5)
+			var sh := Tex.tint("wood", Color(0.5, 0.34, 0.18), 2.0)
 			for i in 4:
 				var a4 := i * TAU / 4.0
 				var ox := cos(a4) * 0.018
@@ -1062,10 +1332,18 @@ static func held_item(id: String) -> Node3D:
 				for k in 4:
 					_mi(box(Vector3(0.072, 0.0025, 0.004)), Tex.color_mat(Color(1.0, 0.82, 0.74)), o + Basis(Vector3.UP, i * 0.35) * Vector3(0, 0.009, -0.04 + k * 0.027), Vector3(0, i * 0.35, 0), m)
 		"fat":
-			# брусок жира, частично обёрнутый листом
-			_mi(box(Vector3(0.08, 0.04, 0.06)), Tex.color_mat(Color(0.96, 0.93, 0.85), {"roughness": 0.4}), Vector3(0, 0.01, 0), Vector3(0, 0.2, 0), m)
-			_mi(box(Vector3(0.082, 0.006, 0.062)), Tex.color_mat(Color(0.9, 0.62, 0.6)), Vector3(0, 0.017, 0), Vector3(0, 0.2, 0), m)
-			_mi(box(Vector3(0.11, 0.004, 0.09)), Tex.color_mat(Color(0.3, 0.55, 0.22), {"double": true}), Vector3(0, -0.012, 0), Vector3(0, 0.2, 0), m)
+			# брусок жира, частично обёрнутый листом: слоистый срез с розовой прожилкой
+			var fatm := Tex.tint("skin", Color(0.96, 0.92, 0.82), 6.0, {"roughness": 0.35})
+			var fb := Node3D.new()
+			fb.rotation = Vector3(0, 0.2, 0)
+			m.add_child(fb)
+			_mi(box(Vector3(0.11, 0.004, 0.09)), Tex.mat("leaves", Color(0.6, 0.85, 0.45), false, 3.0, {"double": true}), Vector3(0, -0.012, 0), Vector3.ZERO, fb)
+			_mi(box(Vector3(0.08, 0.04, 0.06)), fatm, Vector3(0, 0.01, 0), Vector3.ZERO, fb)
+			for k in 2:
+				_mi(box(Vector3(0.0805, 0.004, 0.0605)), Tex.color_mat(Color(0.9, 0.6, 0.56), {"roughness": 0.5}), Vector3(0, 0.0 + k * 0.018, 0), Vector3.ZERO, fb)
+			for e: float in [-1.0, 1.0]:
+				var fe2 := _mi(cyl(0.02, 0.02, 0.06, 10), fatm, Vector3(e * 0.04, 0.01, 0), r90, fb)
+			fe2.scale = Vector3(0.4, 1.0, 1.0)
 		"resin":
 			# янтарные комочки живицы на кусочке коры
 			var am := Tex.color_mat(Color(0.97, 0.63, 0.12), {"roughness": 0.1, "metallic": 0.1, "emission": Color(0.4, 0.2, 0.02), "emission_energy": 0.25})
@@ -1082,27 +1360,31 @@ static func held_item(id: String) -> Node3D:
 				_mi(cyl(0.026, 0.028, 0.06, 12), Tex.color_mat(Color(0.95, 0.9, 0.55), {"roughness": 0.15}), Vector3(0, -0.005, 0), Vector3.ZERO, m)
 				_mi(cyl(0.03, 0.032, 0.085, 12), gl, Vector3(0, 0.005, 0), Vector3.ZERO, m)
 				_mi(cyl(0.011, 0.016, 0.03, 10), gl, Vector3(0, 0.06, 0), Vector3.ZERO, m)
-				_mi(cyl(0.01, 0.01, 0.022, 8), Tex.mat("planks", Color(0.75, 0.55, 0.35), false, 4.0), Vector3(0, 0.08, 0), Vector3.ZERO, m)
+				_mi(cyl(0.01, 0.01, 0.022, 8), Tex.tint("wood", Color(0.45, 0.3, 0.16), 3.0), Vector3(0, 0.08, 0), Vector3.ZERO, m)
 				_mi(box(Vector3(0.025, 0.03, 0.002)), Tex.color_mat(Color(0.9, 0.85, 0.7)), Vector3(0.03, 0.02, 0.012), Vector3(0, 0.5, 0.2), m)
 			else:
 				var clay := Tex.color_mat(Color(0.62, 0.36, 0.22), {"roughness": 0.85})
 				_mi(sphere(0.042, 12, 8), clay, Vector3(0, 0.0, 0), Vector3.ZERO, m).scale = Vector3(1, 1.1, 1)
 				_mi(cyl(0.015, 0.022, 0.035, 10), clay, Vector3(0, 0.05, 0), Vector3.ZERO, m)
-				_mi(cyl(0.014, 0.014, 0.018, 8), Tex.mat("planks", Color(0.7, 0.5, 0.32), false, 4.0), Vector3(0, 0.074, 0), Vector3.ZERO, m)
+				_mi(cyl(0.014, 0.014, 0.018, 8), Tex.tint("wood", Color(0.42, 0.27, 0.15), 3.0), Vector3(0, 0.074, 0), Vector3.ZERO, m)
 				_mi(cyl(0.005, 0.005, 0.05, 6), clay, Vector3(0.04, 0.02, 0), Vector3(0, 0, 0.5), m)
 				_mi(sphere(0.006, 6, 4), Tex.color_mat(Color(0.95, 0.72, 0.2), {"roughness": 0.1}), Vector3(-0.012, 0.04, 0.038), Vector3.ZERO, m).scale = Vector3(1, 2.2, 1)
 		"hide_hood", "hide_pants":
 			var hm2 := Tex.mat("leather", Color.WHITE, false, 4.0, {"roughness": 0.8})
-			var fur := Tex.color_mat(Color(0.62, 0.5, 0.36), {"roughness": 1.0})
+			var fur := Tex.tint("fur", Color(0.62, 0.5, 0.36), 4.0, {"roughness": 1.0})
 			for i in 2:
 				_mi(box(Vector3(0.12, 0.022, 0.09)), hm2, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
 			# меховая опушка
-			for k in 6:
-				_mi(sphere(0.014, 6, 4), fur, Vector3(-0.05 + k * 0.02, 0.046, -0.045), Vector3.ZERO, m)
+			_mi(cyl(0.012, 0.012, 0.12, 8), fur, Vector3(0, 0.045, -0.042), rz, m)
 		"hide_vest":
+			# жилет из шкуры: сложенная кожа, меховой воротник и шнуровка
+			var vm := Tex.mat("leather", Color.WHITE, false, 4.0, {"roughness": 0.8})
+			var vfur := Tex.tint("fur", Color(0.72, 0.6, 0.45), 4.0, {"roughness": 1.0})
 			for i in 2:
-				_mi(box(Vector3(0.12, 0.022, 0.09)), Tex.mat("leather", Color(1.0, 1.0, 1.0), false, 4.0, {"roughness": 0.8}), Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
-			_mi(box(Vector3(0.12, 0.02, 0.025)), Tex.color_mat(Color(0.75, 0.68, 0.58), {"roughness": 1.0}), Vector3(0, 0.045, -0.04), Vector3.ZERO, m)
+				_mi(box(Vector3(0.12, 0.022, 0.09)), vm, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
+			_mi(cyl(0.012, 0.012, 0.12, 8), vfur, Vector3(0, 0.045, -0.042), rz, m)
+			for k in 4:
+				_mi(box(Vector3(0.022, 0.003, 0.003)), Tex.color_mat(Color(0.3, 0.2, 0.12)), Vector3(0, 0.0345, -0.03 + k * 0.02), Vector3(0, 0.6 * (1 - 2 * (k % 2)), 0), m)
 		"burlap_hood", "burlap_shirt", "burlap_pants":
 			for i in 2:
 				_mi(box(Vector3(0.12, 0.022, 0.09)), canvas, Vector3(0, i * 0.022, -i * 0.004), Vector3(0, i * 0.1, 0), m)
@@ -1135,11 +1417,15 @@ static func held_item(id: String) -> Node3D:
 			elif it.has("deploy"):
 				var dm := Deploy.model(String(it["deploy"]))
 				# светильник — вещь небольшая, в руке почти в натуральную величину; печь и верстак — уменьшенные
-				dm.scale = Vector3.ONE * (0.6 if id == "wall_lamp" else 0.16)
+				# 0.30: крупное (машина, лодка, качалка) — масштаб по наибольшему размеру, чтобы в руке было не больше ~0.32 м
+				var dsz: Vector3 = Deploy.SIZES.get(String(it["deploy"]), Vector3.ONE)
+				dm.scale = Vector3.ONE * (0.6 if id == "wall_lamp" else minf(0.16, 0.32 / maxf(0.1, maxf(dsz.x, maxf(dsz.y, dsz.z)))))
 				dm.position = Vector3(0, 0.08, -0.06) if id == "wall_lamp" else Vector3(0, -0.03, 0)
 				m.add_child(dm)
 			else:
+				# запасной вид — безликая коробка (проверяется тестом 0.30: ни у одного предмета её быть не должно)
 				_mi(box(Vector3(0.08, 0.06, 0.08)), Tex.color_mat(Color(0.7, 0.62, 0.5)), Vector3.ZERO, Vector3(0.3, 0.4, 0), m)
+				g.set_meta("fallback", true)
 	for mi in g.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return g

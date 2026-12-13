@@ -128,6 +128,20 @@ static func _px(kind: String, x: int, y: int, n: float, h: float) -> Color:
 		"leather":
 			# запасной вариант на случай, если файл assets/textures/leather.jpg не загрузился
 			c = Color(0.48, 0.33, 0.2).lerp(Color(0.36, 0.24, 0.14), n).lerp(Color(0.55, 0.4, 0.26), h * 0.12)
+		"fur", "hair", "skin", "paint", "wood":
+			c = Color(0.8, 0.8, 0.8).lerp(Color(0.7, 0.7, 0.7), n)
+		"rubber":
+			c = Color(0.32, 0.32, 0.32).lerp(Color(0.22, 0.22, 0.22), n)
+		"soil":
+			c = Color(0.36, 0.27, 0.19).lerp(Color(0.24, 0.17, 0.11), n)
+		"shingles":
+			c = Color(0.45, 0.4, 0.35).lerp(Color(0.3, 0.27, 0.24), n)
+			if y % 16 == 0 or (x + (y / 16) * 8) % 16 == 0:
+				c = c.darkened(0.35)
+		"cobble":
+			c = Color(0.55, 0.53, 0.5).lerp(Color(0.38, 0.36, 0.33), n)
+			if fposmod(n * 7.0, 1.0) < 0.08:
+				c = Color(0.3, 0.28, 0.25)
 		"cactus":
 			var rib := 0.5 + 0.5 * cos(float(x) * TAU / 16.0)
 			c = Color(0.24, 0.42, 0.2).lerp(Color(0.38, 0.58, 0.3), rib).lerp(Color(0.3, 0.48, 0.22), n * 0.3)
@@ -223,7 +237,19 @@ const TEX_PARAMS := {
 	"canvas": [128, 0.04, 23, 1.0], "cloth": [64, 0.08, 24, 0.0], "logwall": [128, 0.04, 25, 5.0], "sandbag": [128, 0.06, 26, 4.0],
 	"leaves": [128, 0.12, 27, 2.0], "palmleaf": [128, 0.1, 28, 0.0],
 	"leather": [128, 0.05, 29, 2.0], "cactus": [128, 0.05, 30, 3.0],
+	# 0.30: мех, волосы, кожа, краска, резина, гладкое дерево, земля грядок, гонт, бутовый камень (файлы — art/build_textures.py)
+	"fur": [64, 0.1, 31, 1.0], "hair": [64, 0.1, 32, 1.0], "skin": [64, 0.1, 33, 0.5], "paint": [64, 0.1, 34, 0.5],
+	"rubber": [64, 0.1, 35, 1.0], "wood": [64, 0.1, 36, 0.5], "soil": [128, 0.06, 37, 3.0], "shingles": [128, 0.05, 38, 3.0],
+	"cobble": [128, 0.05, 39, 3.0],
 }
+
+## Средняя яркость серых (обесцвеченных) текстур: оттенок задаётся цветом материала (см. tint)
+const GRAY_MEAN := {"fur": 0.8, "hair": 0.75, "skin": 0.85, "paint": 0.8, "rubber": 0.3, "wood": 0.75}
+
+## Материал из серой текстуры с точным средним цветом c (цвет делится на среднюю яркость текстуры)
+static func tint(tex_name: String, c: Color, scale: float = 2.0, extra: Dictionary = {}) -> StandardMaterial3D:
+	var k: float = 1.0 / float(GRAY_MEAN.get(tex_name, 1.0))
+	return mat(tex_name, Color(c.r * k, c.g * k, c.b * k, 1.0), false, scale, extra)
 
 static func get_tex(name: String) -> Dictionary:
 	if _tex.has(name):

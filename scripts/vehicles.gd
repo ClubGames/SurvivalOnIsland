@@ -143,7 +143,7 @@ static func _lamp_mat() -> StandardMaterial3D:
 ## Колесо: шина, диск и спицы (чтобы было видно, как оно крутится)
 static func _wheel(nm: String, pos: Vector3, r: float, w: float, parent: Node3D) -> Node3D:
 	var piv := _node(nm, pos, parent)
-	var tire := Tex.color_mat(Color(0.07, 0.07, 0.075), {"roughness": 0.95})
+	var tire := Tex.tint("rubber", Color(0.08, 0.08, 0.085), 2.0, {"roughness": 0.95})
 	var rim := Tex.color_mat(Color(0.55, 0.56, 0.58), {"roughness": 0.4, "metallic": 0.5})
 	_mi(Models.cyl(r, r, w, 16), tire, Vector3.ZERO, piv, Vector3(0, 0, PI / 2.0))
 	_mi(Models.cyl(r * 0.55, r * 0.55, w + 0.02, 10), rim, Vector3.ZERO, piv, Vector3(0, 0, PI / 2.0))
@@ -185,8 +185,8 @@ static func model(kind: String) -> Node3D:
 
 ## Самодельный пикап: капот, открытая кабина с дугой безопасности, кузов
 static func _car(g: Node3D) -> void:
-	var paint := Tex.mat("metal", Color(0.46, 0.55, 0.36), false, 1.5, {"metallic": 0.2, "roughness": 0.55})
-	var paint2 := Tex.mat("metal", Color(0.38, 0.46, 0.3), false, 1.5, {"metallic": 0.2, "roughness": 0.6})
+	var paint := Tex.tint("paint", Color(0.24, 0.29, 0.19), 0.8, {"metallic": 0.2, "roughness": 0.55})
+	var paint2 := Tex.tint("paint", Color(0.19, 0.23, 0.15), 0.8, {"metallic": 0.2, "roughness": 0.6})
 	var dark := Tex.color_mat(Color(0.11, 0.11, 0.12), {"roughness": 0.6, "metallic": 0.3})
 	var steel := Tex.mat("metal", Color(0.62, 0.63, 0.65), false, 1.5, {"metallic": 0.5, "roughness": 0.4})
 	var rust := Tex.mat("rust", Color.WHITE, false, 1.5, {"metallic": 0.3, "roughness": 0.7})
@@ -235,8 +235,8 @@ static func _car(g: Node3D) -> void:
 	_mi(Models.box(Vector3(1.95, 0.12, 0.14)), steel, Vector3(0, 0.56, 2.08), g)
 	for tx in [-0.6, 0.6]:
 		_mi(Models.box(Vector3(0.2, 0.1, 0.04)), Tex.color_mat(Color(0.75, 0.08, 0.06), {"emission": Color(0.5, 0.02, 0.0), "emission_energy": 0.6}), Vector3(tx, 1.0, 2.07), g)
-	_mi(Models.cyl(0.32, 0.32, 0.2, 14), Tex.color_mat(Color(0.07, 0.07, 0.075), {"roughness": 0.95}), Vector3(-0.35, 0.86, 1.45), g)
-	_mi(Models.box(Vector3(0.2, 0.34, 0.32)), Tex.color_mat(Color(0.72, 0.12, 0.08), {"roughness": 0.5}), Vector3(0.55, 0.93, 1.7), g)
+	_mi(Models.cyl(0.32, 0.32, 0.2, 14), Tex.tint("rubber", Color(0.08, 0.08, 0.085), 2.0, {"roughness": 0.95}), Vector3(-0.35, 0.86, 1.45), g)
+	_mi(Models.box(Vector3(0.2, 0.34, 0.32)), Tex.tint("paint", Color(0.72, 0.12, 0.08), 2.0, {"roughness": 0.5}), Vector3(0.55, 0.93, 1.7), g)
 	# колёса: передние — на поворотных узлах
 	for i in 4:
 		var front := i < 2
@@ -250,7 +250,7 @@ static func _car(g: Node3D) -> void:
 
 ## Мотоцикл: бак, седло, вилка с рулём и фарой (поворотный узел S0), выхлопная труба
 static func _bike(g: Node3D) -> void:
-	var paint := Tex.mat("metal", Color(0.68, 0.16, 0.12), false, 1.5, {"metallic": 0.25, "roughness": 0.4})
+	var paint := Tex.tint("paint", Color(0.38, 0.08, 0.06), 1.0, {"metallic": 0.25, "roughness": 0.4})
 	var dark := Tex.color_mat(Color(0.1, 0.1, 0.11), {"roughness": 0.55, "metallic": 0.35})
 	var steel := Tex.mat("metal", Color(0.66, 0.67, 0.7), false, 1.5, {"metallic": 0.55, "roughness": 0.35})
 	var seat := Tex.mat("leather", Color(0.2, 0.14, 0.1), false, 1.5)
@@ -307,7 +307,7 @@ static func _refinery(g: Node3D) -> void:
 	for yy in [0.92, 1.18, 1.44]:
 		_mi(Models.cyl(0.225, 0.225, 0.04, 12), copper, Vector3(0.55, yy, 0), g)
 	_mi(Models.cyl(0.03, 0.03, 0.3, 6), copper, Vector3(0.55, 0.68, 0.1), g, Vector3(0.6, 0, 0))
-	_mi(Models.box(Vector3(0.22, 0.3, 0.14)), Tex.color_mat(Color(0.72, 0.12, 0.08), {"roughness": 0.5}), Vector3(0.55, 0.15, 0.24), g)
+	_mi(Models.box(Vector3(0.22, 0.3, 0.14)), Tex.tint("paint", Color(0.72, 0.12, 0.08), 2.0, {"roughness": 0.5}), Vector3(0.55, 0.15, 0.24), g)
 	# труба топки сзади
 	_mi(Models.cyl(0.08, 0.09, 1.3, 8), dark, Vector3(-0.45, 1.3, -0.35), g)
 
