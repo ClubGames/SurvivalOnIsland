@@ -8664,6 +8664,13 @@ func _lane_clear(c: Vector3, r: float) -> bool:
 	return true
 
 ## Ровная дорога для машины: точка и направление, где 40 м впереди суша, пологий склон, нет деревьев и камней
+## 0.33: точка в пещере или ближе margin к её краю (для тестовых площадок)
+func _near_cave(x: float, z: float, margin: float) -> bool:
+	for cv in world.caves:
+		if Vector2(x - float(cv["x"]), z - float(cv["z"])).length() < float(cv["a"]) + margin:
+			return true
+	return false
+
 func _vehicle_lane(c: Vector3) -> Dictionary:
 	for t in 400:
 		var cc := c if t < 200 else Vector3.ZERO
@@ -8684,7 +8691,7 @@ func _vehicle_lane(c: Vector3) -> Dictionary:
 				if qh < 0.8 or absf(qh - prev) > 1.0 or world.terrain.slope(q.x, q.z) > 0.12 or not Building.cell_at(self, Vector3(q.x, qh, q.z), 3.0).is_empty():
 					ok = false
 					break
-				if not _lane_clear(Vector3(q.x, qh + 1.0, q.z), 3.2):
+				if _near_cave(q.x, q.z, 6.0) or not _lane_clear(Vector3(q.x, qh + 1.0, q.z), 3.2):
 					ok = false
 					break
 				prev = qh
@@ -11301,12 +11308,7 @@ func _flat_spot(c: Vector3, rad: float, w: float = 6.0) -> Vector3:
 		if hh < 2.0 or hh > 35.0 or not world.near_monument(x, z, 25.0).is_empty():
 			continue
 		# 0.33: не в пещере и не у её входа
-		var by_cave := false
-		for cv in world.caves:
-			if Vector2(x - float(cv["x"]), z - float(cv["z"])).length() < float(cv["a"]) + 16.0:
-				by_cave = true
-				break
-		if by_cave:
+		if _near_cave(x, z, 16.0):
 			continue
 		if not world.harvest_near(Vector3(x + w / 2.0 - 1.5, hh, z), 7.0).is_empty():
 			continue
