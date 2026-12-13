@@ -3,13 +3,13 @@ extends RefCounted
 ## Размещаемые постройки: ящик, печь, верстаки, спальник, кровать и шкаф строителя. Модели, коллизия, работа печи и шкафа.
 
 const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
-	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник",
+	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник", "crystal_lamp": "Хрустальный светильник",
 	"raft": "Плот", "motor_boat": "Моторная лодка", "rain_barrel": "Бочка для дождя",
 	"planter": "Грядка", "composter": "Компостер",
 	"car": "Пикап", "motorbike": "Мотоцикл", "refinery": "Перегонный куб", "pumpjack": "Нефтекачалка"}
 const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
 	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1),
-	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4),
+	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4), "crystal_lamp": Vector3(0.42, 0.5, 0.42),
 	"raft": Vector3(2.0, 0.5, 3.0), "motor_boat": Vector3(1.7, 0.85, 4.4), "rain_barrel": Vector3(0.8, 1.0, 0.8),
 	"planter": Vector3(1.9, 0.36, 1.9), "composter": Vector3(1.0, 0.95, 1.0),
 	"car": Vector3(2.0, 1.6, 4.1), "motorbike": Vector3(0.8, 1.2, 2.1), "refinery": Vector3(1.4, 2.2, 1.1), "pumpjack": Vector3(1.2, 2.6, 3.2)}
@@ -173,6 +173,33 @@ static func model(kind: String) -> Node3D:
 	var metal := Tex.mat("metal", Color(0.62, 0.64, 0.66), false, 1.5, {"metallic": 0.6, "roughness": 0.45})
 	var rust := Tex.mat("rust", Color.WHITE, false, 1.5, {"metallic": 0.3, "roughness": 0.7})
 	match kind:
+		"crystal_lamp":
+			# 0.33: друза хрусталя со светящимися грибами в железной оправе — светит всегда, без топлива
+			var iron2 := Tex.color_mat(Color(0.2, 0.2, 0.21), {"roughness": 0.5, "metallic": 0.55})
+			var cm := Tex.color_mat(Color(0.62, 0.9, 1.0), {"roughness": 0.08, "metallic": 0.1, "emission": Color(0.25, 0.75, 1.0), "emission_energy": 2.0})
+			_mi(Models.cyl(0.19, 0.21, 0.06, 12), iron2, Vector3(0, 0.03, 0), g)
+			for k in 4:
+				var ang := float(k) * TAU / 4.0
+				_mi(Models.box(Vector3(0.025, 0.24, 0.025)), iron2, Vector3(cos(ang) * 0.17, 0.15, sin(ang) * 0.17), g, Vector3(sin(ang) * 0.18, 0, -cos(ang) * 0.18))
+			var cr := [[0.0, 0.0, 0.36, 0.0, 0.0], [0.07, 0.03, 0.26, 0.35, 0.5], [-0.07, 0.04, 0.24, -0.3, 1.7], [0.02, -0.08, 0.22, 0.4, 3.0], [-0.05, -0.05, 0.18, -0.45, 4.2]]
+			for c in cr:
+				var bs := Basis(Vector3.UP, float(c[4])) * Basis(Vector3.RIGHT, float(c[3]))
+				var hh: float = c[2]
+				var mi := _mi(Models.cyl(0.0, 0.05, hh, 6), cm, Vector3(float(c[0]), 0.06, float(c[1])) + bs * Vector3(0, hh * 0.5, 0), g)
+				mi.basis = bs
+			var gm := _mi(Caves.collect_mesh(), null, Vector3(0.0, 0.055, 0.0), g)
+			gm.scale = Vector3.ONE * 0.9
+			var cl := OmniLight3D.new()
+			cl.name = "Light"
+			cl.position = Vector3(0, 0.35, 0)
+			cl.light_color = Color(0.5, 0.85, 1.0)
+			cl.light_energy = 1.6
+			cl.omni_range = 7.0
+			cl.shadow_enabled = false
+			cl.distance_fade_enabled = true
+			cl.distance_fade_begin = 40.0
+			cl.distance_fade_length = 10.0
+			g.add_child(cl)
 		"wall_lamp":
 			# кронштейн на стене (начало координат — точка на стене, +Z — от стены), на нём фонарь
 			var iron := Tex.color_mat(Color(0.18, 0.18, 0.19), {"roughness": 0.55, "metallic": 0.5})

@@ -72,6 +72,12 @@ const ITEMS := {
 	"coral": {"name": "Коралл", "icon": "✲", "desc": "Ветка коралла с рифа. Растёртый коралл — известь для грядок (+30% плодородия), а ещё он идёт на украшения.", "fert": 0.3, "price": 4.0, "stack": 50},
 	"pearl": {"name": "Жемчужина", "icon": "○", "desc": "Находка из раковины-жемчужницы на дне. Торговцы дорого её ценят, а три жемчужины с кораллом — это ожерелье.", "price": 30.0, "stack": 20},
 	"pearl_necklace": {"name": "Жемчужное ожерелье", "icon": "❂", "desc": "Жемчуг и красный коралл на бечёвке. Самая дорогая вещь, которую можно продать торговцу.", "price": 140.0, "stack": 5},
+	# --- пещеры (0.33): хрусталь, светящиеся грибы, слепая рыба, линза, хрустальный светильник ---
+	"crystal": {"name": "Горный хрусталь", "icon": "◆", "desc": "Прозрачные призмы из хрустальных жил в пещерах (добывается киркой). В печи плавится в чистое стекло (1 → 1), на верстаке шлифуется в линзу; из друз с грибами делают светильник.", "price": 4.0, "stack": 100},
+	"glow_mushroom": {"name": "Светящиеся грибы", "icon": "♠", "desc": "Бледные грибы, что растут только в темноте пещер и светятся холодным зелёным светом. Съедобны (сытость +6, жажда +4); вместе с хрусталём идут на светильник без масла.", "use": {"food": 6, "water": 4}, "price": 3.0, "stack": 30},
+	"cave_fish": {"name": "Слепая рыба", "icon": "≻", "desc": "Белая рыба без глаз из подземного озера. Сырой не едят — пожарьте на костре или в печи, получится жареная рыба.", "price": 4.0, "stack": 20},
+	"lens": {"name": "Линза", "icon": "◎", "desc": "Отшлифованный горный хрусталь. Нужна для голографического прицела, лазерного целеуказателя и хрустального светильника.", "price": 14.0, "stack": 20},
+	"crystal_lamp": {"name": "Хрустальный светильник", "icon": "✧", "desc": "Друза хрусталя со светящимися грибами в железной оправе. Поставьте на пол или стол (ЛКМ) — светит сам, всегда и без масла; летучие мыши и пещерник к нему не подходят. E — забрать обратно.", "deploy": "crystal_lamp", "price": 45.0},
 	# --- фермерство (0.22): семена, урожай, блюда, удобрения, ведро ---
 	"seed_potato": {"name": "Семенной картофель", "icon": "•", "desc": "Посадите в грядку: возьмите в руки и нажмите ЛКМ, глядя на грядку, или откройте грядку (E). Лучше всего растёт весной. Урожай — картофель.", "seed": "potato", "price": 3.0, "stack": 50},
 	"seed_corn": {"name": "Семена кукурузы", "icon": "•", "desc": "Посадите в грядку. Любит тепло и лето, много пьёт. Урожай — початки кукурузы.", "seed": "corn", "price": 3.0, "stack": 50},
@@ -267,7 +273,7 @@ const TABLES := {
 		["machete", 4, 1, 1], ["pistol", 4, 1, 1], ["shotgun", 2, 1, 1], ["rifle", 1, 1, 1], ["watch", 4, 1, 1], ["armor", 2, 1, 1],
 		["pipe", 6, 1, 2], ["spring", 6, 1, 2], ["gears", 5, 1, 2], ["metal_frag", 8, 30, 70], ["gunpowder", 5, 10, 30], ["helmet", 2, 1, 1],
 		["att_flashlight", 3, 1, 1], ["att_laser", 2, 1, 1], ["att_extmag", 2, 1, 1], ["att_silencer", 1, 1, 1], ["att_holo", 1, 1, 1],
-		["metal_sheet", 6, 1, 3], ["battery", 5, 1, 2], ["circuit", 3, 1, 1], ["blade", 3, 1, 1], ["wire", 5, 3, 8], ["glass", 4, 1, 3]],
+		["metal_sheet", 6, 1, 3], ["battery", 5, 1, 2], ["circuit", 3, 1, 1], ["blade", 3, 1, 1], ["wire", 5, 3, 8], ["glass", 4, 1, 3], ["lens", 2, 1, 1]],
 	# бочки: всякая мелочь
 	"junk": [["cloth", 12, 3, 10], ["crude_oil", 5, 2, 4], ["wood", 10, 20, 50], ["metal_frag", 10, 5, 15], ["rope", 6, 1, 1], ["water", 8, 1, 1],
 		["canned", 5, 1, 1], ["berries", 5, 2, 3], ["bandage", 5, 1, 1], ["ammo_pistol", 3, 2, 5], ["spring", 1, 1, 1], ["gears", 1, 1, 1],
@@ -286,12 +292,17 @@ const TABLES := {
 		["metal_frag", 10, 20, 50], ["rope", 8, 1, 3], ["ammo_rifle", 4, 6, 12], ["rifle", 2, 1, 1], ["shotgun", 2, 1, 1], ["medkit", 5, 1, 1],
 		["diving_mask", 3, 1, 1], ["flippers", 3, 1, 1], ["pearl_necklace", 1, 1, 1], ["gunpowder", 4, 10, 25], ["lamp_oil", 5, 2, 5],
 		["circuit", 4, 1, 1], ["battery", 3, 1, 1], ["glass", 4, 1, 3], ["nails", 5, 10, 25], ["metal_sheet", 5, 1, 3]],
+	# 0.33: подземное озеро и ящики брошенного лагеря шахтёров
+	"fish_cave": [["cave_fish", 80, 1, 1], ["cave_fish", 12, 2, 2], ["crystal", 5, 1, 2], ["scrap", 3, 2, 5]],
+	"cave": [["crystal", 10, 2, 5], ["glow_mushroom", 6, 2, 4], ["metal_ore", 8, 30, 70], ["sulfur_ore", 6, 30, 60], ["lamp_oil", 8, 1, 3],
+		["rope", 6, 1, 2], ["pickaxe", 3, 1, 1], ["torch", 6, 1, 2], ["canned", 5, 1, 2], ["nails", 5, 10, 20], ["planks", 4, 3, 8],
+		["lens", 3, 1, 1], ["flashlight", 2, 1, 1], ["battery", 2, 1, 1], ["gunpowder", 3, 10, 20]],
 	"fish_deep": [["raw_fish", 60, 1, 1], ["raw_fish", 22, 2, 3], ["scrap", 8, 4, 10], ["rope", 3, 1, 1], ["watch", 3, 1, 1], ["gears", 2, 1, 1], ["spring", 2, 1, 1], ["wire", 2, 1, 3]],
 }
 
 ## 0.32: детали (промежуточные компоненты) — не чинятся «напрямую»: при ремонте их цена берётся из сырья
 const COMPONENTS := ["rope", "gears", "pipe", "spring", "engine", "planks", "nails", "tanned_leather", "glue",
-	"metal_sheet", "wire", "blade", "glass", "battery", "circuit"]
+	"metal_sheet", "wire", "blade", "glass", "battery", "circuit", "lens"]
 
 const SHOPS := {
 	"weapons": {"title": "Оружейник", "greet": "Железо не врёт, друг. Компоненты есть?",
@@ -369,6 +380,21 @@ static func roll_loot(kind: String) -> Dictionary:
 			add.call(_roll_table(TABLES["rare"]))
 			if randf() < 0.4:
 				add.call(_roll_table(TABLES["sunken"]))
+		# 0.33: лагерь шахтёров в пещере: инструмент, свет, руда и хрусталь; сундук бригадира — богаче
+		"cave":
+			add.call(["scrap", randi_range(4, 10)])
+			for i in randi_range(1, 2):
+				add.call(_roll_table(TABLES["cave"]))
+			if randf() < 0.4:
+				add.call(_roll_table(TABLES["common"]))
+		"cave_chest":
+			add.call(["scrap", randi_range(12, 24)])
+			for i in 2:
+				add.call(_roll_table(TABLES["cave"]))
+			add.call(_roll_table(TABLES["rare"]))
+			add.call(["crystal", randi_range(3, 6)])
+			if randf() < 0.15:
+				add.call(["keycard_green", 1])
 		# кейсы с ключ-картами: карта следующего уровня наверняка
 		"card_green":
 			add.call(["scrap", randi_range(6, 12)])
@@ -426,6 +452,8 @@ static func roll_loot(kind: String) -> Dictionary:
 			add.call(_roll_table(TABLES["fish"]))
 		"fish_deep":
 			add.call(_roll_table(TABLES["fish_deep"]))
+		"fish_cave":
+			add.call(_roll_table(TABLES["fish_cave"]))
 		"wreck":
 			items = {"scrap": 5, "club": 1, "bandage": 2, "water": 1, "canned": 1, "cloth": 10, "wood": 40}
 	return items

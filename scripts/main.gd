@@ -24,6 +24,11 @@ var vill_timer := 0.0
 var guard_timer := 0.0
 var vguard_timer := 0.0
 var animal_timer := 5.0
+# 0.33: пещеры — под сводом ли камера (0..1), капель, пещерники
+var cave_roof := 0.0
+var cave_drip_t := 3.0
+var cave_timer := 6.0
+var _cave_was := ""
 var shark_timer := 6.0
 var boss_timer := 0.0
 # бандиты: добыча, которую принесли добытчики, и изученное на неё снаряжение
@@ -878,7 +883,7 @@ func damage_actor(t: Object, amount: float, source: Object, dir: Vector3) -> voi
 		if source != null and is_instance_valid(source):
 			d = (source.position - player.position).normalized()
 			if source is Actor and not (source is NetPlayer):
-				player.last_attacker = {"zombie": "зомби", "bandit": "бандит", "trader": "торговец", "villager": "житель", "boar": "кабан", "wolf": "волк", "shark": "акула"}.get(String(source.kind), "")
+				player.last_attacker = {"zombie": "зомби", "bandit": "бандит", "trader": "торговец", "villager": "житель", "boar": "кабан", "wolf": "волк", "shark": "акула", "lurker": "пещерник"}.get(String(source.kind), "")
 		player.damage(amount, d)
 	elif is_instance_valid(t) and t.has_method("take_damage"):
 		t.take_damage(amount, source, dir)
@@ -1109,7 +1114,7 @@ func _try_gather(def: Dictionary) -> void:
 	elif is_tree:
 		fx.impact(point, Color(0.62, 0.45, 0.25), 10)
 	else:
-		fx.impact(point, Color(0.9, 0.78, 0.3) if e["ore"] == "sulfur" else (Color(0.7, 0.5, 0.35) if e["ore"] == "metal" else Color(0.62, 0.6, 0.57)), 10)
+		fx.impact(point, Color(0.9, 0.78, 0.3) if e["ore"] == "sulfur" else (Color(0.7, 0.5, 0.35) if e["ore"] == "metal" else (Color(0.6, 0.88, 1.0) if e["ore"] == "crystal" else Color(0.62, 0.6, 0.57))), 10)
 	player.vm.hit_kick(0.6 if e.is_empty() else 0.9)
 	if e.is_empty():
 		sfx.play("hit", 0.4)
@@ -1924,6 +1929,8 @@ func prompt_for(it) -> String:
 			return mon_prompt(it)
 		"story":
 			return story.prompt(it)
+		"cave_note":
+			return "[E] Прочитать: %s" % String(it["name"]).to_lower()
 		"seat":
 			return "[E] Сесть: %s" % String(it["name"])
 		"plant":
@@ -1972,6 +1979,8 @@ func prompt_for(it) -> String:
 					return Farm.prompt(it)
 				"composter":
 					return "[E] Компостер — компоста: %d" % Inv.count(it["items"], "compost")
+				"crystal_lamp":
+					return "[E] Забрать: хрустальный светильник (светит сам, без масла)"
 				"sleeping_bag", "bed":
 					if not owns_spawn(it):
 						return "%s игрока %s" % [it["name"], it["owner"]]
@@ -2037,6 +2046,8 @@ func interact_with(it) -> void:
 			_mon_use(it)
 		"story":
 			story.use(it)
+		"cave_note":
+			hud.show_note(String(it["title"]), String(it["text"]))
 		"seat":
 			player.sit_on(it)
 		"container":
@@ -2079,6 +2090,8 @@ func interact_with(it) -> void:
 			elif Deploy.is_spawn(String(it["kind"])):
 				if owns_spawn(it):
 					pickup_deploy(it)
+			elif String(it["kind"]) == "crystal_lamp":
+				pickup_deploy(it)
 			else:
 				if not _open_busy_check(it):
 					return
@@ -3311,6 +3324,7 @@ func director(dt: float) -> void:
 	_animal_director(dt)
 	_shark_director(dt)
 	_mon_director(dt)
+	_cave_director(dt)
 	# стража деревень пополняется, пока игрок далеко
 	vguard_timer -= dt
 	if vguard_timer <= 0.0:
@@ -3343,6 +3357,64 @@ func torch_points() -> Array:
 		if pp.alive and String(pp.weapon_id) == "torch":
 			out.append(pp.position)
 	return out
+
+## 0.33: всё, что светит и пугает зверей пещер: факелы, лампы и фонарики в руках, хрустальные и горящие светильники
+func light_points() -> Array:
+	var out: Array = torch_points()
+	if player != null and player.alive and (player.light_on() or player.lamp_lit() or player.weapon == "crystal_lamp"):
+		out.append(player.position)
+	for pp in net.puppet_list():
+		var wid := String(pp.weapon_id)
+		if pp.alive and (wid == "oil_lamp" or wid == "flashlight" or wid == "crystal_lamp"):
+			out.append(pp.position)
+	for d in deploys:
+		var k := String(d.get("kind", ""))
+		if k == "crystal_lamp" or (k == "wall_lamp" and bool(d.get("lit", false))):
+			out.append(d["pos"])
+	return out
+
+## 0.33: камера в пещере — темнота, нет дождя; летучие мыши, рыбы и капель (у каждого свои)
+func _cave_tick(dt: float) -> void:
+	if world == null or world.caves.is_empty():
+		return
+	var cam := get_viewport().get_camera_3d()
+	var cp: Vector3 = cam.global_position if cam != null else player.position
+	var dk := Caves.darkness(world, cp)
+	sky.cave = move_toward(sky.cave, dk, dt * 1.2)
+	cave_roof = 1.0 if not Caves.cave_in(world, cp).is_empty() else 0.0
+	Caves.tick(self, dt)
+	# первый раз в пещере без света — подсказка
+	var here := Caves.cave_in(world, player.position)
+	var nm := String(here.get("name", ""))
+	if nm != _cave_was:
+		_cave_was = nm
+		if nm != "" and not autotest and shots_dir == "":
+			if Caves.light_near(self, player.position, 3.0) == Vector3.INF:
+				hud.message("%s: темно — нужен факел, лампа или фонарик. Звери пещер боятся света" % nm, "warn")
+			else:
+				hud.message("%s: богатые жилы руды и хрусталь" % nm, "info")
+
+## 0.33: в каждой большой пещере живёт пещерник; убитого сменяет новый через 5 минут, если рядом никого нет
+func _cave_director(dt: float) -> void:
+	cave_timer -= dt
+	if cave_timer > 0.0:
+		return
+	cave_timer = 20.0
+	for c in world.caves:
+		if String(c["type"]) != "cave":
+			continue
+		var have := false
+		for a in actors:
+			if a is Animal and a.alive and not a.removed and a.species == "lurker" and is_same(Caves.cave_at(world, a.home), c):
+				have = true
+				break
+		if have:
+			continue
+		c["lurk_cd"] = float(c.get("lurk_cd", 0.0)) - 20.0
+		if float(c["lurk_cd"]) > 0.0 or nearest_player_dist(c["lair"]) < 40.0:
+			continue
+		spawn_animal("lurker", c["lair"])
+		c["lurk_cd"] = 300.0
 
 func update_fires() -> void:
 	var pp := player.position
@@ -3411,6 +3483,7 @@ func update(dt: float, input_active: bool) -> void:
 	Farm.tick_fields(self, dt)
 	weather.tick_local(dt, player.camera, player.position)
 	_under_tick(dt)
+	_cave_tick(dt)
 	sky.update(hour)
 	world.player_pos = player.position
 	world.update(dt, elapsed, sky.daylight, not client)
@@ -3486,7 +3559,7 @@ const BIOME_HINTS := {Terrain.B_DESERT: "днём жажда мучает поч
 	Terrain.B_MOUNT: "здесь больше металлической руды", Terrain.B_JUNGLE: "кокосы, ягоды и кабаны"}
 
 const NPC_NAMES := {"zombie": "Зомби", "bandit": "Бандит", "villager": "Житель", "trader": "Торговец", "guard": "Стражник",
-	"deer": "Олень", "boar": "Кабан", "wolf": "Волк", "shark": "Акула"}
+	"deer": "Олень", "boar": "Кабан", "wolf": "Волк", "shark": "Акула", "lurker": "Пещерник"}
 
 ## Полоска здоровья над прицелом: постройка, спальное место, NPC, другой игрок, дерево или глыба
 func _update_look_target() -> void:
@@ -3552,7 +3625,7 @@ func look_info() -> Dictionary:
 		return {}
 	if e["kind"] == "tree":
 		return {"name": "Дерево", "hp": float(e["left"]), "max": float(e["max"]), "unit": "дерева"}
-	var ore_names := {"stone": "Каменная глыба", "metal": "Металлическая руда", "sulfur": "Серная руда"}
+	var ore_names := {"stone": "Каменная глыба", "metal": "Металлическая руда", "sulfur": "Серная руда", "crystal": "Хрустальная жила"}
 	return {"name": String(ore_names.get(String(e["ore"]), "Глыба")), "hp": float(e["left"]), "max": float(e["max"])}
 
 ## Клиент: NPC повторяют снимки хозяина

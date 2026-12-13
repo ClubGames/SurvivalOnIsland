@@ -70,6 +70,8 @@ const COLLECT := {
 	"seaweed": {"name": "Водоросли", "item": "seaweed", "amount": [3, 5], "respawn": 360.0},
 	"coral": {"name": "Коралл", "item": "coral", "amount": [1, 3], "respawn": 600.0},
 	"pearl_clam": {"name": "Жемчужница", "item": "pearl", "amount": [1, 1], "respawn": 1500.0},
+	# 0.33: пещеры (Caves)
+	"glow_mushroom": {"name": "Светящиеся грибы", "item": "glow_mushroom", "amount": [2, 4], "respawn": 540.0},
 }
 ## Находки, появившиеся в 0.18: в отпечатке мира старых сохранений их не было (uid_sig_legacy)
 const COLLECT_018 := ["banana", "cactus_fruit", "pine_nuts", "herbs", "resin", "driftwood", "resin_drip"]
@@ -80,6 +82,7 @@ var islets: Array = []
 var story_spots := {}
 var seats: Array = []          # 0.25: места, где можно сесть (стулья, скамьи, кресла) — {type, pos, yaw, both, name}
 var oil_spots: Array = []     # 0.28: нефтяные выходы (записи из interactables)
+var caves: Array = []         # 0.33: пещеры и гроты {type: "cave"/"grotto", x, z, rot, a, b, name, …} (см. Caves)
 var sunken: Array = []        # 0.31: затонувшие корабли {type: "sunken", x, z, r, baseY, name, idx}
 var fish_schools: Array = []  # 0.31: стайки рыб над рифами (Sea.tick)
 var n_uid_019 := 0        # сколько объектов мира было в 0.19: объекты островков и сюжета идут после них
@@ -140,6 +143,8 @@ func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
 	scatter_oil()
 	# 0.31: подводный мир — тоже в конце и своим генератором
 	Sea.scatter(self)
+	# 0.33: пещеры — тоже в конце и своим генератором
+	Caves.scatter(self)
 	for i in range(n_uid_019, interactables.size()):
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()
@@ -767,6 +772,10 @@ func hit_harvest(e: Dictionary, gather: Dictionary, from: Vector3 = Vector3.INF)
 			"sulfur":
 				out["sulfur_ore"] = a
 				out["stones"] = maxi(1, a / 3)
+			"crystal":
+				# 0.33: хрусталь в пещерах — по кристаллу на каждые 12 единиц удара
+				out["crystal"] = maxi(1, a / 12)
+				out["stones"] = maxi(1, a / 3)
 		# глыба уменьшается по мере добычи
 		(e["mesh"] as Node3D).scale = Vector3.ONE * _ore_k(e) * float(e["s"])
 	e["idle"] = 0.0
@@ -986,10 +995,20 @@ func apply_harvest_state(list: Array) -> void:
 func _ore_mesh(kind: String) -> Mesh:
 	if ore_meshes.has(kind):
 		return ore_meshes[kind]
-	var tint: Color = {"stone": Color(0.82, 0.82, 0.8), "metal": Color(0.78, 0.6, 0.5), "sulfur": Color(0.95, 0.88, 0.55)}[kind]
+	var tint: Color = {"stone": Color(0.82, 0.82, 0.8), "metal": Color(0.78, 0.6, 0.5), "sulfur": Color(0.95, 0.88, 0.55), "crystal": Color(0.62, 0.62, 0.68)}[kind]
 	var base := Models.deformed(Models.sphere(1.0, 12, 8), 0.28, seed_v + kind.length() * 7, Vector3(1.1, 0.75, 1.0))
 	var parts: Array = [[base, Transform3D.IDENTITY, Tex.mat("rock", tint, true, 0.6)]]
-	if kind != "stone":
+	if kind == "crystal":
+		# 0.33: хрустальная жила — светящиеся призмы, торчащие из глыбы
+		var cm := Tex.color_mat(Color(0.62, 0.9, 1.0), {"roughness": 0.08, "metallic": 0.1, "emission": Color(0.25, 0.75, 1.0), "emission_energy": 1.4})
+		var cr := RandomNumberGenerator.new()
+		cr.seed = 77
+		for i in 9:
+			var d := Vector3(cr.randf_range(-1, 1), cr.randf_range(0.3, 1.0), cr.randf_range(-1, 1)).normalized()
+			var hg := cr.randf_range(0.35, 0.7)
+			var bs := Basis.looking_at(-d, Vector3.UP if absf(d.y) < 0.95 else Vector3.FORWARD) * Basis(Vector3.RIGHT, PI / 2.0)
+			parts.append([Models.cyl(0.0, 0.11, hg, 6), Transform3D(bs, Vector3(d.x * 0.85, d.y * 0.6, d.z * 0.8) + d * hg * 0.4), cm])
+	elif kind != "stone":
 		var nug_c := Color(0.85, 0.5, 0.25) if kind == "metal" else Color(1.0, 0.85, 0.15)
 		var nug := Tex.color_mat(nug_c, {"metallic": 0.6 if kind == "metal" else 0.0, "roughness": 0.4})
 		var r := RandomNumberGenerator.new()

@@ -247,6 +247,14 @@ func tick_local(dt: float, cam: Camera3D, p: Vector3) -> void:
 	overcast = k * float({"cloudy": 0.55, "rain": 0.85, "storm": 1.0, "fog": 0.45}.get(kind, 0.0))
 	fog_k = maxf(k if kind == "fog" else 0.0, maxf(rain_k * 0.3, maxf(snow_k * (0.85 if storm else 0.5), sand_k * 0.9)))
 	sea_k = k if storm else (k * 0.3 if kind == "rain" else 0.0)
+	# 0.33: под сводом пещеры не льёт, не метёт и почти не дует
+	var roof: float = float(game.get("cave_roof")) if game.get("cave_roof") != null else 0.0
+	if roof > 0.0:
+		rain_k *= 1.0 - roof
+		snow_k *= 1.0 - roof
+		sand_k *= 1.0 - roof
+		wind_k *= 1.0 - roof * 0.8
+		fog_k *= 1.0 - roof * 0.8
 	if storm and ws > 0.5:
 		local_name = "Метель"
 	elif wet and ws > 0.5:

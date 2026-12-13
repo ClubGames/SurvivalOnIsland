@@ -1516,6 +1516,48 @@ static func held_item(id: String) -> Node3D:
 				_mi(box(Vector3(0.05, 0.0012, 0.0025)), cu2, Vector3(0.03, 0.0026, -0.03 + k * 0.02), Vector3.ZERO, bd)
 			_mi(cyl(0.006, 0.006, 0.014, 8), Tex.color_mat(Color(0.15, 0.3, 0.75)), Vector3(0.045, 0.009, 0.028), Vector3.ZERO, bd)
 			_mi(cyl(0.005, 0.005, 0.012, 8), Tex.color_mat(Color(0.9, 0.5, 0.1)), Vector3(0.045, 0.008, -0.03), Vector3.ZERO, bd)
+		# 0.33: пещеры
+		"crystal":
+			# друза из трёх светлых призм на сером камне
+			var cm := Tex.color_mat(Color(0.7, 0.92, 1.0), {"roughness": 0.08, "metallic": 0.1, "emission": Color(0.25, 0.7, 0.95), "emission_energy": 0.8})
+			var st := _mi(sphere(0.04, 10, 6), Tex.mat("rock", Color(0.6, 0.6, 0.64), false, 2.0), Vector3(0, -0.01, 0), Vector3.ZERO, m)
+			st.scale = Vector3(1.0, 0.5, 0.85)
+			for k in 3:
+				var bs := Vector3(0.3 * (float(k) - 1.0), float(k) * 2.1, 0.15 * float(k))
+				var hl := 0.1 - float(k) * 0.02
+				var cmi := _mi(cyl(0.0, 0.018, hl, 6), cm, Vector3(0, 0, 0), bs, m)
+				cmi.position = cmi.basis * Vector3(0, hl * 0.5, 0) + Vector3(0, 0.005, 0)
+		"glow_mushroom":
+			var gmi := MeshInstance3D.new()
+			gmi.mesh = Caves.collect_mesh()
+			gmi.scale = Vector3.ONE * 0.75
+			gmi.position = Vector3(0, -0.05, 0)
+			m.add_child(gmi)
+		"cave_fish":
+			# белая слепая рыба: вытянутое тело, прозрачные плавники, без глаз
+			var fm := Tex.color_mat(Color(0.95, 0.92, 0.9), {"roughness": 0.3})
+			var fin := Tex.color_mat(Color(0.95, 0.85, 0.85), {"roughness": 0.4, "double": true})
+			var fb := Node3D.new()
+			fb.rotation = Vector3(0, 0.6, 0.3)
+			m.add_child(fb)
+			var body := _mi(sphere(0.03, 12, 7), fm, Vector3.ZERO, Vector3.ZERO, fb)
+			body.scale = Vector3(0.75, 0.9, 2.6)
+			_mi(box(Vector3(0.002, 0.04, 0.035)), fin, Vector3(0, 0, -0.085), Vector3(PI / 4.0, 0, 0), fb)
+			_mi(box(Vector3(0.002, 0.018, 0.04)), fin, Vector3(0, 0.028, 0.0), Vector3.ZERO, fb)
+			_mi(sphere(0.012, 8, 5), Tex.color_mat(Color(0.95, 0.75, 0.75)), Vector3(0, -0.004, 0.072), Vector3.ZERO, fb)
+		"lens":
+			# двояковыпуклая линза в латунном ободке
+			var lg := Tex.color_mat(Color(0.8, 0.95, 1.0), {"roughness": 0.03, "metallic": 0.25})
+			var lb := Node3D.new()
+			lb.rotation = Vector3(-1.1, 0.3, 0)
+			m.add_child(lb)
+			var lz := _mi(sphere(0.04, 16, 8), lg, Vector3.ZERO, Vector3.ZERO, lb)
+			lz.scale = Vector3(1.0, 0.22, 1.0)
+			var rim := TorusMesh.new()
+			rim.inner_radius = 0.038
+			rim.outer_radius = 0.045
+			rim.rings = 24
+			_mi(rim, Tex.color_mat(Color(0.8, 0.62, 0.3), {"metallic": 0.6, "roughness": 0.35}), Vector3.ZERO, Vector3.ZERO, lb)
 		# 0.31: подводный мир
 		"pearl":
 			# жемчужина в половинке раковины, как на иконке
@@ -1622,7 +1664,7 @@ static func held_item(id: String) -> Node3D:
 				# светильник — вещь небольшая, в руке почти в натуральную величину; печь и верстак — уменьшенные
 				# 0.30: крупное (машина, лодка, качалка) — масштаб по наибольшему размеру, чтобы в руке было не больше ~0.32 м
 				var dsz: Vector3 = Deploy.SIZES.get(String(it["deploy"]), Vector3.ONE)
-				dm.scale = Vector3.ONE * (0.6 if id == "wall_lamp" else minf(0.16, 0.32 / maxf(0.1, maxf(dsz.x, maxf(dsz.y, dsz.z)))))
+				dm.scale = Vector3.ONE * (0.6 if id == "wall_lamp" else (0.5 if id == "crystal_lamp" else minf(0.16, 0.32 / maxf(0.1, maxf(dsz.x, maxf(dsz.y, dsz.z))))))
 				dm.position = Vector3(0, 0.08, -0.06) if id == "wall_lamp" else Vector3(0, -0.03, 0)
 				m.add_child(dm)
 			else:

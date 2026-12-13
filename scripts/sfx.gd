@@ -511,6 +511,14 @@ func _build_all() -> void:
 	streams["reel"] = w.call(_mix(_mix(_tone("square", 1500, 1400, 0.03, 0.06), _tone("square", 1500, 1400, 0.03, 0.06), 0.06), _mix(_tone("square", 1500, 1400, 0.03, 0.06), _tone("square", 1500, 1400, 0.03, 0.06), 0.06), 0.12))
 	streams["grunt"] = w.call(_mix(_tone("saw", 110, 80, 0.28, 0.22), _noise(0.25, "lp", 420, 0.5, 0.02, 1.2)))
 	streams["growl"] = w.call(_mix(_tone("saw", 95, 85, 0.6, 0.16), _noise(0.6, "bp", 300, 0.35, 0.08, 1.0)))
+	# 0.33: пещеры — писк и хлопанье крыльев стаи летучих мышей, капель с потолка
+	var bats := _noise(0.05, "bp", 650, 0.35, 0.002, 1.5)
+	for i in 14:
+		bats = _mix(bats, _noise(0.04, "bp", 600.0 + float(i % 4) * 120.0, 0.3, 0.002, 1.5), 0.045 * i)
+	for i in 6:
+		bats = _mix(bats, _tone("sine", 5200.0 - i * 150.0, 3800.0 - i * 100.0, 0.03, 0.08), 0.03 + 0.09 * i)
+	streams["bats"] = w.call(bats)
+	streams["drip"] = w.call(_mix(_tone("sine", 1900, 900, 0.07, 0.25), _tone("sine", 1200, 700, 0.18, 0.06), 0.03))
 	streams["howl"] = w.call(_mix(_tone("sine", 420, 640, 1.0, 0.22), _tone("sine", 640, 380, 1.6, 0.2), 0.8))
 	streams["hit"] = w.call(_mix(_noise(0.12, "lp", 600, 0.8), _tone("sine", 140, 60, 0.1, 0.4)))
 	streams["hurt"] = w.call(_mix(_tone("saw", 220, 110, 0.25, 0.15), _noise(0.15, "lp", 500, 0.5)))

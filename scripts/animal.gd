@@ -3,13 +3,15 @@ extends Actor
 ## Дикие животные острова:
 ##  олень — пугливый, убегает от игрока (присядьте, чтобы подойти ближе);
 ##  кабан — мирный, пока не подойдёшь вплотную или не ранишь: тогда бросается в атаку;
-##  волк — ходит стаями по 2–3, охотится на игроков (ночью злее и видит дальше).
+##  волк — ходит стаями по 2–3, охотится на игроков (ночью злее и видит дальше);
+##  пещерник (0.33) — слепой хищник больших пещер: слышит шаги в темноте, боится огня и ламп, из пещеры не уходит.
 ## Убитое животное остаётся тушей: её разделывают [E] режущим инструментом — мясо, шкура, жир (0.18).
 
 const SPECIES := {
 	"deer": {"name": "Олень", "hp": 70.0, "walk": 1.5, "run": 7.4, "meat": [4, 6], "hide": [3, 5], "fat": [1, 3], "r": 0.3, "len": 1.05, "h": 1.0},
 	"boar": {"name": "Кабан", "hp": 110.0, "walk": 1.3, "run": 6.4, "meat": [5, 8], "hide": [2, 4], "fat": [3, 5], "dmg": 15.0, "reach": 1.7, "r": 0.33, "len": 0.95, "h": 0.72},
 	"wolf": {"name": "Волк", "hp": 75.0, "walk": 2.1, "run": 7.1, "meat": [2, 3], "hide": [3, 4], "fat": [1, 2], "dmg": 11.0, "reach": 1.6, "r": 0.28, "len": 0.92, "h": 0.74},
+	"lurker": {"name": "Пещерник", "hp": 110.0, "walk": 1.7, "run": 7.4, "meat": [2, 4], "hide": [2, 3], "fat": [2, 3], "dmg": 17.0, "reach": 1.7, "r": 0.28, "len": 1.05, "h": 0.68},
 }
 
 var species := "deer"
@@ -148,6 +150,8 @@ func ai(dt: float) -> void:
 			g.sound_at("howl", position, 0.015, 0.9)
 		elif species == "boar":
 			g.sound_at("grunt", position, 0.08, 0.6)
+		elif species == "lurker":
+			g.sound_at("growl", position, 0.1, 0.5)
 	# бегство
 	if flee_t > 0.0:
 		flee_t -= dt
@@ -157,7 +161,7 @@ func ai(dt: float) -> void:
 		if away.length() < 0.1:
 			away = Vector3(sin(yaw), 0, cos(yaw))
 		move_to(position + away.normalized() * 12.0, float(spec["run"]), dt, 0.3)
-		if flee_t <= 0.0:
+		if flee_t <= 0.0 and species != "lurker":
 			home = position
 		return
 	if think <= 0.0:
@@ -184,6 +188,17 @@ func ai(dt: float) -> void:
 						target = p2
 						alert_t = 10.0
 						g.sound_at("grunt", position, 0.06)
+			"lurker":
+				if not Actor.ok(target) or alert_t <= 0.0:
+					# слепой: слышит шаги (присевшего — вдвое ближе), нападает только в темноте своей пещеры
+					var p5 = _see_player(15.0)
+					if p5 != null:
+						var cv := Caves.cave_at(g.world, home)
+						var in_cave := cv.is_empty() or Caves.inside_cave(cv, p5.position) or dist_to(p5.position) < 6.0
+						if in_cave and Caves.light_near(g, p5.position) == Vector3.INF:
+							target = p5
+							alert_t = 12.0
+							g.sound_at("growl", position, 0.06, 1.1)
 			"wolf":
 				if not Actor.ok(target) or alert_t <= 0.0:
 					var p3 = _see_player(26.0)
@@ -214,6 +229,21 @@ func _attack(dt: float) -> void:
 		alert_t = 0.0
 		return
 	var reach := float(spec["reach"])
+	if species == "lurker":
+		# свет у добычи или у самого зверя — отступает в темноту и шипит; из пещеры не уходит
+		var lt := Caves.light_near(g, tp)
+		if lt == Vector3.INF:
+			lt = Caves.light_near(g, position, Caves.LIGHT_R - 1.5)
+		if lt != Vector3.INF:
+			_flee(lt, 2.5)
+			if randf() < 0.5:
+				g.sound_at("growl", position, 0.06, 0.8)
+			return
+		if dist_to(home) > 26.0:
+			target = null
+			alert_t = 0.0
+			goal = home
+			return
 	if species == "wolf":
 		# волки боятся огня: к игроку у горящего костра не подходят, кружат поодаль
 		var fire := _fire_near(tp, 7.0)
@@ -240,7 +270,7 @@ func _attack(dt: float) -> void:
 		if cool <= 0.0:
 			cool = 1.25 if species == "boar" else 0.95
 			attack_anim = 1.0
-			g.sound_at("growl" if species == "wolf" else "grunt", position, 0.06, 0.8)
+			g.sound_at("grunt" if species == "boar" else "growl", position, 0.06, 0.8)
 			var dmg := float(spec["dmg"])
 			set_pending(0.22, func():
 				if alive and Actor.ok(t) and reach_d(t.position) < reach + 0.7:
@@ -265,7 +295,10 @@ func _wander(dt: float) -> void:
 	if goal == null:
 		wait_t -= dt
 		stop()
-		if wait_t <= 0.0:
+		if wait_t <= 0.0 and species == "lurker":
+			goal = Caves.wander_point(g.world, home)
+			wait_t = randf_range(4.0, 12.0)
+		elif wait_t <= 0.0:
 			var rr := 30.0 if species == "wolf" else 18.0
 			for k in 6:
 				var a := randf() * TAU

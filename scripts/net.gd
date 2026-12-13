@@ -598,7 +598,7 @@ func _make_actor(d: Dictionary) -> void:
 			var sk := Shark.new()
 			sk.setup_shark(game, pos, yw)
 			a = sk
-		"deer", "boar", "wolf":
+		"deer", "boar", "wolf", "lurker":
 			var an := Animal.new()
 			an.setup_animal(game, String(d["c"]), pos, yw)
 			a = an

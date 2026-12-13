@@ -27,6 +27,8 @@ var snow := 0.0
 # 0.31: камера под водой (0..1) и прозрачность воды (маска — видно дальше)
 var under := 0.0
 var under_clear := 0.0
+# 0.33: камера в пещере (0..1): солнце и свет неба туда почти не доходят
+var cave := 0.0
 
 func _init(parent: Node, quality: String) -> void:
 	sky_mat = ShaderMaterial.new()
@@ -172,3 +174,11 @@ func update(hour: float) -> void:
 	cs = cs.lerp(Color(0.1, 0.11, 0.13) * lerpf(0.3, 1.0, day), overcast * 0.85)
 	sky_mat.set_shader_parameter("cloud_light", cl)
 	sky_mat.set_shader_parameter("cloud_shade", cs)
+	# 0.33: в пещере темно — солнце не светит, свет неба едва пробивается от входа; туман густеет к глубине
+	if cave > 0.0:
+		sun.light_energy *= 1.0 - cave
+		env.ambient_light_energy = lerpf(env.ambient_light_energy, 0.035, cave)
+		env.ambient_light_color = env.ambient_light_color.lerp(Color(0.4, 0.45, 0.6), cave)
+		env.fog_light_color = env.fog_light_color.lerp(Color(0.01, 0.012, 0.016), cave * 0.85)
+		env.fog_depth_begin = lerpf(env.fog_depth_begin, 8.0, cave * 0.7)
+		env.fog_depth_end = lerpf(env.fog_depth_end, 70.0, cave * 0.7)

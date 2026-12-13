@@ -31,7 +31,7 @@ const CMDS := [
 	[["seed", "сид"], "", "сид острова", false],
 	[["save", "сохранить"], "", "быстрое сохранение", false],
 ]
-const SPAWN_KINDS := ["zombie", "brute", "bandit", "wolf", "boar", "deer", "shark"]
+const SPAWN_KINDS := ["zombie", "brute", "bandit", "wolf", "boar", "deer", "shark", "lurker"]
 const KIT := {"hatchet": 1, "pickaxe": 1, "rifle": 1, "ammo_rifle": 60, "pistol": 1, "ammo_pistol": 60, "medkit": 5,
 	"bandage": 10, "canned": 6, "water": 4, "torch": 1, "hammer": 1}
 const RES := ["wood", "stones", "metal_frag", "cloth", "rope", "metal_ore", "sulfur_ore", "charcoal", "hide", "gears", "pipe", "spring", "gasoline"]
@@ -480,7 +480,7 @@ func _c_spawn(a: Array) -> void:
 		err("Кого? " + ", ".join(PackedStringArray(SPAWN_KINDS)))
 		return
 	var kind := String(a[0]).to_lower()
-	var ru := {"зомби": "zombie", "мертвец": "zombie", "громила": "brute", "бандит": "bandit", "волк": "wolf", "кабан": "boar", "олень": "deer", "акула": "shark"}
+	var ru := {"зомби": "zombie", "мертвец": "zombie", "громила": "brute", "бандит": "bandit", "волк": "wolf", "кабан": "boar", "олень": "deer", "акула": "shark", "пещерник": "lurker"}
 	kind = String(ru.get(kind, kind))
 	if not SPAWN_KINDS.has(kind):
 		err("Не знаю «%s». Можно: %s" % [kind, ", ".join(PackedStringArray(SPAWN_KINDS))])
@@ -497,7 +497,7 @@ func _c_spawn(a: Array) -> void:
 				err("Акуле нужна глубокая вода перед вами")
 				return
 			game.spawn_shark(Vector3(pos.x, Player.WATER_Y - 1.0, pos.z))
-		elif kind == "wolf" or kind == "boar" or kind == "deer":
+		elif kind == "wolf" or kind == "boar" or kind == "deer" or kind == "lurker":
 			game.spawn_animal(kind, pos)
 		elif kind == "bandit":
 			var b := Bandit.new()

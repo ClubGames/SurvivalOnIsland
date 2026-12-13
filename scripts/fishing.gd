@@ -20,6 +20,7 @@ var bite_t := 0.0
 var nibble_t := 0.0
 var dip := 0.0
 var deep := false
+var cave_lake := false       # 0.33: заброс в подземное озеро — там ловится слепая рыба
 var bobber: Node3D
 var line: MeshInstance3D
 var imesh: ImmediateMesh
@@ -88,6 +89,19 @@ func aim_point() -> Vector3:
 	var fwd: Vector3 = player.forward()
 	var wy: float = SURF
 	var p := Vector3.INF
+	# 0.33: подземное озеро в пещере — своя поверхность воды выше моря
+	if fwd.y < -0.04:
+		for c in game.world.caves:
+			var lk: Dictionary = c.get("lake", {})
+			if lk.is_empty():
+				continue
+			var kl := (float(lk["y"]) - eye.y) / fwd.y
+			if kl <= 0.0:
+				continue
+			var lp := eye + fwd * kl
+			var ld := Vector2(lp.x - eye.x, lp.z - eye.z).length()
+			if Vector2(lp.x - float(lk["x"]), lp.z - float(lk["z"])).length() < float(lk["r"]) - 0.3 and ld >= 1.2 and ld <= MAX_CAST:
+				return Vector3(lp.x, float(lk["y"]), lp.z)
 	if fwd.y < -0.04:
 		var k := (wy - eye.y) / fwd.y
 		if k > 0.0:
@@ -130,6 +144,7 @@ func cast_to(p: Vector3) -> void:
 	t = 0.0
 	state = "cast"
 	deep = game.world.h(p.x, p.z) < SURF - 3.5
+	cave_lake = p.y > SURF + 0.5 and not Caves.lake_at(game.world, p.x, p.z).is_empty()
 	player.vm.play("swing", 0.7)
 	game.sfx.play("swing", 0.6)
 	bobber.visible = true
@@ -154,7 +169,7 @@ func cancel() -> void:
 		line.visible = false
 
 func _catch() -> void:
-	var loot: Dictionary = Items.roll_loot("fish_deep" if deep else "fish")
+	var loot: Dictionary = Items.roll_loot("fish_cave" if cave_lake else ("fish_deep" if deep else "fish"))
 	var names: Array = []
 	var spill := {}
 	for id in loot:
@@ -163,7 +178,7 @@ func _catch() -> void:
 			spill[id] = left
 		names.append("%s ×%d" % [Items.item_name(String(id)), int(loot[id])])
 		game.hud.pickup(String(id), int(loot[id]))
-	if loot.has("raw_fish"):
+	if loot.has("raw_fish") or loot.has("cave_fish"):
 		game.stats["fish"] = int(game.stats.get("fish", 0)) + 1
 	game.sfx.play("reel")
 	player.wear_held(2.0)   # удочка изнашивается: ~40 уловов

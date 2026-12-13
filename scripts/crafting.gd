@@ -29,8 +29,8 @@ const RECIPES := {
 	"rifle": {"cat": "weapons", "out": 1, "time": 35.0, "wb": 2, "bp": 250, "cost": {"metal_sheet": 3, "pipe": 2, "spring": 2, "gears": 2, "wood": 60}},
 	"att_flashlight": {"cat": "weapons", "out": 1, "time": 10.0, "wb": 1, "bp": 30, "cost": {"metal_frag": 15, "glass": 1, "battery": 1, "wire": 1}},
 	"att_extmag": {"cat": "weapons", "out": 1, "time": 12.0, "wb": 1, "bp": 60, "cost": {"metal_sheet": 1, "spring": 1}},
-	"att_laser": {"cat": "weapons", "out": 1, "time": 14.0, "wb": 2, "bp": 80, "cost": {"metal_frag": 25, "glass": 1, "battery": 1, "circuit": 1}},
-	"att_holo": {"cat": "weapons", "out": 1, "time": 18.0, "wb": 2, "bp": 120, "cost": {"metal_frag": 35, "glass": 2, "battery": 1, "circuit": 1}},
+	"att_laser": {"cat": "weapons", "out": 1, "time": 14.0, "wb": 2, "bp": 80, "cost": {"metal_frag": 25, "lens": 1, "battery": 1, "circuit": 1}},
+	"att_holo": {"cat": "weapons", "out": 1, "time": 18.0, "wb": 2, "bp": 120, "cost": {"metal_frag": 35, "lens": 1, "glass": 1, "battery": 1, "circuit": 1}},
 	"att_silencer": {"cat": "weapons", "out": 1, "time": 18.0, "wb": 2, "bp": 150, "cost": {"metal_frag": 40, "pipe": 1, "cloth": 10, "glue": 1}},
 	"ammo_pistol": {"cat": "ammo", "out": 4, "time": 3.0, "wb": 1, "bp": 20, "cost": {"metal_frag": 5, "gunpowder": 5}},
 	"ammo_shell": {"cat": "ammo", "out": 2, "time": 3.0, "wb": 1, "bp": 30, "cost": {"metal_frag": 4, "gunpowder": 8}},
@@ -83,6 +83,10 @@ const RECIPES := {
 	"planter": {"cat": "food", "out": 1, "time": 8.0, "wb": 0, "bp": 0, "cost": {"planks": 6, "nails": 6, "stones": 30}},
 	"composter": {"cat": "food", "out": 1, "time": 6.0, "wb": 0, "bp": 0, "cost": {"planks": 4, "nails": 6}},
 	"bucket": {"cat": "food", "out": 1, "time": 5.0, "wb": 0, "bp": 0, "cost": {"planks": 2, "metal_frag": 10}},
+	# 0.33: пещеры — стекло из хрусталя, линза, хрустальный светильник
+	"glass_crystal": {"cat": "parts", "item": "glass", "out": 2, "time": 4.0, "wb": 0, "bp": 0, "fire": true, "cost": {"crystal": 1}},
+	"lens": {"cat": "parts", "out": 1, "time": 8.0, "wb": 1, "bp": 0, "cost": {"crystal": 2, "stones": 10}},
+	"crystal_lamp": {"cat": "deploy", "out": 1, "time": 12.0, "wb": 1, "bp": 0, "cost": {"crystal": 4, "glow_mushroom": 6, "metal_frag": 20, "lens": 1}},
 	"rope_seaweed": {"cat": "resources", "item": "rope", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"seaweed": 8}},
 	# 0.31: снаряжение ныряльщика и украшение из даров моря
 	"diving_mask": {"cat": "clothing", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"metal_frag": 15, "glass": 1, "glue": 1, "cloth": 4}},
@@ -108,7 +112,7 @@ const RECIPES := {
 ## Рецепты, которые до ветки изучений были известны сразу: старым сохранениям они выдаются при загрузке
 const WERE_FREE := ["hatchet", "pickaxe", "ammo_pistol", "ammo_shell", "gunpowder"]
 
-## Ветка изучений верстака (как в Rust): чертёж открывается за компоненты без образца,
+## Ветка изучений верстака: чертёж открывается за компоненты без образца,
 ## но только после предыдущих узлов ветки. [рецепт, цена, требования, колонка, ряд]
 const TECH := {
 	1: [
@@ -170,10 +174,10 @@ static func tech_unlock(p, level: int, rid: String, wb: int) -> bool:
 
 ## Что получается в печи из чего
 ## Целая рыба не жарится (0.18): её сначала разделывают на филе. Смола перегоняется в скипидар
-const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur", "fish_meat": "fish", "raw_meat": "cooked_meat", "resin": "turpentine",
+const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur", "fish_meat": "fish", "cave_fish": "fish", "crystal": "glass", "raw_meat": "cooked_meat", "resin": "turpentine",
 	"potato": "baked_potato", "corn": "grilled_corn", "sweet_corn": "grilled_corn", "pumpkin": "baked_pumpkin"}
 ## Что можно жарить на костре (руду костёр не плавит)
-const COOK := {"fish_meat": "fish", "raw_meat": "cooked_meat", "potato": "baked_potato", "corn": "grilled_corn", "sweet_corn": "grilled_corn", "pumpkin": "baked_pumpkin"}
+const COOK := {"fish_meat": "fish", "cave_fish": "fish", "raw_meat": "cooked_meat", "potato": "baked_potato", "corn": "grilled_corn", "sweet_corn": "grilled_corn", "pumpkin": "baked_pumpkin"}
 
 ## 0.32: простые детали — при ремонте их цена разворачивается в сырьё (лист железа → фрагменты и т.п.)
 const BASE_PARTS := ["planks", "nails", "tanned_leather", "glue", "metal_sheet"]
