@@ -134,10 +134,11 @@ static func _hall_floor(c: Dictionary, l: Vector2) -> float:
 	var y := 0.24 * (0.5 + 0.5 * sin(l.x * 0.47 + 1.3) * cos(l.y * 0.41 + 0.7)) * (1.0 - smoothstep(a * 0.5, a * 0.9, l.x))
 	var lk = c.get("lk")
 	if lk is Vector3:
+		var lz: float = lk.z
 		var d := Vector2(l.x - lk.x, l.y - lk.y).length()
-		y *= smoothstep(lk.z, lk.z + 2.0, d)
-		if d < lk.z:
-			var q := 1.0 - (d / lk.z) * (d / lk.z)
+		y *= smoothstep(lz, lz + 2.0, d)
+		if d < lz:
+			var q := 1.0 - (d / lz) * (d / lz)
 			y -= 1.3 * q * q
 	return float(c["fy"]) + y
 
