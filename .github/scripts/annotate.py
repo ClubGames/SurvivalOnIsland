@@ -27,6 +27,20 @@ for i, l in enumerate(lines):
 
 secondary = ("could not resolve class", "failed to compile depended", "cannot infer the type", "failed to load script")
 errors = [e for e in errors if not any(x in e.lower() for x in secondary)] + [e for e in errors if any(x in e.lower() for x in secondary)]
+# первичные ошибки по файлам (вторичные «не удалось разобрать класс X» прячут причину)
+prim, cur = [], ""
+for i, l in enumerate(lines):
+    if l.startswith("== "):
+        cur = l[3:]
+        continue
+    low = l.lower()
+    if ("error" in low) and not any(x in low for x in secondary):
+        at = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        item = f"{cur}: {l.strip()} {at}"
+        if item not in prim:
+            prim.append(item)
+if prim:
+    print(f"::error title={title} первичные ошибки::" + esc("\n".join(prim[:40]))[:3500])
 chunk = 60
 for k in range(0, min(len(errors), chunk * 6), chunk):
     print(f"::error title={title} ошибки ({k + 1}-{min(len(errors), k + chunk)} из {len(errors)})::" + esc("\n".join(errors[k:k + chunk]))[:60000])
