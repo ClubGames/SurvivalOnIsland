@@ -9043,6 +9043,7 @@ func _test_v190(errs: Array) -> void:
 	player.weapon = "rifle"
 	player.ads_k = 1.0
 	b.dodge_cd = 0.0
+	b.dodge_skill = maxf(b.dodge_skill, 0.8)     # навык у бандитов случайный — проверяем сам уворот, а не везение
 	var dodged_at := Vector3.INF
 	var shift := 0.0
 	var k := 0
@@ -9062,6 +9063,11 @@ func _test_v190(errs: Array) -> void:
 			if b.dodge_t <= 0.0:
 				break
 	_log("v0.19 уворот от прицела: рывков %d, сдвиг %.2f м" % [b.dodges if is_instance_valid(b) else -1, shift])
+	if is_instance_valid(b) and b.dodges == 0:
+		_look_at(b.chest_pos())
+		player.ads_k = 1.0
+		_log("  [diag] уворот: под прицелом %s, ads %.2f, оружие %s, видимость %s, до бандита %.1f, навык %.2f, кд %.2f, рывок %.2f, укрытие %s, цель игрок %s" % [b.under_aim(player), player.ads_k, player.weapon,
+			line_of_sight(player.eye_pos(), b.chest_pos()), b.position.distance_to(player.position), b.dodge_skill, b.dodge_cd, b.dodge_t, b.cover_state, b.target == player])
 	if not is_instance_valid(b) or b.dodges == 0 or shift < 0.25:
 		errs.append("бандит не уворачивается от прицела (рывков %d, сдвиг %.2f)" % [b.dodges if is_instance_valid(b) else -1, shift])
 	if is_instance_valid(b):
