@@ -114,7 +114,7 @@ const SIDE_K := 0.85          # боком — тоже
 var slow_t := 0.0             # замедление в колючках (Building.tick_spikes)
 var last_attacker := ""      # сетевая игра: кто ранил последним (для сообщения о гибели)
 # плавание: далеко от острова нельзя — там акулы
-const SEA_WARN := 28.0       # с этого расстояния от берега — предупреждение
+const SEA_WARN := 34.0       # с этого расстояния от берега — предупреждение (рифы и корабли — ближе)
 const SEA_KILL := 48.0       # дальше — мгновенная гибель
 # климат биомов
 const CLIMATE_DESERT_THIRST := 1.8
@@ -1896,7 +1896,7 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 		ground = g.world.h(position.x, position.z)
 		swimming = ground < WATER_Y - 0.1 and position.y < WATER_Y + 0.6
 		if swimming and ground < WATER_Y - 2.2 and active:
-			g.hud.hint_once("dive", "Ныряние: Ctrl — вниз, Пробел — вверх. Под водой следите за воздухом", "info")
+			g.hud.hint_first("dive", "Ныряние: Ctrl — вниз, Пробел — вверх. Под водой следите за воздухом", "info")
 		if _sea_check(dt, ground):
 			return
 		var on_ladder := not swimming and not downed and _climb(dt, fz, wish, walk)

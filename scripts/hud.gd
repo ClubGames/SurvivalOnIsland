@@ -465,10 +465,11 @@ void fragment() {
 	float d = length(UV - 0.5);
 	float caust = 0.5 + 0.5 * sin(p.x * 23.0 + t * 1.7) * sin(p.y * 19.0 - t * 1.3);
 	vec4 c = vec4(0.05, 0.32, 0.38, 0.16 + smoothstep(0.3, 0.8, d) * 0.4 - caust * 0.04);
-	// маска: два стекла в тёмной оправе
-	vec2 q = vec2(abs(p.x) - 0.36, p.y + 0.02);
-	float lens = length(q / vec2(0.5, 0.42));
-	float frame = smoothstep(0.98, 1.06, lens) * mask;
+	// маска: одно широкое стекло со скруглёнными углами и выемкой под нос
+	vec2 q = abs(vec2(p.x, p.y + 0.03)) / vec2(0.8, 0.44);
+	float lens = pow(pow(q.x, 4.0) + pow(q.y, 4.0), 0.25);
+	float nose = 1.0 - smoothstep(0.0, 0.16, length((p - vec2(0.0, 0.5)) / vec2(0.75, 1.0)) - 0.02);
+	float frame = max(smoothstep(0.97, 1.03, lens), nose) * mask;
 	c = mix(c, vec4(0.02, 0.03, 0.035, 0.97), frame);
 	COLOR = c;
 }"""
@@ -1015,6 +1016,13 @@ func message(text: String, kind: String = "info") -> void:
 		c.queue_free()
 
 ## Сообщение, которое не повторяется чаще раза в 4 секунды (бьёте товарища, Tab в чате без команды…)
+# подсказка один раз за сессию (а не раз в 4 с, как hint_once)
+func hint_first(key: String, text: String, kind: String = "info") -> void:
+	if _hint_at.has("first:" + key):
+		return
+	_hint_at["first:" + key] = Time.get_ticks_msec()
+	message(text, kind)
+
 func hint_once(key: String, text: String, kind: String = "info") -> void:
 	var now := Time.get_ticks_msec()
 	if now - int(_hint_at.get(key, -100000)) < 4000:
