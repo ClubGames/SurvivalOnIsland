@@ -25,6 +25,8 @@ for i, l in enumerate(lines):
     elif l.startswith(("[autotest]", "[net]", "Запуск", "Звук", "Интерфейс", "Старт", "Небо", "Мир", "Игрок", "  ", "WARNING")) or "Остров сгенерирован" in l:
         info.append(l)
 
+secondary = ("could not resolve class", "failed to compile depended", "cannot infer the type", "failed to load script")
+errors = [e for e in errors if not any(x in e.lower() for x in secondary)] + [e for e in errors if any(x in e.lower() for x in secondary)]
 chunk = 60
 for k in range(0, min(len(errors), chunk * 6), chunk):
     print(f"::error title={title} ошибки ({k + 1}-{min(len(errors), k + chunk)} из {len(errors)})::" + esc("\n".join(errors[k:k + chunk]))[:60000])
