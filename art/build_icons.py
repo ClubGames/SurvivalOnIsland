@@ -64,6 +64,8 @@ ORDER = [
     "pearl", "coral", "seaweed", "flippers", "diving_mask", "pearl_necklace", "ui_air",
     # 0.32: детали и заготовки
     "planks", "nails", "tanned_leather", "glue", "metal_sheet", "wire", "blade", "glass", "battery", "circuit",
+    # 0.33: пещеры
+    "crystal", "glow_mushroom", "cave_fish", "lens", "crystal_lamp", "map_cave", "map_grotto",
 ]
 
 
