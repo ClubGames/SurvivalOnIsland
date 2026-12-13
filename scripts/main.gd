@@ -7720,7 +7720,7 @@ func _test_v330() -> bool:
 	if v34_up.is_empty() or float(v34_up["position"].y) > world.h(v34_cc.x, v34_cc.z) - 0.5:
 		errs.append("свод зала не под землёй: %s" % str(v34_up.get("position", "—")))
 	# пешком: от входа вниз по спуску, через штольню в зал
-	var v34_path: Array = [float(cv["xE"]) + 2.5, float(cv["xE"]) - 1.0, float(cv["xT"]) + 1.0, (float(cv["a"]) + float(cv["xT"])) * 0.5, float(cv["a"]) - 1.5, float(cv["a"]) * 0.2]
+	var v34_path: Array = [float(cv["xE"]) + 2.5, float(cv["xE"]) - 1.0, float(cv["xT"]) + 1.0, (float(cv["a"]) + float(cv["xT"])) * 0.5, float(cv["a"]) - 1.5, float(cv["a"]) - 3.0]
 	var v34_p0 := Caves.to_world(cv, float(v34_path[0]), 0.0)
 	player.set_weapon("fists")
 	player.position = Vector3(v34_p0.x, world.h(v34_p0.x, v34_p0.y) + 0.1, v34_p0.y)
