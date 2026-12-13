@@ -7486,12 +7486,13 @@ func _test_v310() -> bool:
 	player.pitch = 0.0
 	player.yaw = 0.0
 	await get_tree().physics_frame
+	# шаг — как у физики: move_and_slide двигает на её шаг, а не на переданный в tick
+	var st := get_physics_process_delta_time()
 	var run := func(sec: float) -> void:
-		var tt := 0.0
-		while tt < sec:
-			player.tick(0.05, true)
-			tt += 0.05
-			if int(tt / 0.05) % 4 == 0:
+		var steps := int(sec / st)
+		for i in steps:
+			player.tick(st, true)
+			if i % 8 == 7:
 				await get_tree().physics_frame
 	Input.action_press("crouch")
 	await run.call(4.0)

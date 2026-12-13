@@ -66,9 +66,9 @@ static func scatter(w) -> void:
 	var t0 := Time.get_ticks_msec()
 	var cand := _candidates(w, r, 6000)
 	var used: Array = []
-	# затонувшие корабли — на самых глубоких ровных местах, далеко друг от друга
-	var deep: Array = cand.filter(func(c: Vector4) -> bool: return c.z <= -3.4 and w.terrain.slope(c.x, c.y) < 0.2)
-	deep.sort_custom(func(a: Vector4, b: Vector4) -> bool: return a.z < b.z)
+	# затонувшие корабли — на ровном дне глубиной 5–8 м (донырнуть можно и без маски), далеко друг от друга
+	var deep: Array = cand.filter(func(c: Vector4) -> bool: return c.z <= -3.4 and c.z >= -9.0 and w.terrain.slope(c.x, c.y) < 0.2)
+	deep.sort_custom(func(a: Vector4, b: Vector4) -> bool: return absf(a.z + 6.5) < absf(b.z + 6.5))
 	for c: Vector4 in deep:
 		if w.sunken.size() >= WRECK_N:
 			break
