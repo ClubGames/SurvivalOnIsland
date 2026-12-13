@@ -1343,7 +1343,7 @@ static func held_item(id: String) -> Node3D:
 				_mi(box(Vector3(0.0805, 0.004, 0.0605)), Tex.color_mat(Color(0.9, 0.6, 0.56), {"roughness": 0.5}), Vector3(0, 0.0 + k * 0.018, 0), Vector3.ZERO, fb)
 			for e: float in [-1.0, 1.0]:
 				var fe2 := _mi(cyl(0.02, 0.02, 0.06, 10), fatm, Vector3(e * 0.04, 0.01, 0), r90, fb)
-			fe2.scale = Vector3(0.4, 1.0, 1.0)
+				fe2.scale = Vector3(0.4, 1.0, 1.0)
 		"resin":
 			# янтарные комочки живицы на кусочке коры
 			var am := Tex.color_mat(Color(0.97, 0.63, 0.12), {"roughness": 0.1, "metallic": 0.1, "emission": Color(0.4, 0.2, 0.02), "emission_energy": 0.25})
