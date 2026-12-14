@@ -27,6 +27,10 @@ const FOV := 72.0
 var yaw := 0.0
 var pitch := 0.0
 var crouching := false
+var force_crouch := false   # 0.35: для автотеста — идти пригнувшись
+var _cap: CapsuleShape3D     # капсула тела: пригнувшись — ниже (пролезть в лаз пещеры)
+var _cap_cs: CollisionShape3D
+var _low := false
 var swimming := false
 # 0.31: ныряние. Под водой (голова ниже поверхности) тратится воздух; кончился — тонем
 var air := 100.0
@@ -203,6 +207,23 @@ var climb_link: Dictionary = {}
 var climb_snd := 0.0
 var climb_hint := false
 
+func _set_low(on: bool) -> void:
+	if on == _low or _cap == null:
+		return
+	_low = on
+	_cap.height = 1.15 if on else 1.8
+	_cap_cs.position.y = _cap.height * 0.5
+
+## Над головой (до роста стоя) — камень или стена
+func _head_blocked() -> bool:
+	var space := get_world_3d().direct_space_state
+	for off in [Vector3.ZERO, Vector3(0.25, 0, 0), Vector3(-0.25, 0, 0), Vector3(0, 0, 0.25), Vector3(0, 0, -0.25)]:
+		var q := PhysicsRayQueryParameters3D.create(position + off + Vector3(0, 0.9, 0), position + off + Vector3(0, 1.85, 0), 1)
+		q.exclude = [get_rid()]
+		if not space.intersect_ray(q).is_empty():
+			return true
+	return false
+
 func setup(g) -> void:
 	game = g
 	collision_layer = 4
@@ -218,6 +239,8 @@ func setup(g) -> void:
 	cs.shape = cap
 	cs.position.y = 0.9
 	add_child(cs)
+	_cap = cap
+	_cap_cs = cs
 	camera = Camera3D.new()
 	camera.fov = FOV
 	camera.near = 0.05
@@ -1170,6 +1193,7 @@ func sit_on(s: Dictionary) -> bool:
 	velocity = Vector3.ZERO
 	speed_now = 0.0
 	crouching = false
+	_set_low(false)
 	ads = false
 	_place_on_seat()
 	game.hud.message("Вы сели (%s). Отдых: силы и здоровье восстанавливаются быстрее. [E], прыжок или шаг — встать" % String(s.get("name", "место")), "info")
@@ -1469,6 +1493,7 @@ func _drive(dt: float, walk: bool, fx: float, fz: float) -> float:
 	var kind := String(d["kind"])
 	var v: Dictionary = Vehicles.VEH[kind]
 	crouching = false
+	_set_low(false)
 	var ctl := walk and not downed
 	var throttle := fz if ctl else 0.0
 	var steer_in := fx if ctl else 0.0
@@ -1838,7 +1863,11 @@ func tick(dt: float, active: bool, move_ok: bool = false) -> void:
 	if walk:
 		fz = Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 		fx = Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
-	crouching = ((walk and Input.is_action_pressed("crouch") and not swimming) or downed) and not seated()
+	crouching = ((walk and (Input.is_action_pressed("crouch") or force_crouch) and not swimming) or downed) and not seated()
+	# 0.35: пригнувшись — тело ниже; встать под низким сводом нельзя, пока над головой камень
+	if _low and not crouching and not seated() and not swimming and _head_blocked():
+		crouching = true
+	_set_low(crouching and not seated())
 	var moving := absf(fx) > 0.01 or absf(fz) > 0.01
 	if seated():
 		moving = false      # сидя не идём (встать — новое нажатие шага, см. _sit_tick)
@@ -2203,6 +2232,7 @@ var _fly_mask := 1
 func _fly_tick(dt: float, walk: bool, fx: float, fz: float) -> float:
 	swimming = false
 	crouching = false
+	_set_low(false)
 	var fwd := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
 	var up := 0.0

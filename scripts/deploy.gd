@@ -580,7 +580,7 @@ static func tick_furnace(game, d: Dictionary, dt: float) -> bool:
 			if d.get("kind", "") == "campfire" and not Crafting.COOK.has(s["id"]):
 				continue
 			var out: String = Crafting.SMELT[s["id"]]
-			if not _put(items, out, 1):
+			if not _put(items, out, int(Crafting.SMELT_N.get(s["id"], 1))):
 				continue
 			s["n"] = int(s["n"]) - 1
 			if int(s["n"]) <= 0:

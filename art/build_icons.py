@@ -66,6 +66,8 @@ ORDER = [
     "planks", "nails", "tanned_leather", "glue", "metal_sheet", "wire", "blade", "glass", "battery", "circuit",
     # 0.33: пещеры
     "crystal", "glow_mushroom", "cave_fish", "lens", "crystal_lamp", "map_cave", "map_grotto",
+    # 0.35: редкие находки в глубине пещер
+    "fossil", "metal_nugget", "ancient_idol",
 ]
 
 

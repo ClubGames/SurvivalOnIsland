@@ -72,6 +72,9 @@ const COLLECT := {
 	"pearl_clam": {"name": "Жемчужница", "item": "pearl", "amount": [1, 1], "respawn": 1500.0},
 	# 0.33: пещеры (Caves)
 	"glow_mushroom": {"name": "Светящиеся грибы", "item": "glow_mushroom", "amount": [2, 4], "respawn": 540.0},
+	# 0.35: редкие находки в дальних залах и тупиках
+	"fossil": {"name": "Окаменелость", "item": "fossil", "amount": [1, 1], "respawn": 2400.0},
+	"metal_nugget": {"name": "Самородок", "item": "metal_nugget", "amount": [1, 2], "respawn": 1800.0},
 }
 ## Находки, появившиеся в 0.18: в отпечатке мира старых сохранений их не было (uid_sig_legacy)
 const COLLECT_018 := ["banana", "cactus_fruit", "pine_nuts", "herbs", "resin", "driftwood", "resin_drip"]
@@ -88,6 +91,7 @@ var fish_schools: Array = []  # 0.31: стайки рыб над рифами (S
 var sea_life := 0             # 0.34: сколько мелочи на дне (Sea.scatter_life)
 var sea_life_chunks := 0
 var kelp_forests: Array = []  # Vector3(x, дно, z)
+var cave_rooms: Array = []    # 0.35: дальние залы и тупики пещер (как пещеры, но без своего входа: ход — из зала)
 var n_uid_019 := 0        # сколько объектов мира было в 0.19: объекты островков и сюжета идут после них
 
 func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
@@ -150,6 +154,8 @@ func _init(parent: Node3D, s: int, tgen: int = Terrain.GEN) -> void:
 	Caves.scatter(self)
 	# 0.34: живое дно — заросли, камни, ракушки, кораллы вдоль всех мелководий, ещё рифы и стайки рыб
 	Sea.scatter_life(self)
+	# 0.35: глубина пещер — вход, тайники, второй зал, алтарь и находки (после всех прежних объектов: их номера не сдвигаются)
+	Caves.scatter_deep(self)
 	for i in range(n_uid_019, interactables.size()):
 		interactables[i]["uid"] = i
 	n_uid = interactables.size()

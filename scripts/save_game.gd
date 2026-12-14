@@ -175,6 +175,8 @@ static func collect_world(g, for_net: bool) -> Dictionary:
 					if it.has("hack"):
 						objs[uid]["hs"] = int(it["hack_state"])
 						objs[uid]["ht"] = float(it["hack_t"])
+					if it.has("sealed"):
+						objs[uid]["sealed"] = bool(it["sealed"])
 				"mondoor":
 					if not it.has("exit_of"):
 						objs[uid] = {"open": bool(it["open"]), "timer": float(it["timer"])}
@@ -352,6 +354,8 @@ static func apply_world(g, d: Dictionary, use_nid: bool) -> void:
 					if it.has("hack") and o.has("hs"):
 						it["hack_state"] = int(o["hs"])
 						it["hack_t"] = float(o["ht"])
+					if it.has("sealed") and o.has("sealed") and not bool(o["sealed"]):
+						Caves.unseal(g, it, false)
 					if o.has("at") and it.get("loose", false):
 						var at: Array = o["at"]
 						g.world.place_loose(it, float(at[0]), float(at[1]), float(at[2]), String(o["model"]))

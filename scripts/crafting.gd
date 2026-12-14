@@ -174,8 +174,10 @@ static func tech_unlock(p, level: int, rid: String, wb: int) -> bool:
 
 ## Что получается в печи из чего
 ## Целая рыба не жарится (0.18): её сначала разделывают на филе. Смола перегоняется в скипидар
-const SMELT := {"metal_ore": "metal_frag", "sulfur_ore": "sulfur", "fish_meat": "fish", "cave_fish": "fish", "crystal": "glass", "raw_meat": "cooked_meat", "resin": "turpentine",
+const SMELT := {"metal_nugget": "metal_frag", "metal_ore": "metal_frag", "sulfur_ore": "sulfur", "fish_meat": "fish", "cave_fish": "fish", "crystal": "glass", "raw_meat": "cooked_meat", "resin": "turpentine",
 	"potato": "baked_potato", "corn": "grilled_corn", "sweet_corn": "grilled_corn", "pumpkin": "baked_pumpkin"}
+## 0.35: сколько выходит из одной единицы (по умолчанию 1)
+const SMELT_N := {"metal_nugget": 20}
 ## Что можно жарить на костре (руду костёр не плавит)
 const COOK := {"fish_meat": "fish", "cave_fish": "fish", "raw_meat": "cooked_meat", "potato": "baked_potato", "corn": "grilled_corn", "sweet_corn": "grilled_corn", "pumpkin": "baked_pumpkin"}
 

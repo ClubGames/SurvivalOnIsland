@@ -8,6 +8,10 @@ extends RefCounted
 ## В большой пещере — брошенный лагерь шахтёров (ящики, вагонетка, записки) и подземное озеро со слепой рыбой.
 ## Обитатели — стаи летучих мышей и пещерник (Animal «lurker»): нападают в темноте и боятся света.
 ## Всё ставится в самом конце сборки мира своим генератором: номера прежних объектов и отпечатки сохранений не меняются.
+## 0.35: у входа — деревянная рама шахтёров с вывеской, тачкой и фонарём; из залов расходятся боковые ходы с тупиками-тайниками,
+## в большой пещере за низким лазом (пройти — только пригнувшись) есть второй зал: лагерь пропавшей экспедиции и запечатанный алтарь
+## (три жаровни со знаками надо зажечь факелом в верном порядке). Озеро светится, хрусталя больше, капли падают со свода, капель отдаётся эхом.
+## Редкие находки — окаменелости и самородки. Всё, что можно взять или открыть, ставится ещё позже (Caves.scatter_deep), после живого дна.
 
 const BIG_N := 2
 const SMALL_N := 5
@@ -20,6 +24,8 @@ const TUN_MIN := [26.0, 13.0]   # штольня не короче (больша
 const TUN_MAX := [60.0, 34.0]   # и не длиннее
 const TUN_DESC := 0.17   # на сколько штольня уходит вниз на метр длины (если порода над залом позволяет — глубже)
 const DIRS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+const CRAWL_H := 1.45     # высота лаза во второй зал: стоя (1.8 м) не пройти, пригнувшись — можно
+const SYMS := ["солнце", "гора", "звезда"]   # знаки на жаровнях алтаря
 
 static var _mats := {}
 static var _meshes := {}
@@ -64,6 +70,36 @@ static func _mat(k: String) -> Material:
 			m = Tex.color_mat(Color(0.3, 0.27, 0.25), {"metallic": 0.5, "roughness": 0.55})
 		"paper":
 			m = Tex.color_mat(Color(0.92, 0.88, 0.76), {"roughness": 0.95, "emission": Color(0.1, 0.09, 0.07), "emission_energy": 0.5})
+		"glow_water":
+			var gm := StandardMaterial3D.new()
+			gm.albedo_color = Color(0.05, 0.3, 0.32, 0.82)
+			gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			gm.roughness = 0.03
+			gm.metallic = 0.3
+			gm.emission_enabled = true
+			gm.emission = Color(0.06, 0.55, 0.6)
+			gm.emission_energy_multiplier = 0.9
+			m = gm
+		"drop":
+			m = Tex.color_mat(Color(0.75, 0.9, 1.0, 0.7), {"roughness": 0.05, "emission": Color(0.3, 0.45, 0.5), "emission_energy": 0.6})
+		"altar":
+			m = Tex.mat("rock", Color(0.3, 0.29, 0.3), true, 0.5, {"roughness": 0.7})
+		"gold":
+			m = Tex.color_mat(Color(0.95, 0.72, 0.25), {"metallic": 0.8, "roughness": 0.3, "emission": Color(0.9, 0.6, 0.15), "emission_energy": 1.4})
+		"flame":
+			m = Tex.color_mat(Color(1.0, 0.6, 0.2), {"emission": Color(1.0, 0.5, 0.12), "emission_energy": 4.0})
+		"ember":
+			m = Tex.color_mat(Color(0.15, 0.12, 0.1), {"roughness": 1.0})
+		"nugget":
+			m = Tex.color_mat(Color(0.85, 0.72, 0.5), {"metallic": 0.8, "roughness": 0.28, "emission": Color(0.25, 0.18, 0.08), "emission_energy": 0.5})
+		"fossil":
+			m = Tex.mat("rock", Color(0.85, 0.79, 0.66), true, 1.2, {"roughness": 0.9})
+		"shellprint":
+			m = Tex.color_mat(Color(0.5, 0.41, 0.31), {"roughness": 0.85})
+		"sign":
+			m = Tex.mat("planks", Color(0.78, 0.64, 0.46), true, 0.7)
+		"lantern":
+			m = Tex.color_mat(Color(1.0, 0.82, 0.5), {"emission": Color(1.0, 0.7, 0.32), "emission_energy": 3.0})
 		_:
 			m = Tex.color_mat(Color.MAGENTA)
 	_mats[k] = m
@@ -112,7 +148,48 @@ static func part_at(c: Dictionary, x: float, z: float) -> int:
 		return 2 if l.x < float(c["xT"]) else 3
 	var qa := l.x / a
 	var qb := l.y / float(c["b"])
-	return 1 if qa * qa + qb * qb < 1.0 else 0
+	if qa * qa + qb * qb < 1.0:
+		return 1
+	return 4 if not room_at(c, x, z).is_empty() else 0
+
+## 0.35: боковой ход или комната за ним под точкой: {} — нет; иначе комната (её поле "in": 1 — ход, 2 — сама комната)
+static func room_at(c: Dictionary, x: float, z: float) -> Dictionary:
+	for rd in c.get("rooms", []):
+		var l := to_local(rd, x, z)
+		var qa := l.x / float(rd["a"])
+		var qb := l.y / float(rd["b"])
+		if qa * qa + qb * qb < 1.0:
+			rd["in"] = 2
+			return rd
+		var pd: Dictionary = rd["pd"]
+		var lp := to_local(pd, x, z)
+		if lp.x > float(pd["s0"]) - 1.0 and lp.x < float(pd["s1"]) + 0.6 and absf(lp.y) < float(pd["hw"]) + 0.4:
+			rd["in"] = 1
+			return rd
+	return {}
+
+## Пол бокового хода на расстоянии s от центра зала
+static func pass_floor(pd: Dictionary, s: float) -> float:
+	return lerpf(float(pd["f0"]), float(pd["f1"]), clampf((s - float(pd["s0"])) / maxf(0.01, float(pd["s1"]) - float(pd["s0"])), 0.0, 1.0))
+
+## Высота хода над полом на расстоянии s: у залов — как их проёмы, в лазе — CRAWL_H
+static func pass_height(pd: Dictionary, s: float) -> Vector2:
+	var s0: float = pd["s0"]
+	var s1: float = pd["s1"]
+	var t := clampf((s - s0) / maxf(0.01, s1 - s0), 0.0, 1.0)
+	var hs := lerpf(float(pd["hs0"]), float(pd["hs1"]), t)
+	var hc := lerpf(float(pd["hc0"]), float(pd["hc1"]), t)
+	if bool(pd["crawl"]):
+		var k := smoothstep(s0, s0 + 1.8, s) * (1.0 - smoothstep(s1 - 1.8, s1, s))
+		hc = lerpf(hc, CRAWL_H, k)
+		hs = lerpf(hs, CRAWL_H - 0.3, k)
+	return Vector2(hs, hc)
+
+static func _room_floor(rd: Dictionary, x: float, z: float) -> float:
+	if int(rd.get("in", 2)) == 2:
+		return _hall_floor(rd, to_local(rd, x, z))
+	var pd: Dictionary = rd["pd"]
+	return pass_floor(pd, to_local(pd, x, z).x)
 
 ## Пол штольни и спуска по локальной координате px (px > a)
 static func corr_floor(c: Dictionary, px: float) -> float:
@@ -147,6 +224,13 @@ static func floor_y(c: Dictionary, x: float, z: float) -> float:
 	var l := to_local(c, x, z)
 	if l.x > float(c["a"]) * 0.97 and absf(l.y) < float(c["W"]) * 0.5 + 0.5:
 		return corr_floor(c, l.x)
+	if c.has("rooms"):
+		var qa := l.x / float(c["a"])
+		var qb := l.y / float(c["b"])
+		if qa * qa + qb * qb > 0.9:
+			var rd := room_at(c, x, z)
+			if not rd.is_empty():
+				return _room_floor(rd, x, z)
 	return _hall_floor(c, l)
 
 ## Пещера, в границах которой (по плану) лежит точка: зал, штольня или спуск
@@ -166,13 +250,25 @@ static func inside_cave(c: Dictionary, p: Vector3) -> bool:
 	match part_at(c, p.x, p.z):
 		1:
 			if q2_of(c, p.x, p.z) > 0.9:
-				return false
+				return _in_room(c, p)
 			return p.y < ceiling(c, p.x, p.z) - 0.25 and p.y > float(c["fy"]) - 3.0
 		2:
 			var l := to_local(c, p.x, p.z)
 			var fl := corr_floor(c, l.x)
 			return absf(l.y) < float(c["hw"]) + 0.3 and p.y < fl + float(c["Hc"]) and p.y > fl - 1.5
+		4:
+			return _in_room(c, p)
 	return false
+
+static func _in_room(c: Dictionary, p: Vector3) -> bool:
+	var rd := room_at(c, p.x, p.z)
+	if rd.is_empty():
+		return false
+	var fl2 := _room_floor(rd, p.x, p.z)
+	if int(rd["in"]) == 2:
+		return p.y < fl2 + float(rd["H"]) and p.y > fl2 - 3.0
+	var pd: Dictionary = rd["pd"]
+	return p.y < fl2 + pass_height(pd, to_local(pd, p.x, p.z).x).y + 0.2 and p.y > fl2 - 1.5
 
 ## Пещера, под сводом которой стоит точка
 static func cave_in(w, p: Vector3) -> Dictionary:
@@ -189,6 +285,8 @@ static func darkness(w, p: Vector3) -> float:
 	var a: float = c["a"]
 	var l := to_local(c, p.x, p.z)
 	var k := 1.0 - smoothstep(a * 0.25, float(c["xT"]), l.x)
+	if part_at(c, p.x, p.z) == 4:
+		k = 1.0
 	return k * (1.0 if String(c["type"]) == "cave" else 0.88)
 
 ## Земля под точкой с учётом пещер: в спуске, штольне и зале (ниже поверхности) — их пол, иначе — рельеф
@@ -214,7 +312,27 @@ static func near_cave(w, x: float, z: float, margin: float) -> bool:
 		var l := to_local(c, x, z)
 		if l.x > float(c["a"]) - margin and l.x < float(c["xE"]) + margin and absf(l.y) < float(c["W"]) * 0.5 + margin:
 			return true
+		for rd in c.get("rooms", []):
+			if Vector2(x - float(rd["x"]), z - float(rd["z"])).length() < float(rd["a"]) + margin:
+				return true
 	return false
+
+## 0.35: высота свода над точкой пещеры (зал, штольня, ход, комната) или -INF
+static func roof_y(c: Dictionary, x: float, z: float) -> float:
+	match part_at(c, x, z):
+		1:
+			return ceiling(c, x, z)
+		2:
+			var l := to_local(c, x, z)
+			return corr_floor(c, l.x) + float(c["Hs"])
+		4:
+			var rd := room_at(c, x, z)
+			if int(rd["in"]) == 2:
+				return ceiling(rd, x, z)
+			var pd: Dictionary = rd["pd"]
+			var s := to_local(pd, x, z).x
+			return pass_floor(pd, s) + pass_height(pd, s).x
+	return -INF
 
 ## Подземное озеро под точкой (для удочки): {} — нет
 static func lake_at(w, x: float, z: float) -> Dictionary:
@@ -516,8 +634,11 @@ static func _vert(c: Dictionary, nz: FastNoiseLite, i: int, j: int) -> Vector3:
 	var th := TAU * float(ii) / float(na)
 	var ph := (PI / 2.0) * float(j) / float(ne)
 	var dir := Vector3(cos(ph) * cos(th), sin(ph), cos(ph) * sin(th))
-	var dcol := ii if ii < na / 2 else ii - na
-	var damp := maxf(clampf((absf(float(dcol)) - float(ew)) / 2.0, 0.0, 1.0), clampf(float(j - eh) / 2.0, 0.0, 1.0))
+	var damp := 1.0
+	for op in _opens(c):
+		var dc := posmod(ii - int(op[0]), na)
+		var dcol := dc if dc < na / 2 else dc - na
+		damp = minf(damp, maxf(clampf((absf(float(dcol)) - float(op[1])) / 2.0, 0.0, 1.0), clampf(float(j - int(op[2])) / 2.0, 0.0, 1.0)))
 	var n := 1.0 + (0.04 if j == 0 else 0.11) * nz.get_noise_3dv(dir * 3.0) * damp
 	var px := float(c["a"]) * cos(ph) * cos(th) * n
 	var pz := float(c["b"]) * cos(ph) * sin(th) * n
@@ -526,11 +647,20 @@ static func _vert(c: Dictionary, nz: FastNoiseLite, i: int, j: int) -> Vector3:
 	var wp := to_world(c, px, pz)
 	return Vector3(wp.x, y, wp.y)
 
+## Проёмы купола: [столбец середины, полуширина в столбцах, высота в рядах]; главный — к штольне (0.35: и к боковым ходам)
+static func _opens(c: Dictionary) -> Array:
+	if c.has("opens"):
+		return c["opens"]
+	return [[0, int(c["ew"]), int(c["eh"])]]
+
 static func _open(c: Dictionary, i: int, j: int) -> bool:
 	var na: int = c["na"]
-	var ii := posmod(i, na)
-	var d := ii if ii < na / 2 else ii - na
-	return j < int(c["eh"]) and d >= -int(c["ew"]) and d < int(c["ew"])
+	for op in _opens(c):
+		var dc := posmod(i - int(op[0]), na)
+		var d := dc if dc < na / 2 else dc - na
+		if j < int(op[2]) and d >= -int(op[1]) and d < int(op[1]):
+			return true
+	return false
 
 ## Меш и коллизия из списка треугольников
 static func _solid(node: Node3D, faces: PackedVector3Array, mat: Material, shadow: bool) -> void:
@@ -590,6 +720,8 @@ static func _build(w, c: Dictionary, r: RandomNumberGenerator) -> void:
 	(c["used"] as Array).append(Vector3(-a * 0.55, 0.0, 2.5))
 	if big and int(c["idx"]) == 0:
 		_pick_lake(c, r)
+	# 0.35: боковые ходы — свой генератор, чтобы прежнее содержимое пещер не сдвинулось
+	_plan_rooms(w, c)
 	# --- купол зала: внутренняя оболочка с проёмом в сторону штольни ---
 	var vin := PackedVector3Array()
 	for j in ne + 1:
@@ -614,6 +746,7 @@ static func _build(w, c: Dictionary, r: RandomNumberGenerator) -> void:
 	_solid(node, faces, _mat("shell"), true)
 	_tunnel(w, c, node)
 	_floor(w, c, node)
+	_build_rooms(w, c, node)
 	_hide_grass(w, c)
 	_lower_collect(w, c)
 	# точки для содержимого: внутренние вершины свода (на них висят сталактиты, сидят мыши)
@@ -627,6 +760,7 @@ static func _build(w, c: Dictionary, r: RandomNumberGenerator) -> void:
 				roof_pts.append(v)
 			elif j <= 2 and not _open(c, i, j) and l.x < a * 0.7:
 				wall_pts.append(v)
+	c["wall_pts"] = wall_pts
 	_spikes(w, c, r, roof_pts, node)
 	var mb := Monuments.new(w, {"type": "cave_" + String(c["type"]), "x": c["x"], "z": c["z"], "rot": -float(c["rot"]),
 		"baseY": floor_y(c, float(c["x"]), float(c["z"])), "r": a, "name": c["name"]})
@@ -678,6 +812,294 @@ static func _build(w, c: Dictionary, r: RandomNumberGenerator) -> void:
 	c["tunnel"] = Vector3(tun.x, corr_floor(c, (a + float(c["xT"])) * 0.5), tun.y)
 	c["lurk_cd"] = 0.0
 	c["r"] = a
+	for rd in c["rooms"]:
+		c["R"] = maxf(float(c["R"]), Vector2(float(rd["x"]) - float(c["x"]), float(rd["z"]) - float(c["z"])).length() + float(rd["a"]) + 2.0)
+
+# ---------------- 0.35: боковые ходы, тупики и второй зал ----------------
+## Где из зала уходят ходы: столбцы купола (по бокам и в глубине), для каждого — комната за ходом
+static func _plan_rooms(w, c: Dictionary) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = int(w.seed_v) * 131 + int(c["idx"]) * 17 + 5
+	var big := String(c["type"]) == "cave"
+	var na: int = c["na"]
+	var opens: Array = [[0, int(c["ew"]), int(c["eh"])]]
+	var rooms: Array = []
+	var want: Array = ["niche"]
+	if big:
+		want = ["deep", "niche"] if int(c["idx"]) == 0 else ["niche", "niche"]
+	var cols: Array = [na / 4, 3 * na / 4, na / 2, 3 * na / 8, 5 * na / 8]
+	for k in range(cols.size() - 1, 0, -1):
+		var jx := r.randi() % (k + 1)
+		var tmp = cols[k]
+		cols[k] = cols[jx]
+		cols[jx] = tmp
+	if want[0] == "deep":
+		cols.erase(na / 2)
+		cols.push_front(na / 2)   # второй зал — в глубине, за дальней стеной
+	for kind in want:
+		for ic in cols:
+			var taken := false
+			for op in opens:
+				var dc := posmod(int(ic) - int(op[0]), na)
+				if mini(dc, na - dc) < 5:
+					taken = true
+			if taken:
+				continue
+			var rd := _try_room(w, c, r, int(ic), String(kind), rooms)
+			if not rd.is_empty():
+				opens.append([int(ic), 1, int(c["eh"])])
+				rooms.append(rd)
+				break
+	c["opens"] = opens
+	c["rooms"] = rooms
+	# у проёмов на полу зала ничего не ставим
+	for rd in rooms:
+		var pd: Dictionary = rd["pd"]
+		var u := Vector2(cos(float(pd["phi"])), sin(float(pd["phi"])))
+		var lp := u * (float(pd["sh"]) - 2.2)
+		(c["used"] as Array).append(Vector3(lp.x, lp.y, 2.4))
+
+## Комната за ходом из столбца ic: тупик-тайник (niche) или второй зал за лазом (deep). {} — не помещается
+static func _try_room(w, c: Dictionary, r: RandomNumberGenerator, ic: int, kind: String, rooms: Array) -> Dictionary:
+	var big := String(c["type"]) == "cave"
+	var a: float = c["a"]
+	var b: float = c["b"]
+	var fy: float = c["fy"]
+	var na: int = c["na"]
+	var eh: int = c["eh"]
+	var th := TAU * float(ic) / float(na)
+	var rim := Vector2(a * cos(th), b * sin(th))
+	var sh := rim.length()
+	var phi := atan2(rim.y, rim.x)
+	var lk = c.get("lk")
+	if lk is Vector3 and rim.distance_to(Vector2(lk.x, lk.y)) < lk.z + 3.0:
+		return {}
+	var deep := kind == "deep"
+	var aR := 3.2
+	var bR := 2.7
+	var H := 2.9
+	var Lp := r.randf_range(4.0, 7.0)
+	var hw := 1.2
+	if deep:
+		aR = 10.5
+		bR = 7.5
+		H = 6.5
+		Lp = r.randf_range(7.5, 9.0)
+		hw = 1.25
+	elif big:
+		aR = r.randf_range(3.8, 4.6)
+		bR = r.randf_range(3.0, 3.6)
+		H = r.randf_range(3.1, 3.6)
+		Lp = r.randf_range(6.0, 11.0)
+		hw = 1.4
+	var pd := {"x": c["x"], "z": c["z"], "rot": float(c["rot"]) + phi, "phi": phi, "sh": sh, "s0": sh + 0.5, "s1": sh + Lp - 0.5, "hw": hw, "crawl": deep}
+	var cen := to_world(pd, sh + Lp + aR, 0.0)
+	var thw := asin(clampf((hw + 0.15) / bR, 0.1, 0.9))
+	var naR := maxi(12, roundi(TAU / thw / 2.0) * 2)
+	var rd := {"type": "cave" if deep else "grotto", "kind": kind, "a": aR, "b": bR, "H": H, "pd": pd, "ic": ic, "idx": c["idx"],
+		"x": cen.x, "z": cen.y, "rot": float(pd["rot"]) + PI, "na": naR, "ne": eh + (3 if deep else 1), "ew": 1, "eh": eh, "used": [], "W": -10.0}
+	if deep:
+		# светящийся пруд во втором зале: чаша в полу сбоку
+		var side := 1.0 if r.randf() < 0.5 else -1.0
+		rd["lk"] = Vector3(aR * 0.12, side * bR * 0.42, 2.5)
+		rd["pool_side"] = side
+		(rd["used"] as Array).append(Vector3(aR * 0.12, side * bR * 0.42, 3.3))
+	# не задеть свою штольню, соседние комнаты, другие пещеры и подвалы монументов
+	if w._mon_gap(cen.x, cen.y) < aR + 12.0:
+		return {}
+	for o in rooms:
+		if Vector2(float(o["x"]) - cen.x, float(o["z"]) - cen.y).length() < aR + float(o["a"]) + 4.0:
+			return {}
+	var pts: Array = []
+	for gi in 7:
+		for gj in 7:
+			var qx := lerpf(-1.15, 1.15, gi / 6.0)
+			var qz := lerpf(-1.15, 1.15, gj / 6.0)
+			if qx * qx + qz * qz <= 1.33:
+				pts.append(to_world(rd, qx * aR, qz * bR))
+	for k in 6:
+		pts.append(to_world(pd, lerpf(sh, sh + Lp, k / 5.0), 0.0))
+	for q in pts:
+		var lq := to_local(c, q.x, q.y)
+		if lq.x > a * 0.55 and absf(lq.y) < float(c["W"]) * 0.5 + 4.0:
+			return {}
+		for o in w.caves:
+			if is_same(o, c):
+				continue
+			if Vector2(q.x - float(o["x"]), q.y - float(o["z"])).length() < float(o["a"]) + 6.0:
+				return {}
+			var lo := to_local(o, q.x, q.y)
+			if lo.x > float(o["a"]) - 6.0 and lo.x < float(o["xE"]) + 6.0 and absf(lo.y) < float(o["W"]) * 0.5 + 6.0:
+				return {}
+			for orr in o.get("rooms", []):
+				if Vector2(q.x - float(orr["x"]), q.y - float(orr["z"])).length() < float(orr["a"]) + 6.0:
+					return {}
+	# пол комнаты: чуть ниже или выше зала, но под толщей породы
+	var fmax := INF
+	for gi in 9:
+		for gj in 9:
+			var px := lerpf(-1.08, 1.08, gi / 8.0)
+			var pz := lerpf(-1.08, 1.08, gj / 8.0)
+			var q2 := sqrt(px * px + pz * pz)
+			if q2 > 1.08:
+				continue
+			var wp := to_world(rd, px * aR, pz * bR)
+			fmax = minf(fmax, float(w.h(wp.x, wp.y)) - ROOF - _dome_rel(rd, minf(q2, 1.0)))
+	var fyR := minf(fy + r.randf_range(-0.9, 0.4), fmax)
+	if fyR < 1.6 or fy - fyR > TUN_SLOPE * Lp * 0.75:
+		return {}
+	rd["fy"] = fyR
+	var dph_h := (PI / 2.0) / float(c["ne"])
+	var yeh_h := (float(c["H"]) + SINK) * sin(float(eh) * dph_h) - SINK
+	var dph_r := (PI / 2.0) / float(rd["ne"])
+	var yeh_r := (H + SINK) * sin(float(eh) * dph_r) - SINK
+	if yeh_r < 2.3:
+		return {}
+	pd["f0"] = fy - 0.03
+	pd["f1"] = fyR - 0.03
+	pd["hs0"] = minf(yeh_h * 0.8, 3.2)
+	pd["hc0"] = minf(yeh_h + 0.3, 3.8)
+	pd["hs1"] = minf(yeh_r * 0.8, 3.0)
+	pd["hc1"] = minf(yeh_r + 0.3, 3.6)
+	# над ходом — порода
+	for k in 8:
+		var s := lerpf(float(pd["s0"]), float(pd["s1"]), k / 7.0)
+		for pz2 in [-hw - 0.5, 0.0, hw + 0.5]:
+			var wp2 := to_world(pd, s, pz2)
+			if float(w.h(wp2.x, wp2.y)) < pass_floor(pd, s) + pass_height(pd, s).y + 1.4:
+				return {}
+	return rd
+
+## Обход края проёма (ew столбцов в каждую сторону, eh рядов): левая сторона вверх, верх, правая вниз, низ обратно
+static func _loop(ew: int, eh: int) -> Array:
+	var loop: Array = []
+	for j in range(0, eh + 1):
+		loop.append(Vector2i(-ew, j))
+	for i in range(-ew + 1, ew + 1):
+		loop.append(Vector2i(i, eh))
+	for j in range(eh - 1, -1, -1):
+		loop.append(Vector2i(ew, j))
+	for i in range(ew - 1, -ew, -1):
+		loop.append(Vector2i(i, 0))
+	return loop
+
+## Купола комнат, ходы к ним (труба от края проёма зала до края проёма комнаты) и полы
+static func _build_rooms(w, c: Dictionary, node: Node3D) -> void:
+	var na: int = c["na"]
+	var vin: PackedVector3Array = c["vin"]
+	var seed_k := float(int(c["idx"]) * 23 + 11)
+	for rd in c["rooms"]:
+		var naR: int = rd["na"]
+		var neR: int = rd["ne"]
+		var eh: int = rd["eh"]
+		var fyR: float = rd["fy"]
+		var base := PackedFloat32Array()
+		for i in naR:
+			base.append(fyR - SINK)
+		rd["base"] = base
+		rd["top"] = fyR + float(rd["H"])
+		var nz := FastNoiseLite.new()
+		nz.seed = int(c["idx"]) * 7 + int(rd["ic"])
+		nz.frequency = 0.8
+		var vr := PackedVector3Array()
+		for j in neR + 1:
+			for i in naR:
+				vr.append(_vert(rd, nz, i, j))
+		rd["vin"] = vr
+		var faces := PackedVector3Array()
+		for j in neR:
+			for i in naR:
+				if _open(rd, i, j):
+					continue
+				var a0: Vector3 = vr[j * naR + posmod(i, naR)]
+				var a1: Vector3 = vr[j * naR + posmod(i + 1, naR)]
+				var a2: Vector3 = vr[(j + 1) * naR + posmod(i + 1, naR)]
+				var a3: Vector3 = vr[(j + 1) * naR + posmod(i, naR)]
+				faces.append(a0)
+				faces.append(a2)
+				faces.append(a1)
+				faces.append(a0)
+				faces.append(a3)
+				faces.append(a2)
+		# ход: края проёмов зала и комнаты (смотрят друг на друга — лево и право меняются местами) и кольца между ними
+		var pd: Dictionary = rd["pd"]
+		var ic: int = rd["ic"]
+		var hw: float = pd["hw"]
+		var crawl: bool = pd["crawl"]
+		var loop := _loop(1, eh)
+		var P := loop.size()
+		var e0 := PackedVector3Array()
+		var e1 := PackedVector3Array()
+		for e in loop:
+			e0.append(vin[e.y * na + posmod(ic + e.x, na)])
+			e1.append(vr[e.y * naR + posmod(-e.x, naR)])
+		var s0: float = pd["s0"]
+		var s1: float = pd["s1"]
+		var nseg := maxi(3, ceili((s1 - s0) / 1.3))
+		var rings: Array = [e0]
+		var ss: Array = []
+		for k in nseg + 1:
+			var s := lerpf(s0, s1, float(k) / float(nseg))
+			ss.append(s)
+			var hh := pass_height(pd, s)
+			var prof_c := {"ew": 1, "eh": eh, "hw": hw, "Hs": hh.x, "Hc": hh.y}
+			var fl := pass_floor(pd, s)
+			var taper := clampf((s - s0) / 1.5, 0.0, 1.0) * clampf((s1 - s) / 1.5, 0.0, 1.0)
+			if crawl:
+				taper *= 1.0 - smoothstep(s0 + 0.5, s0 + 1.8, s) * (1.0 - smoothstep(s1 - 1.8, s1 - 0.5, s))
+			var ring := PackedVector3Array()
+			for e in loop:
+				var pr := _prof(prof_c, e.x, e.y)
+				if e.y >= 1 and taper > 0.0:
+					var hn := sin(s * 1.37 + float(e.x) * 2.1 + float(e.y) * 1.3 + seed_k) * 0.6 + sin(s * 0.53 - float(e.y) * 0.7 + seed_k * 0.3) * 0.4
+					var outw := Vector2(float(e.x) if e.y < eh else 0.0, 1.0 if e.y >= eh else 0.0)
+					pr += outw * hn * 0.3 * taper
+				var q := to_world(pd, s, pr.x)
+				ring.append(Vector3(q.x, fl + pr.y, q.y))
+			rings.append(ring)
+		rings.append(e1)
+		for k in rings.size() - 1:
+			var r0: PackedVector3Array = rings[k]
+			var r1: PackedVector3Array = rings[k + 1]
+			for q in P:
+				var q1 := (q + 1) % P
+				_quad(faces, r0[q], r0[q1], r1[q1], r1[q])
+		_solid(node, faces, _mat("shell"), true)
+		# пол хода: от зала до комнаты (по часовой стрелке, если смотреть сверху)
+		var flo := PackedVector3Array()
+		var fxs: Array = [float(pd["sh"]) - 1.5]
+		fxs.append_array(ss)
+		fxs.append(s1 + 1.5)
+		var prev_l := Vector3.ZERO
+		var prev_r := Vector3.ZERO
+		for k in fxs.size():
+			var s2: float = fxs[k]
+			var fl2 := pass_floor(pd, s2)
+			var ql := to_world(pd, s2, -hw - 0.05)
+			var qr := to_world(pd, s2, hw + 0.05)
+			var pl := Vector3(ql.x, fl2, ql.y)
+			var pr2 := Vector3(qr.x, fl2, qr.y)
+			if k > 0:
+				_quad(flo, prev_l, pl, pr2, prev_r)
+			prev_l = pl
+			prev_r = pr2
+		_solid(node, flo, _mat("floor"), false)
+		_floor(w, rd, node)
+		# сталактиты и точки у стен (для друз хрусталя)
+		var roof_r: Array = []
+		var wall_r: Array = []
+		for j in range(1, neR):
+			for i in naR:
+				var v: Vector3 = vr[j * naR + i]
+				var lv := to_local(rd, v.x, v.z)
+				if j >= neR / 2:
+					roof_r.append(v)
+				elif j <= 2 and not _open(rd, i, j) and lv.x < float(rd["a"]) * 0.6:
+					wall_r.append(v)
+		rd["wall_pts"] = wall_r
+		var rr := RandomNumberGenerator.new()
+		rr.seed = int(c["idx"]) * 101 + int(rd["ic"])
+		_spikes(w, rd, rr, roof_r, node)
 
 ## Место для озера в глубине большого зала: Vector3(px, pz, радиус чаши) в c["lk"]
 static func _pick_lake(c: Dictionary, r: RandomNumberGenerator) -> void:
@@ -1137,9 +1559,20 @@ static func _lake(w, c: Dictionary, r: RandomNumberGenerator, node: Node3D) -> v
 	node.add_child(lake_n)
 	var water := MeshInstance3D.new()
 	water.mesh = Models.cyl(R + 1.0, R + 1.0, 0.02, 40)
-	water.material_override = _mat("water")
+	water.material_override = _mat("glow_water")   # 0.35: вода светится (в ней — светящиеся водоросли)
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lake_n.add_child(water)
+	var glow := OmniLight3D.new()
+	glow.position = Vector3(0, 0.8, 0)
+	glow.light_color = Color(0.3, 0.95, 0.9)
+	glow.light_energy = 1.5
+	glow.omni_range = R + 5.0
+	glow.omni_attenuation = 1.3
+	glow.shadow_enabled = false
+	glow.distance_fade_enabled = true
+	glow.distance_fade_begin = 50.0
+	glow.distance_fade_length = 15.0
+	lake_n.add_child(glow)
 	# камни по берегу
 	var parts: Array = []
 	var rock := Models.deformed(Models.sphere(1.0, 9, 6), 0.3, int(c["idx"]) * 13 + 5, Vector3(1.0, 0.55, 0.8))
@@ -1295,6 +1728,516 @@ static func _supports(w, c: Dictionary, mb) -> void:
 		mb.box(0.26, 0.26, half * 2.0 + 0.5, 0, hh, 0, tim, {"sink": 0.0, "collide": false})
 		mb.pop()
 
+# ---------------- 0.35: вход, тупики, второй зал, алтарь, находки (после всех прежних объектов мира) ----------------
+static func scatter_deep(w) -> void:
+	var t0 := Time.get_ticks_msec()
+	var r := RandomNumberGenerator.new()
+	r.seed = int(w.seed_v) * 31 + 977
+	for c in w.caves:
+		var big := String(c["type"]) == "cave"
+		var mb := Monuments.new(w, {"type": "cave_deep", "x": c["x"], "z": c["z"], "rot": -float(c["rot"]),
+			"baseY": floor_y(c, float(c["x"]), float(c["z"])), "r": float(c["a"]), "name": c["name"]})
+		var node: Node3D = c["node"]
+		_entrance(w, c, mb, r)
+		# ещё хрусталь в главном зале и редкая находка у стены
+		var wpts: Array = c.get("wall_pts", [])
+		for k in (2 if big else 1):
+			if wpts.is_empty():
+				break
+			var wp: Vector3 = wpts[r.randi() % wpts.size()]
+			(c["lights"] as Array).append(_crystal_cluster(w, c, r, wp, node, r.randf() < 0.5))
+		if big or r.randf() < 0.5:
+			var fp := _spot(c, r, 0.6, 0.85, 0.8, 0.5)
+			if fp != Vector2.INF:
+				var fw := to_world(c, fp.x, fp.y)
+				_rare(w, c, "fossil" if r.randf() < 0.5 else "metal_nugget", fw.x, fw.y, r.randf() * TAU)
+		for rd in c.get("rooms", []):
+			_frame_in(w, c, rd, mb)
+			if String(rd["kind"]) == "deep":
+				_deep_hall(w, c, rd, mb, r)
+			else:
+				_niche(w, c, rd, mb, r)
+		mb.finish()
+	print("  пещеры, глубина: %d мс" % (Time.get_ticks_msec() - t0))
+
+## Точка комнаты (её локальные px, pz) — в координатах зала (так их понимает строитель пещеры)
+static func _rl(c: Dictionary, rd: Dictionary, px: float, pz: float) -> Vector2:
+	var wp := to_world(rd, px, pz)
+	return to_local(c, wp.x, wp.y)
+
+## Деревянная рама шахтёров у входа: две стойки, перекладина, вывеска, фонарь; рядом брошенная тачка
+static func _entrance(w, c: Dictionary, mb, r: RandomNumberGenerator) -> void:
+	var big := String(c["type"]) == "cave"
+	var W: float = c["W"]
+	var xE: float = c["xE"]
+	var by: float = mb.mon["baseY"]
+	var tim := _mat("timber")
+	var px := xE - 0.7
+	var half := W * 0.5 - 0.35
+	var hh := 3.7 if big else 3.1
+	var fl := corr_floor(c, px)
+	var top := fl + hh - by
+	c["frame"] = Vector3(to_world(c, px, 0).x, fl + hh, to_world(c, px, 0).y)
+	for sd in [-1.0, 1.0]:
+		var lz: float = sd * half
+		var wq := to_world(c, px, lz)
+		var gy: float = maxf(corr_floor(c, px), float(w.h(wq.x, wq.y)) - 0.1)
+		var y0: float = minf(gy, fl) - 0.4 - by
+		mb.box(0.3, top - y0 + 0.15, 0.3, px, y0, lz, tim, {"sink": 0.0})
+		# подкос к перекладине
+		mb.box(0.14, 1.2, 0.14, px, top - 0.95, lz - sd * 0.42, tim, {"sink": 0.0, "collide": false, "rx": sd * 0.75})
+	mb.box(0.34, 0.34, half * 2.0 + 0.9, px, top, 0.0, tim, {"sink": 0.0, "collide": false})
+	# доски над перекладиной (навес) — видно издали
+	mb.box(0.9, 0.08, half * 2.0 + 1.3, px + 0.25, top + 0.34, 0.0, _mat("sign"), {"sink": 0.0, "collide": false})
+	# вывеска на двух цепях-верёвках
+	var sign_w := 2.6 if big else 1.9
+	var sy := top - 0.75
+	mb.box(0.08, 0.55, sign_w, px + 0.22, sy, 0.0, _mat("sign"), {"sink": 0.0, "collide": false})
+	for sd2 in [-1.0, 1.0]:
+		mb.box(0.03, 0.22, 0.03, px + 0.22, sy + 0.55, sd2 * sign_w * 0.4, _mat("rail"), {"sink": 0.0, "collide": false})
+	var txt := "ПЕЩЕРА" if big else "ГРОТ"
+	if big and int(c["idx"]) == 0:
+		txt = "БОЛЬШАЯ ПЕЩЕРА"
+	var lb := Label3D.new()
+	lb.text = txt + "\nбез огня не входить"
+	lb.font_size = 64
+	lb.pixel_size = 0.0042 if big else 0.0034
+	lb.outline_size = 0
+	lb.modulate = Color(0.16, 0.1, 0.06)
+	lb.shaded = true
+	lb.double_sided = false
+	lb.visibility_range_end = 110.0
+	lb.transform = mb.xf * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(px + 0.27, sy + 0.28, 0.0))
+	mb.root.add_child(lb)
+	# фонарь на крюке у стойки: стекло светится всегда, ночью — ещё и свет
+	var lz2 := half - 0.55
+	mb.box(0.04, 0.35, 0.04, px + 0.3, top - 0.35, lz2, _mat("rail"), {"sink": 0.0, "collide": false})
+	mb.box(0.2, 0.06, 0.2, px + 0.3, top - 0.42, lz2, _mat("rail"), {"sink": 0.0, "collide": false})
+	mb.box(0.15, 0.24, 0.15, px + 0.3, top - 0.66, lz2, _mat("lantern"), {"sink": 0.0, "collide": false})
+	mb.box(0.2, 0.05, 0.2, px + 0.3, top - 0.71, lz2, _mat("rail"), {"sink": 0.0, "collide": false})
+	mb.lamp(px + 0.5, top - 0.6, lz2, 9.0, Color(1.0, 0.72, 0.4))
+	# брошенная тачка у входа (снаружи, на земле, чуть набок)
+	var sd3 := 1.0 if r.randf() < 0.5 else -1.0
+	var bp := Vector2(xE + 1.6, sd3 * (W * 0.5 + 1.1))
+	var bw := to_world(c, bp.x, bp.y)
+	mb.push(Vector3(bp.x, float(w.h(bw.x, bw.y)) - by, bp.y), r.randf_range(-0.6, 0.6) + (0.0 if sd3 > 0 else PI), 0.12)
+	var rust := Monuments.tinted("rust", Color(0.8, 0.62, 0.5), {"metallic": 0.35, "roughness": 0.7})
+	mb.box(0.9, 0.08, 0.62, 0, 0.42, 0, rust, {"sink": 0.0, "collide": false})
+	for sd4 in [-1.0, 1.0]:
+		mb.box(0.95, 0.3, 0.05, 0, 0.48, sd4 * 0.31, rust, {"sink": 0.0, "collide": false, "rz": 0.12})
+		mb.box(1.1, 0.05, 0.05, -0.75, 0.42, sd4 * 0.24, tim, {"sink": 0.0, "collide": false, "rz": 0.25})
+		mb.box(0.05, 0.42, 0.05, -0.35, 0.0, sd4 * 0.24, tim, {"sink": 0.0, "collide": false})
+	mb.box(0.05, 0.3, 0.62, 0.45, 0.45, 0, rust, {"sink": 0.0, "collide": false, "rz": -0.4})
+	mb.box(0.05, 0.3, 0.62, -0.45, 0.45, 0, rust, {"sink": 0.0, "collide": false, "rz": 0.4})
+	mb.cyl(0.2, 0.2, 0.07, 0, 0, 0, _mat("rail"), {"collide": false, "rx": PI / 2.0, "center": Vector3(0.55, 0.2, 0)})
+	var ore_m := Tex.mat("rock", Color(0.6, 0.55, 0.5), true, 0.6)
+	for k in 3:
+		mb.box(0.26, 0.18, 0.24, -0.2 + k * 0.18, 0.5, (k % 2) * 0.16 - 0.08, ore_m, {"collide": false, "sink": 0.0, "ry": k * 0.9, "rx": 0.2})
+	mb.collider_box(Vector3(1.2, 0.7, 0.7), Vector3(0, 0.35, 0))
+	mb.pop()
+	# пара ящиков и кирка у рамы
+	var cp := Vector2(xE + 0.9, -sd3 * (W * 0.5 + 0.9))
+	var cw := to_world(c, cp.x, cp.y)
+	mb.push(Vector3(cp.x, float(w.h(cw.x, cw.y)) - by - 0.05, cp.y), r.randf() * TAU)
+	mb.crate_deco(0, 0, 0, 0)
+	mb.box(0.05, 1.0, 0.05, 0.55, 0.0, 0.2, tim, {"sink": 0.0, "collide": false, "rz": 0.3})
+	mb.box(0.55, 0.06, 0.07, 0.68, 0.95, 0.2, Tex.color_mat(Color(0.3, 0.3, 0.32), {"metallic": 0.5}), {"sink": 0.0, "collide": false, "rz": 0.3})
+	mb.pop()
+
+## Крепь в начале бокового хода: две стойки и перекладина
+static func _frame_in(w, c: Dictionary, rd: Dictionary, mb) -> void:
+	var pd: Dictionary = rd["pd"]
+	var s := float(pd["s0"]) + 0.6
+	var hw: float = pd["hw"]
+	var hs: float = pass_height(pd, s).x
+	var by: float = mb.mon["baseY"]
+	var fl := pass_floor(pd, s)
+	var tim := _mat("timber")
+	var yb := float(pd["phi"])
+	var beam := minf(hs - 0.1, 2.6)
+	if bool(pd["crawl"]):
+		beam = minf(beam, CRAWL_H + 0.6)
+	for sd in [-1.0, 1.0]:
+		var q := to_world(pd, s, sd * (hw - 0.22))
+		var lq := to_local(c, q.x, q.y)
+		mb.box(0.2, beam + 0.3, 0.2, lq.x, fl - 0.3 - by, lq.y, tim, {"sink": 0.0, "collide": false, "ry": -yb})
+	var qm := to_world(pd, s, 0.0)
+	var lm := to_local(c, qm.x, qm.y)
+	mb.push(Vector3(lm.x, fl + beam - by, lm.y), -yb)
+	mb.box(0.22, 0.22, hw * 2.0, 0, 0, 0, tim, {"sink": 0.0, "collide": false})
+	mb.pop()
+
+## Тупик с тайником: ящик, друза, гриб, редкая находка, кирка у стены
+static func _niche(w, c: Dictionary, rd: Dictionary, mb, r: RandomNumberGenerator) -> void:
+	var big := String(c["type"]) == "cave"
+	var aR: float = rd["a"]
+	var bR: float = rd["b"]
+	var node: Node3D = c["node"]
+	if big or r.randf() < 0.75:
+		var cl := _rl(c, rd, -aR * 0.45, r.randf_range(-0.3, 0.3) * bR)
+		_mb_crate(w, c, mb, cl, r.randf() * TAU, "barrel" if r.randf() < 0.35 else "wood", "deep_cache", "Тайник в тупике")
+	var wpts: Array = rd.get("wall_pts", [])
+	if not wpts.is_empty():
+		(c["lights"] as Array).append(_crystal_cluster(w, rd, r, wpts[r.randi() % wpts.size()], node, r.randf() < 0.5))
+	for k in (2 if big else 1):
+		var fp := _spot(rd, r, 0.2, 0.7, 0.6, 0.4)
+		if fp != Vector2.INF:
+			var fw := to_world(rd, fp.x, fp.y)
+			var fk := "fossil" if ((k == 0) if big else (r.randf() < 0.5)) else "metal_nugget"
+			_rare(w, c, fk, fw.x, fw.y, r.randf() * TAU)
+	for k in 2:
+		var mp := _spot(rd, r, 0.4, 0.8, 0.5, 0.6)
+		if mp != Vector2.INF:
+			var mw := to_world(rd, mp.x, mp.y)
+			_mushroom(w, c, mw.x, mw.y, r.randf() * TAU)
+	# старая кирка и кости у стены — кто-то здесь уже бывал
+	var kp := _rl(c, rd, -aR * 0.15, bR * 0.62 * (1.0 if r.randf() < 0.5 else -1.0))
+	_mb_push(w, c, mb, kp, r.randf() * TAU, 0.0)
+	mb.box(0.05, 0.95, 0.05, 0, 0.0, 0, _mat("timber"), {"sink": 0.0, "collide": false, "rz": 0.35})
+	mb.box(0.55, 0.06, 0.07, 0.17, 0.88, 0, Tex.color_mat(Color(0.3, 0.3, 0.32), {"metallic": 0.5}), {"sink": 0.0, "collide": false, "rz": 0.35})
+	var bone := Tex.color_mat(Color(0.86, 0.82, 0.72), {"roughness": 0.8})
+	for k in 3:
+		mb.box(0.36, 0.04, 0.04, 0.4 + k * 0.1, 0.02, -0.3 + k * 0.17, bone, {"sink": 0.0, "collide": false, "ry": k * 1.1})
+	mb.pop()
+
+const EXP_NOTES := [
+	["Дневник геолога", "Экспедиция Геологического общества, день 9.\n\nЛаз за дальней стеной большой пещеры нашли случайно: пролезть можно только согнувшись. За ним — второй зал, светлее первого: светится вода, светится хрусталь.\n\nВ глубине зала стоит алтарь чёрного камня под тяжёлой крышкой. Перед ним — три жаровни, на каждой знак: солнце, гора и звезда. На крышке выбито:\n\n«%s»\n\nЗажигать по одной, от живого огня. Если ошибёшься — гаснут все.\n\nДень 11. Проводник ушёл. Масло кончается. Дальше без меня."],
+	["Опись экспедиции", "Окаменелые раковины — 14 шт. (ящик 2).\nСамородки — 6 шт., чистые, в печи дают сразу много металла.\nЛинзы, образцы хрусталя.\n\nСундук с образцами оставляем здесь: тащить через лаз некому. Вернёмся с людьми."],
+]
+const ORDER_WORDS := [["солнце", "солнцем"], ["гора", "горой"], ["звезда", "звездой"]]
+
+## Второй зал за лазом: лагерь пропавшей экспедиции, светящийся пруд, хрусталь, руда, находки, алтарь с тремя жаровнями
+static func _deep_hall(w, c: Dictionary, rd: Dictionary, mb, r: RandomNumberGenerator) -> void:
+	var aR: float = rd["a"]
+	var bR: float = rd["b"]
+	var node: Node3D = c["node"]
+	var by: float = mb.mon["baseY"]
+	var side: float = rd.get("pool_side", 1.0)
+	# светящийся пруд
+	var lk: Vector3 = rd["lk"]
+	var pw := to_world(rd, lk.x, lk.y)
+	var lvl := float(rd["fy"]) - 0.08
+	var water := MeshInstance3D.new()
+	water.mesh = Models.cyl(lk.z - 0.1, lk.z - 0.1, 0.02, 32)
+	water.material_override = _mat("glow_water")
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	water.position = Vector3(pw.x, lvl, pw.y)
+	node.add_child(water)
+	var pl := OmniLight3D.new()
+	pl.position = Vector3(pw.x, lvl + 0.7, pw.y)
+	pl.light_color = Color(0.3, 0.95, 0.9)
+	pl.light_energy = 1.4
+	pl.omni_range = 7.5
+	pl.omni_attenuation = 1.3
+	pl.shadow_enabled = false
+	pl.distance_fade_enabled = true
+	pl.distance_fade_begin = 45.0
+	pl.distance_fade_length = 15.0
+	node.add_child(pl)
+	(c["lights"] as Array).append(pl)
+	rd["pool"] = {"x": pw.x, "z": pw.y, "y": lvl, "r": lk.z - 0.4}
+	# хрусталь по стенам
+	var wpts: Array = rd.get("wall_pts", [])
+	for k in 5:
+		if wpts.is_empty():
+			break
+		(c["lights"] as Array).append(_crystal_cluster(w, rd, r, wpts[r.randi() % wpts.size()], node, k % 2 == 0))
+	# алтарь в глубине (локально у комнаты: -x — дальняя стена)
+	var ax := -aR * 0.6
+	var al := _rl(c, rd, ax, 0.0)
+	var aw := to_world(rd, ax, 0.0)
+	var ay := floor_y(c, aw.x, aw.y)
+	var face := -(float(rd["rot"]) - float(c["rot"]))   # поворот вокруг вертикали: лицом (+x строителя) к выходу комнаты
+	(rd["used"] as Array).append(Vector3(ax, 0.0, 2.2))
+	var stone := _mat("altar")
+	var gold := _mat("gold")
+	mb.push(Vector3(al.x, ay - by - 0.1, al.y), face)
+	mb.box(1.5, 0.3, 1.9, 0, 0, 0, stone, {"sink": 0.0})
+	mb.box(1.1, 0.75, 1.5, 0, 0.3, 0, stone, {"sink": 0.0})
+	mb.box(1.3, 0.12, 1.7, 0, 1.05, 0, stone, {"sink": 0.0, "collide": false})
+	for k in 3:
+		mb.box(0.04, 0.05, 0.3, 0.56, 0.5 + k * 0.14, 0, gold, {"sink": 0.0, "collide": false})
+	mb.pop()
+	# идол на алтаре и крышка над ним (сдвигается, когда жаровни зажгут верно)
+	var top := Vector3(aw.x, ay - 0.1 + 1.17, aw.y)
+	var idol := MeshInstance3D.new()
+	idol.mesh = _idol_mesh()
+	idol.position = top
+	idol.rotation.y = PI / 2.0 - float(rd["rot"])
+	node.add_child(idol)
+	var lid := MeshInstance3D.new()
+	var lid_box := BoxMesh.new()
+	lid_box.size = Vector3(0.95, 0.78, 0.95)
+	lid.mesh = lid_box
+	lid.material_override = stone
+	lid.position = top + Vector3(0, 0.39, 0)
+	lid.rotation.y = -float(rd["rot"])
+	node.add_child(lid)
+	var lid_body := StaticBody3D.new()
+	lid_body.collision_layer = 1
+	lid_body.collision_mask = 0
+	var lcs := CollisionShape3D.new()
+	var lsh := BoxShape3D.new()
+	lsh.size = lid_box.size
+	lcs.shape = lsh
+	lid_body.add_child(lcs)
+	lid.add_child(lid_body)
+	var gem := MeshInstance3D.new()
+	gem.mesh = Models.cyl(0.12, 0.12, 0.03, 12)
+	gem.material_override = gold
+	gem.position = Vector3(0, 0.4, 0)
+	lid.add_child(gem)
+	var alt := {"type": "container", "kind": "altar", "name": "Древний алтарь", "node": idol, "pos": top + Vector3(0, 0.3, 0),
+		"items": Inv.from_dict(Items.roll_loot("altar"), 12), "respawn": 0.0, "timer": 0.0, "empty": false, "cs": null, "model": "altar",
+		"sealed": true, "ci": int(c["idx"]), "cave": true}
+	w.interactables.append(alt)
+	# жаровни: три знака, порядок — от мира
+	var order: Array = [0, 1, 2]
+	for k in range(2, 0, -1):
+		var jx := r.randi() % (k + 1)
+		var tmp = order[k]
+		order[k] = order[jx]
+		order[jx] = tmp
+	var syms: Array = [0, 1, 2]
+	for k in range(2, 0, -1):
+		var jy := r.randi() % (k + 1)
+		var tmp2 = syms[k]
+		syms[k] = syms[jy]
+		syms[jy] = tmp2
+	var braz: Array = []
+	for k in 3:
+		var ang := (float(k) - 1.0) * 0.85
+		var bp := Vector2(ax + cos(ang) * 3.3, sin(ang) * 3.3)
+		(rd["used"] as Array).append(Vector3(bp.x, bp.y, 1.0))
+		braz.append(_brazier(w, c, rd, mb, bp, int(syms[k])))
+	var phrase := "Первым — огонь под %s, вторым — под %s, последним — под %s. Тогда камень отдаст хранимое." % [
+		ORDER_WORDS[int(order[0])][1], ORDER_WORDS[int(order[1])][1], ORDER_WORDS[int(order[2])][1]]
+	c["puzzle"] = {"order": order, "seq": [], "braz": braz, "alt": alt, "lid": lid, "lid0": lid.position, "phrase": phrase, "solved": false}
+	# лагерь экспедиции у стены напротив пруда
+	var cpx := aR * 0.05
+	var cpz := -side * bR * 0.5
+	var cl := _rl(c, rd, cpx, cpz)
+	(rd["used"] as Array).append(Vector3(cpx, cpz, 2.6))
+	var cw := to_world(rd, cpx, cpz)
+	mb.push(Vector3(cl.x, floor_y(c, cw.x, cw.y) - by - 0.04, cl.y), face)
+	var canvas := Tex.mat("canvas", Color(0.55, 0.5, 0.38), true, 0.6)
+	mb.box(0.8, 0.07, 1.9, 0.0, 0.0, -0.4, canvas, {"sink": 0.0, "collide": false})   # спальник
+	mb.box(0.5, 0.14, 0.32, 0.0, 0.03, -1.2, Tex.mat("cloth", Color(0.5, 0.42, 0.3), true, 0.6), {"sink": 0.0, "collide": false})
+	mb.crate_deco(1.2, 0.6, 0.0, 0.3)
+	mb.box(0.03, 0.03, 0.9, 1.1, 0.71, 0.6, _mat("rail"), {"sink": 0.0, "collide": false, "ry": 0.5})   # геологический молоток
+	mb.cyl(0.06, 0.07, 0.2, 1.3, 0.7, 0.4, Tex.color_mat(Color(0.25, 0.22, 0.2), {"metallic": 0.5}), {"collide": false, "sink": 0.0})   # погасшая лампа
+	mb.pop()
+	_note(w, c, mb, cl, 0.09, String(EXP_NOTES[0][0]), String(EXP_NOTES[0][1]) % phrase)
+	var chest_l := _rl(c, rd, cpx - 1.6, cpz + side * 0.2)
+	_mb_crate(w, c, mb, chest_l, face + 0.3, "chest", "expedition", "Сундук экспедиции")
+	_note(w, c, mb, _rl(c, rd, cpx - 1.5, cpz + side * 1.1), 0.03, String(EXP_NOTES[1][0]), String(EXP_NOTES[1][1]))
+	var dim := OmniLight3D.new()
+	dim.position = Vector3(cw.x, floor_y(c, cw.x, cw.y) + 1.2, cw.y)
+	dim.light_color = Color(1.0, 0.7, 0.4)
+	dim.light_energy = 0.5
+	dim.omni_range = 4.5
+	dim.shadow_enabled = false
+	node.add_child(dim)
+	(c["lights"] as Array).append(dim)
+	# руда, грибы, находки
+	for o in ["crystal", "crystal", "metal"]:
+		var op := _spot(rd, r, 0.35, 0.75, 2.0, 0.5)
+		if op == Vector2.INF:
+			continue
+		var ow := to_world(rd, op.x, op.y)
+		_ore(w, c, o, ow.x, ow.y, r.randf_range(0.9, 1.1), r)
+	for k in 6:
+		var mp := _spot(rd, r, 0.5, 0.88, 0.6, 0.8)
+		if mp != Vector2.INF:
+			var mw := to_world(rd, mp.x, mp.y)
+			_mushroom(w, c, mw.x, mw.y, r.randf() * TAU)
+	for k in 4:
+		var fp := _spot(rd, r, 0.3, 0.85, 0.7, 0.6)
+		if fp != Vector2.INF:
+			var fw := to_world(rd, fp.x, fp.y)
+			_rare(w, c, "fossil" if k % 2 == 0 else "metal_nugget", fw.x, fw.y, r.randf() * TAU)
+
+## Жаровня со знаком: каменная тумба, чаша, знак из золотых полос; пламя и свет — когда зажгут
+static func _brazier(w, c: Dictionary, rd: Dictionary, mb, bp: Vector2, sym: int) -> Dictionary:
+	var by: float = mb.mon["baseY"]
+	var bw := to_world(rd, bp.x, bp.y)
+	var bl := to_local(c, bw.x, bw.y)
+	var gy := floor_y(c, bw.x, bw.y)
+	# лицом к середине комнаты
+	var to_mid := Vector2(-bp.x, -bp.y).angle()
+	var face := -(float(rd["rot"]) - float(c["rot"])) - to_mid
+	var stone := _mat("altar")
+	var gold := _mat("gold")
+	mb.push(Vector3(bl.x, gy - by - 0.05, bl.y), face)
+	mb.cyl(0.26, 0.32, 0.85, 0, 0, 0, stone, {"seg": 8})
+	mb.cyl(0.42, 0.24, 0.22, 0, 0.85, 0, stone, {"seg": 10, "collide": false})
+	mb.cyl(0.34, 0.34, 0.03, 0, 1.06, 0, _mat("ember"), {"seg": 10, "collide": false})
+	# знак на стороне, что смотрит в зал (+x)
+	var sx := 0.3
+	var sy := 0.5
+	match sym:
+		0:   # солнце: круг и лучи
+			mb.cyl(0.07, 0.07, 0.03, 0, 0, 0, gold, {"collide": false, "rz": PI / 2.0, "center": Vector3(sx + 0.02, sy, 0)})
+			for k in 8:
+				var ak := TAU * float(k) / 8.0
+				mb.box(0.02, 0.05, 0.02, sx + 0.02, sy + sin(ak) * 0.12 - 0.025, cos(ak) * 0.12, gold, {"sink": 0.0, "collide": false, "rx": PI / 2.0 - ak})
+		1:   # гора: треугольник
+			mb.box(0.02, 0.24, 0.03, sx + 0.02, sy - 0.11, -0.065, gold, {"sink": 0.0, "collide": false, "rx": 0.5})
+			mb.box(0.02, 0.24, 0.03, sx + 0.02, sy - 0.11, 0.065, gold, {"sink": 0.0, "collide": false, "rx": -0.5})
+			mb.box(0.02, 0.03, 0.26, sx + 0.02, sy - 0.12, 0, gold, {"sink": 0.0, "collide": false})
+		_:   # звезда: три перекрещённые черты
+			for k in 3:
+				mb.box(0.02, 0.26, 0.03, sx + 0.02, sy - 0.13, 0, gold, {"sink": 0.0, "collide": false, "rx": float(k) * PI / 3.0})
+	mb.pop()
+	var fl := MeshInstance3D.new()
+	var fm := Models.merge([[Models.cyl(0.0, 0.18, 0.5, 8), Transform3D(Basis.IDENTITY, Vector3(0, 0.25, 0)), _mat("flame")],
+		[Models.cyl(0.0, 0.1, 0.35, 6), Transform3D(Basis.IDENTITY, Vector3(0.08, 0.2, 0.05)), _mat("flame")]])
+	fl.mesh = fm
+	fl.position = Vector3(bw.x, gy - 0.05 + 1.08, bw.y)
+	fl.visible = false
+	fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(c["node"] as Node3D).add_child(fl)
+	var lt := OmniLight3D.new()
+	lt.position = Vector3(0, 0.6, 0)
+	lt.light_color = Color(1.0, 0.6, 0.25)
+	lt.light_energy = 1.6
+	lt.omni_range = 7.0
+	lt.shadow_enabled = false
+	fl.add_child(lt)
+	var it := {"type": "cave_brazier", "name": "Жаровня (%s)" % SYMS[sym], "sym": sym, "lit": false, "flame": fl,
+		"pos": Vector3(bw.x, gy + 1.0, bw.y), "node": null, "ci": int(c["idx"]), "cave": true}
+	w.interactables.append(it)
+	return it
+
+## Идол на алтаре: сидящая фигура чёрного камня с золотыми глазами
+static func _idol_mesh() -> Mesh:
+	if _meshes.has("idol"):
+		return _meshes["idol"]
+	var ib := Tex.color_mat(Color(0.12, 0.11, 0.11), {"roughness": 0.45, "metallic": 0.15})
+	var g := _mat("gold")
+	var parts: Array = [
+		[Models.cyl(0.17, 0.2, 0.1, 12), Transform3D(Basis.IDENTITY, Vector3(0, 0.05, 0)), ib],
+		[Models.sphere(0.16, 12, 8), Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 1.2, 0.85)), Vector3(0, 0.25, 0)), ib],
+		[Models.sphere(0.14, 12, 8), Transform3D(Basis.IDENTITY, Vector3(0, 0.52, 0)), ib],
+		[Models.sphere(0.03, 8, 6), Transform3D(Basis.IDENTITY, Vector3(-0.05, 0.55, 0.12)), g],
+		[Models.sphere(0.03, 8, 6), Transform3D(Basis.IDENTITY, Vector3(0.05, 0.55, 0.12)), g],
+		[Models.box(Vector3(0.2, 0.015, 0.015)), Transform3D(Basis.IDENTITY, Vector3(0, 0.3, 0.135)), g],
+		[Models.box(Vector3(0.16, 0.015, 0.015)), Transform3D(Basis.IDENTITY, Vector3(0, 0.2, 0.13)), g],
+	]
+	var m := Models.merge(parts)
+	_meshes["idol"] = m
+	return m
+
+## Подбираемая редкая находка на полу: окаменелость или самородок
+static func _rare(w, c: Dictionary, kind: String, x: float, z: float, rot: float) -> void:
+	var cc: Dictionary = World.COLLECT[kind]
+	var mi := MeshInstance3D.new()
+	mi.mesh = _find_mesh(kind)
+	mi.position = Vector3(x, floor_y(c, x, z) + 0.01, z)
+	mi.rotation.y = rot
+	mi.visibility_range_end = 70.0
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	w.root.add_child(mi)
+	w.interactables.append({"type": "collect", "kind": kind, "item": cc["item"], "name": cc["name"], "amount": cc["amount"], "respawn": cc["respawn"],
+		"node": mi, "pos": mi.position + Vector3(0, 0.15, 0), "has": true, "timer": 0.0, "cave": true})
+
+static func _find_mesh(kind: String) -> Mesh:
+	if _meshes.has("find_" + kind):
+		return _meshes["find_" + kind]
+	var parts: Array = []
+	if kind == "fossil":
+		var slab := Models.deformed(Models.sphere(1.0, 10, 6), 0.18, 41, Vector3(0.34, 0.08, 0.26))
+		parts.append([slab, Transform3D(Basis.IDENTITY, Vector3(0, 0.04, 0)), _mat("fossil")])
+		for i in 12:
+			var fa := float(i) * 0.7
+			var fr := 0.015 + float(i) * 0.011
+			parts.append([Models.sphere(0.014 + float(i) * 0.0024, 6, 4), Transform3D(Basis.IDENTITY.scaled(Vector3(1, 0.5, 1)), Vector3(cos(fa) * fr, 0.115, sin(fa) * fr)), _mat("shellprint")])
+	else:
+		var rock := Models.deformed(Models.sphere(1.0, 9, 6), 0.3, 43, Vector3(0.3, 0.17, 0.26))
+		parts.append([rock, Transform3D(Basis.IDENTITY, Vector3(0, 0.06, 0)), _mat("shell")])
+		for i in 5:
+			var na2 := float(i) * 1.3
+			parts.append([Models.deformed(Models.sphere(1.0, 8, 5), 0.35, 44 + i, Vector3(0.07, 0.05, 0.06)), Transform3D(Basis.IDENTITY, Vector3(cos(na2) * 0.12, 0.15 + float(i % 2) * 0.03, sin(na2) * 0.1)), _mat("nugget")])
+	var m := Models.merge(parts)
+	_meshes["find_" + kind] = m
+	return m
+
+## Подсказка у жаровни
+static func brazier_prompt(g, it: Dictionary) -> String:
+	var sym := String(SYMS[int(it["sym"])])
+	if bool(it["lit"]):
+		return "Жаровня со знаком «%s» горит" % sym
+	if String(g.player.weapon) != "torch":
+		return "Жаровня со знаком «%s» — зажечь можно только факелом в руках" % sym
+	return "[E] Зажечь жаровню со знаком «%s»" % sym
+
+static func _puzzle_of(w, it: Dictionary) -> Dictionary:
+	for c in w.caves:
+		if int(c["idx"]) == int(it.get("ci", -1)):
+			return c.get("puzzle", {})
+	return {}
+
+static func _set_lit(it: Dictionary, on: bool) -> void:
+	it["lit"] = on
+	var fl = it.get("flame")
+	if fl != null and is_instance_valid(fl):
+		(fl as Node3D).visible = on
+
+## Зажечь жаровню: по порядку из дневника — алтарь открывается, ошибка — гаснут все
+static func use_brazier(g, it: Dictionary) -> void:
+	var pz := _puzzle_of(g.world, it)
+	if pz.is_empty() or bool(it["lit"]):
+		return
+	if String(g.player.weapon) != "torch":
+		g.hud.message("Нужен живой огонь: возьми в руки факел.", "info")
+		return
+	_set_lit(it, true)
+	g.sfx.play("torch_on", 0.8)
+	if bool(pz["solved"]):
+		return
+	var seq: Array = pz["seq"]
+	seq.append(int(it["sym"]))
+	var order: Array = pz["order"]
+	for k in seq.size():
+		if int(seq[k]) != int(order[k]):
+			for b in pz["braz"]:
+				_set_lit(b, false)
+			seq.clear()
+			g.sfx.play("burn", 0.7)
+			g.hud.message("Пламя вспыхнуло и погасло во всех жаровнях — порядок не тот.", "bad")
+			return
+	if seq.size() == order.size():
+		unseal(g, pz["alt"], true)
+	else:
+		g.hud.message("Огонь в жаровне со знаком «%s» разгорелся ровно." % String(SYMS[int(it["sym"])]), "info")
+
+## Алтарь открыт: крышка отъезжает, все жаровни горят (fx — со звуком и сообщением; при загрузке — тихо)
+static func unseal(g, alt: Dictionary, fx: bool) -> void:
+	alt["sealed"] = false
+	var pz := _puzzle_of(g.world, alt)
+	if pz.is_empty():
+		return
+	pz["solved"] = true
+	for b in pz["braz"]:
+		_set_lit(b, true)
+	var lid = pz.get("lid")
+	if lid != null and is_instance_valid(lid):
+		var ln := lid as Node3D
+		var p0: Vector3 = pz["lid0"]
+		var th := ln.rotation.y
+		var off := Vector3(sin(th), 0.0, cos(th)) * 1.25 + Vector3(0.0, -0.45, 0.0)
+		if fx and ln.is_inside_tree():
+			var tw := ln.create_tween()
+			tw.tween_property(ln, "position", p0 + off, 2.2).set_trans(Tween.TRANS_SINE)
+			tw.parallel().tween_property(ln, "rotation:x", 0.35, 2.2)
+		else:
+			ln.position = p0 + off
+			ln.rotation.x = 0.35
+	if fx:
+		g.sfx.play("groan", 0.9)
+		g.sfx.play("bell", 0.5)
+		g.hud.message("Каменная крышка алтаря со скрежетом сдвинулась — внутри что-то блестит!", "good")
+
 # ---------------- жизнь пещер (у каждого игрока своя: мыши, рыбы, капель) ----------------
 static func tick(g, dt: float) -> void:
 	var w = g.world
@@ -1316,12 +2259,73 @@ static func tick(g, dt: float) -> void:
 				fn.position = Vector3(cos(ph) * rad, float(f["y"]) + sin(ph * 2.3) * 0.04, sin(ph) * rad)
 				fn.rotation.y = -ph + (0.0 if float(f["sp"]) > 0.0 else PI)
 		_bats(g, c, dt, near, here)
-	# капель и эхо внутри
+	# капель и эхо внутри (0.35: каждая капля отзывается эхом — в больших залах дольше; капли видно)
 	if not here.is_empty():
 		g.cave_drip_t = float(g.cave_drip_t) - dt
 		if float(g.cave_drip_t) <= 0.0:
-			g.cave_drip_t = randf_range(2.5, 7.0)
-			g.sfx.play("drip", randf_range(0.25, 0.5))
+			g.cave_drip_t = randf_range(2.0, 6.0)
+			var vol := randf_range(0.25, 0.5)
+			g.sfx.play("drip", vol)
+			var big := String(here["type"]) == "cave" or part_at(here, pp.x, pp.z) == 4
+			var nrep := 3 if big else 2
+			for k in nrep:
+				_echo.append([0.28 * float(k + 1) * (1.4 if big else 1.0), vol * pow(0.5, float(k + 1))])
+	var k2 := _echo.size() - 1
+	while k2 >= 0:
+		var ec: Array = _echo[k2]
+		ec[0] = float(ec[0]) - dt
+		if float(ec[0]) <= 0.0:
+			g.sfx.play("drip", float(ec[1]))
+			_echo.remove_at(k2)
+		k2 -= 1
+	for c in w.caves:
+		_drops(c, dt, pp, is_same(c, here))
+
+static var _echo: Array = []
+
+## Капли со свода рядом с игроком: падают и разбиваются о пол
+static func _drops(c: Dictionary, dt: float, pp: Vector3, active: bool) -> void:
+	var dr: Array = c.get("drops", [])
+	if dr.is_empty():
+		if not active:
+			return
+		var node: Node3D = c["node"]
+		var mesh := Models.sphere(0.012, 6, 4)
+		for k in 10:
+			var mi := MeshInstance3D.new()
+			mi.mesh = mesh
+			mi.scale = Vector3(1.0, 2.6, 1.0)
+			mi.material_override = _mat("drop")
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visible = false
+			node.add_child(mi)
+			dr.append({"n": mi, "v": 0.0, "fl": 0.0, "wait": randf() * 2.0})
+		c["drops"] = dr
+	for d in dr:
+		var mi: MeshInstance3D = d["n"]
+		if not active:
+			mi.visible = false
+			continue
+		if not mi.visible:
+			d["wait"] = float(d["wait"]) - dt
+			if float(d["wait"]) > 0.0:
+				continue
+			var x := pp.x + randf_range(-6.0, 6.0)
+			var z := pp.z + randf_range(-6.0, 6.0)
+			var ry := roof_y(c, x, z)
+			if ry == -INF:
+				d["wait"] = 0.3
+				continue
+			mi.position = Vector3(x, ry - 0.15, z)
+			d["v"] = 0.0
+			d["fl"] = floor_y(c, x, z)
+			mi.visible = true
+			continue
+		d["v"] = float(d["v"]) + 9.8 * dt
+		mi.position.y -= float(d["v"]) * dt
+		if mi.position.y <= float(d["fl"]) + 0.02:
+			mi.visible = false
+			d["wait"] = randf_range(0.3, 2.5)
 
 static func _bat_mesh() -> Array:
 	if _meshes.has("bat_body"):

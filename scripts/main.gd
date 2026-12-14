@@ -1916,6 +1916,8 @@ func prompt_for(it) -> String:
 				if cut_tool_k() <= 0.0:
 					return "%s — нечем разделать (нужен булыжник, топор, мачете или меч)" % it["name"]
 				return "[E] Разделать: %s" % String(it["name"]).to_lower()
+			if bool(it.get("sealed", false)):
+				return "%s запечатан: тяжёлую крышку не сдвинуть. Перед ним — три жаровни со знаками" % it["name"]
 			if it.has("hack") and int(it["hack_state"]) < 2 and not it["empty"]:
 				if int(it["hack_state"]) == 1:
 					return "%s — идёт взлом, ещё %d с" % [it["name"], ceili(float(it["hack_t"]))]
@@ -1931,6 +1933,8 @@ func prompt_for(it) -> String:
 			return story.prompt(it)
 		"cave_note":
 			return "[E] Прочитать: %s" % String(it["name"]).to_lower()
+		"cave_brazier":
+			return Caves.brazier_prompt(self, it)
 		"seat":
 			return "[E] Сесть: %s" % String(it["name"])
 		"plant":
@@ -2048,6 +2052,8 @@ func interact_with(it) -> void:
 			story.use(it)
 		"cave_note":
 			hud.show_note(String(it["title"]), String(it["text"]))
+		"cave_brazier":
+			Caves.use_brazier(self, it)
 		"seat":
 			player.sit_on(it)
 		"container":
@@ -2059,6 +2065,9 @@ func interact_with(it) -> void:
 					_open_busy_check(it)
 					return
 				butcher_body(it)
+			if bool(it.get("sealed", false)):
+				hud.message("Крышка алтаря не поддаётся. Может, дело в жаровнях перед ним?", "info")
+				return
 			if it.has("hack") and int(it["hack_state"]) < 2 and not it["empty"]:
 				_mon_use(it)
 				return
@@ -7614,6 +7623,243 @@ func _test_v320() -> bool:
 		_log("V32 ОШИБКА: " + str(e))
 	return false
 
+## 0.35: глубина пещер. Ошибки дописываются в errs; false — если что-то не так
+func _test_v35(errs: Array) -> bool:
+	var n0 := errs.size()
+	# предметы и переплавка
+	if String(Crafting.SMELT.get("metal_nugget", "")) != "metal_frag" or int(Crafting.SMELT_N.get("metal_nugget", 1)) < 10:
+		errs.append("самородок не переплавляется в много металла")
+	# рамы у входов
+	var n_rooms := 0
+	var n_niche := 0
+	var deep_c := {}
+	var deep_r := {}
+	for c in world.caves:
+		if not c.has("frame"):
+			errs.append("%s: нет рамы у входа" % c["name"])
+		else:
+			var fr: Vector3 = c["frame"]
+			var half: float = float(c["W"]) * 0.5 - 0.35
+			var pq := Caves.to_world(c, float(c["xE"]) - 0.7, half)
+			var hit := _ray(Vector3(pq.x, fr.y + 3.0, pq.y), Vector3(pq.x, fr.y - 6.0, pq.y), 1)
+			if hit.is_empty() or float(hit["position"].y) < fr.y - 0.6:
+				errs.append("%s: стойки рамы у входа нет (луч: %s, верх рамы %.1f)" % [c["name"], str(hit.get("position", "—")), fr.y])
+		for rd in c.get("rooms", []):
+			n_rooms += 1
+			if String(rd["kind"]) == "deep":
+				deep_c = c
+				deep_r = rd
+			else:
+				n_niche += 1
+			# пол, темнота, свод: изнутри комнаты и хода лучи наружу не уходят
+			var rc := Vector3(float(rd["x"]), 0.0, float(rd["z"]))
+			var rfl := Caves.floor_y(c, rc.x, rc.z)
+			rc.y = rfl
+			if absf(rfl - float(rd["fy"])) > 0.6:
+				errs.append("%s: пол комнаты %.2f, а должен быть %.2f" % [c["name"], rfl, float(rd["fy"])])
+			if Caves.cave_in(world, rc + Vector3(0, 1.0, 0)).is_empty() or Caves.darkness(world, rc + Vector3(0, 1.5, 0)) < 0.8:
+				errs.append("%s: в комнате не темно или не «в пещере» (темнота %.2f)" % [c["name"], Caves.darkness(world, rc + Vector3(0, 1.5, 0))])
+			var pd: Dictionary = rd["pd"]
+			var sm := (float(pd["s0"]) + float(pd["s1"])) * 0.5
+			var pm := Caves.to_world(pd, sm, 0.0)
+			var pfl := Caves.pass_floor(pd, sm)
+			var leaks := 0
+			var first := ""
+			for o in [rc + Vector3(0, 1.3, 0), Vector3(pm.x, pfl + 0.9, pm.y)]:
+				for el in [10.0, 40.0, 70.0, 88.0]:
+					for az in 12:
+						var ang := TAU * float(az) / 12.0
+						var dv := Vector3(cos(ang) * cos(deg_to_rad(el)), sin(deg_to_rad(el)), sin(ang) * cos(deg_to_rad(el)))
+						var rh := _ray(o, o + dv * 90.0, 1)
+						var bad := rh.is_empty()
+						if not bad:
+							var hp: Vector3 = rh["position"]
+							bad = hp.y > world.h(hp.x, hp.z) - 0.25 and not Caves.in_hole(world, hp.x, hp.z)
+						if bad:
+							leaks += 1
+							if first == "":
+								first = "из %s по (%.2f, %.2f, %.2f) → %s" % [str(o), dv.x, dv.y, dv.z, str(rh.get("position", "небо"))]
+			# пол хода и комнаты — под ногами (луч вниз упирается в пол)
+			var dn := _ray(Vector3(pm.x, pfl + 1.0, pm.y), Vector3(pm.x, pfl - 2.0, pm.y), 1)
+			var dn2 := _ray(rc + Vector3(0, 1.0, 0), rc - Vector3(0, 2.0, 0), 1)
+			var up := _ray(Vector3(pm.x, pfl + 0.3, pm.y), Vector3(pm.x, pfl + 6.0, pm.y), 1)
+			var clear := float(up["position"].y) - pfl if not up.is_empty() else 99.0
+			_log("V35: %s — %s: ход %.1f м (пол %.1f → %.1f), в свету %.2f м, комната %.1f×%.1f, лучей наружу %d%s" % [c["name"], "второй зал" if String(rd["kind"]) == "deep" else "тупик",
+				float(pd["s1"]) - float(pd["s0"]) + 1.0, float(pd["f0"]), float(pd["f1"]), clear, float(rd["a"]) * 2.0, float(rd["b"]) * 2.0, leaks, (" — " + first) if first != "" else ""])
+			if leaks > 0:
+				errs.append("%s: дыры в боковом ходе или комнате — %d лучей (%s)" % [c["name"], leaks, first])
+			if dn.is_empty() or absf(float(dn["position"].y) - pfl) > 0.3 or dn2.is_empty() or absf(float(dn2["position"].y) - rfl) > 0.4:
+				errs.append("%s: под ходом или комнатой нет пола (%s, %s)" % [c["name"], str(dn.get("position", "—")), str(dn2.get("position", "—"))])
+			if String(rd["kind"]) == "deep":
+				if clear > 1.75 or clear < 1.25:
+					errs.append("лаз во второй зал: в свету %.2f м (нужно 1.25…1.75 — стоя не пройти, пригнувшись можно)" % clear)
+			elif clear < 2.0:
+				errs.append("%s: тупик слишком низкий: %.2f м" % [c["name"], clear])
+	_log("V35: боковых ходов %d (тупиков %d), второй зал: %s" % [n_rooms, n_niche, "есть" if not deep_r.is_empty() else "нет"])
+	if n_niche < 3:
+		errs.append("тупиков с тайниками мало: %d" % n_niche)
+	if deep_r.is_empty():
+		errs.append("в большой пещере нет второго зала")
+	# находки и содержимое
+	var v35_cnt := {"fossil": 0, "metal_nugget": 0, "expedition": 0, "deep_cache": 0, "cave_brazier": 0, "altar": 0}
+	for it in world.interactables:
+		var k := String(it.get("kind", ""))
+		if String(it["type"]) == "cave_brazier":
+			v35_cnt["cave_brazier"] += 1
+		elif v35_cnt.has(k):
+			v35_cnt[k] += 1
+	_log("V35: находки и тайники %s" % str(v35_cnt))
+	if int(v35_cnt["fossil"]) < 4 or int(v35_cnt["metal_nugget"]) < 4 or int(v35_cnt["deep_cache"]) < 2 or int(v35_cnt["expedition"]) < 1 or int(v35_cnt["cave_brazier"]) != 3 or int(v35_cnt["altar"]) != 1:
+		errs.append("мало находок и тайников: %s" % str(v35_cnt))
+	# озеро светится
+	for c in world.caves:
+		var lk: Dictionary = c.get("lake", {})
+		if not lk.is_empty():
+			var glow := false
+			for ch in (lk["node"] as Node3D).get_children():
+				if ch is OmniLight3D:
+					glow = true
+			if not glow:
+				errs.append("подземное озеро не светится")
+	if deep_r.is_empty():
+		return errs.size() == n0
+	# пешком: стоя в лаз не пролезть, пригнувшись — да
+	var pd2: Dictionary = deep_r["pd"]
+	var st := Caves.to_world(pd2, float(pd2["sh"]) - 2.0, 0.0)
+	var goal := Caves.to_world(deep_r, float(deep_r["a"]) * 0.35, 0.0)
+	var s_stand: float = await _v35_walk(deep_c, pd2, st, goal, false, 6.0)
+	var s_crouch: float = await _v35_walk(deep_c, pd2, st, goal, true, 16.0)
+	for i in 30:
+		player.tick(1.0 / 60.0, true)
+	var in_room := Vector2(player.position.x - float(deep_r["x"]), player.position.z - float(deep_r["z"])).length() < float(deep_r["a"])
+	_log("V35: лаз — стоя дошёл до %.1f м (лаз %.1f…%.1f), пригнувшись — до %.1f м, во втором зале %s, встал %s" % [s_stand, float(pd2["s0"]), float(pd2["s1"]), s_crouch, in_room, not player.crouching])
+	if s_stand > (float(pd2["s0"]) + float(pd2["s1"])) * 0.5:
+		errs.append("в лаз пролезть стоя: дошёл до %.1f м" % s_stand)
+	if not in_room:
+		errs.append("пригнувшись во второй зал не пролезть: застрял на %.1f м (%s)" % [s_crouch, str(player.position)])
+	# алтарь: неверный порядок гасит жаровни, верный — открывает
+	var pz: Dictionary = deep_c.get("puzzle", {})
+	if pz.is_empty():
+		errs.append("у алтаря нет загадки")
+		return false
+	var keep_w: String = player.weapon
+	player.weapon = "torch"
+	var order: Array = pz["order"]
+	var braz: Array = pz["braz"]
+	var by_sym := {}
+	for b in braz:
+		by_sym[int(b["sym"])] = b
+	if not Caves.brazier_prompt(self, by_sym[int(order[0])]).begins_with("[E]"):
+		errs.append("у жаровни нет подсказки «зажечь»")
+	Caves.use_brazier(self, by_sym[int(order[1])])
+	var lit_wrong := 0
+	for b in braz:
+		if bool(b["lit"]):
+			lit_wrong += 1
+	var alt: Dictionary = pz["alt"]
+	var sealed_after_wrong := bool(alt["sealed"])
+	for k2 in 3:
+		Caves.use_brazier(self, by_sym[int(order[k2])])
+	player.weapon = keep_w
+	var idol := Inv.count(alt["items"], "ancient_idol")
+	_log("V35: алтарь — порядок %s; после ошибки горит %d, запечатан %s; после верного — запечатан %s, идолов внутри %d" % [str(order), lit_wrong, sealed_after_wrong, bool(alt["sealed"]), idol])
+	if lit_wrong != 0 or not sealed_after_wrong:
+		errs.append("ошибка в порядке жаровен не сбросила загадку")
+	if bool(alt["sealed"]) or idol < 1:
+		errs.append("алтарь не открылся верным порядком (идолов %d)" % idol)
+	return errs.size() == n0
+
+## Пройти от st к goal (стоя или пригнувшись); вернуть, докуда дошёл вдоль хода pd
+func _v35_walk(c: Dictionary, pd: Dictionary, st: Vector2, goal: Vector2, crouch: bool, secs: float) -> float:
+	player.position = Vector3(st.x, Caves.floor_y(c, st.x, st.y) + 0.1, st.y)
+	player.velocity = Vector3.ZERO
+	player.crouching = false
+	player.force_crouch = crouch
+	await get_tree().physics_frame
+	Input.action_press("move_forward")
+	var tt := 0.0
+	while tt < secs and Vector2(player.position.x - goal.x, player.position.z - goal.y).length() > 0.9:
+		var dd := Vector2(goal.x - player.position.x, goal.y - player.position.z)
+		player.yaw = atan2(-dd.x, -dd.y)
+		player.rotation.y = player.yaw
+		player.tick(1.0 / 60.0, true)
+		tt += 1.0 / 60.0
+	Input.action_release("move_forward")
+	player.force_crouch = false
+	return Caves.to_local(pd, player.position.x, player.position.z).x
+
+## 0.35: снимки — рама у входа, тупик, лаз, второй зал с алтарём
+func _shots_v35() -> void:
+	var cv35 := {}
+	var rd35 := {}
+	var nc35 := {}
+	var nr35 := {}
+	for c in world.caves:
+		for rd in c.get("rooms", []):
+			if String(rd["kind"]) == "deep":
+				cv35 = c
+				rd35 = rd
+			elif nr35.is_empty():
+				nc35 = c
+				nr35 = rd
+	var c0: Dictionary = world.caves[0]
+	var fe := Caves.to_world(c0, float(c0["xE"]) + 10.0, 3.5)
+	player.position = Vector3(fe.x, world.h(fe.x, fe.y) + 0.1, fe.y)
+	player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	var fr0: Vector3 = c0["frame"]
+	_look_at(fr0 - Vector3(0, 1.4, 0))
+	for i in 10:
+		_cave_tick(0.1)
+	sky.update(hour)
+	await _frames(6)
+	await _shot("35_entrance", 800)
+	player.set_weapon("torch")
+	if not nr35.is_empty():
+		var npd: Dictionary = nr35["pd"]
+		var ns := Caves.to_world(npd, float(npd["sh"]) - 1.5, 0.0)
+		player.position = Vector3(ns.x, Caves.floor_y(nc35, ns.x, ns.y) + 0.1, ns.y)
+		player.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+		_look_at(Vector3(float(nr35["x"]), float(nr35["fy"]) + 0.8, float(nr35["z"])))
+		for i in 20:
+			_cave_tick(0.1)
+		sky.update(hour)
+		await _frames(6)
+		await _shot("35_niche", 800)
+	if not rd35.is_empty():
+		var dpd: Dictionary = rd35["pd"]
+		var cs := Caves.to_world(dpd, float(dpd["s0"]) + 0.3, 0.0)
+		player.position = Vector3(cs.x, Caves.pass_floor(dpd, float(dpd["s0"]) + 0.3) + 0.1, cs.y)
+		player.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+		_look_at(Vector3(float(rd35["x"]), float(rd35["fy"]) + 0.6, float(rd35["z"])))
+		for i in 20:
+			_cave_tick(0.1)
+		sky.update(hour)
+		await _frames(6)
+		await _shot("35_crawl", 800)
+		var ins := Caves.to_world(rd35, float(rd35["a"]) * 0.55, 0.0)
+		player.position = Vector3(ins.x, Caves.floor_y(cv35, ins.x, ins.y) + 0.1, ins.y)
+		player.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+		var alw := Caves.to_world(rd35, -float(rd35["a"]) * 0.6, 0.0)
+		_look_at(Vector3(alw.x, float(rd35["fy"]) + 1.0, alw.y))
+		for i in 20:
+			_cave_tick(0.1)
+		sky.update(hour)
+		await _frames(6)
+		await _shot("35_deep", 800)
+		var pool: Dictionary = rd35.get("pool", {})
+		if not pool.is_empty():
+			_look_at(Vector3(float(pool["x"]), float(pool["y"]), float(pool["z"])))
+			player.set_weapon("fists")
+			for i in 10:
+				_cave_tick(0.1)
+			await _frames(4)
+			await _shot("35_pool", 640)
+	await _gallery_shot("35_held", ["fossil", "metal_nugget", "ancient_idol"], false)
+
 func _test_v330() -> bool:
 	var errs: Array = []
 	_log("V33: пещеры")
@@ -7628,7 +7874,7 @@ func _test_v330() -> bool:
 	var keep_weapon: String = player.weapon
 	player.hp = 100.0
 	# 1. предметы, иконки, рецепты, добыча
-	for id in ["crystal", "glow_mushroom", "cave_fish", "lens", "crystal_lamp"]:
+	for id in ["crystal", "glow_mushroom", "cave_fish", "lens", "crystal_lamp", "fossil", "metal_nugget", "ancient_idol"]:
 		if not Items.ITEMS.has(id):
 			errs.append("нет предмета %s" % id)
 		elif not Icons.has(id):
@@ -7643,7 +7889,7 @@ func _test_v330() -> bool:
 		errs.append("линза не в списке деталей")
 	if not Deploy.NAMES.has("crystal_lamp"):
 		errs.append("хрустальный светильник не ставится")
-	for lk in ["cave", "cave_chest", "fish_cave"]:
+	for lk in ["cave", "cave_chest", "fish_cave", "expedition", "deep_cache", "altar"]:
 		if Items.roll_loot(lk).is_empty():
 			errs.append("пустая добыча %s" % lk)
 	var fishes := 0
@@ -7810,6 +8056,10 @@ func _test_v330() -> bool:
 		_log("V341: %s — штольня %.1f м (пол %.1f → %.1f), спуск %d кл., лучей наружу %d%s" % [c["name"], float(c["Lt"]), float(c["fy"]), Caves.corr_floor(c, v341_xT), int(c["L"]), v341_leaks, (" — " + v341_first) if v341_first != "" else ""])
 		if v341_leaks > 0:
 			errs.append("%s: в своде или стенах дыры — %d лучей ушли наружу (%s)" % [c["name"], v341_leaks, v341_first])
+	# 3в. 0.35: рама у входа, боковые ходы с тупиками, второй зал за лазом, алтарь, находки
+	var v35_ok: bool = await _test_v35(errs)
+	if not v35_ok:
+		_log("V35: есть ошибки (см. выше)")
 	# 3. темнота: снаружи светло, в глубине темно, под сводом нет дождя
 	var deep: Vector3 = cv["lair"]
 	var mouth: Vector3 = cv["mouth"]
@@ -7968,6 +8218,7 @@ func _test_v330() -> bool:
 		await _frames(6)
 		await _shot("33_mouth", 800)
 		await _gallery_shot("33_held", ["crystal", "glow_mushroom", "cave_fish", "lens", "crystal_lamp"], false)
+		await _shots_v35()
 	# вернуть всё как было
 	player.set_weapon(keep_weapon if keep_weapon != "" else "fists")
 	player.hp = 100.0

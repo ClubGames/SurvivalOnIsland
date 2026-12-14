@@ -1558,6 +1558,41 @@ static func held_item(id: String) -> Node3D:
 			rim.outer_radius = 0.045
 			rim.rings = 24
 			_mi(rim, Tex.color_mat(Color(0.8, 0.62, 0.3), {"metallic": 0.6, "roughness": 0.35}), Vector3.ZERO, Vector3.ZERO, lb)
+		# 0.35: редкие находки пещер
+		"fossil":
+			# плитка песчаника с отпечатком спиральной раковины
+			var fst := _mi(box(Vector3(0.11, 0.022, 0.085)), Tex.mat("rock", Color(0.86, 0.8, 0.68), false, 2.0), Vector3.ZERO, Vector3(0, 0, 0.05), m)
+			fst.scale = Vector3.ONE
+			var shm := Tex.color_mat(Color(0.55, 0.45, 0.34), {"roughness": 0.8})
+			for i in 9:
+				var fa := float(i) * 0.75
+				var fr := 0.006 + float(i) * 0.0038
+				_mi(sphere(0.006 + float(i) * 0.0009, 6, 4), shm, Vector3(cos(fa) * fr, 0.012, sin(fa) * fr), Vector3.ZERO, m)
+			var rib := TorusMesh.new()
+			rib.inner_radius = 0.03
+			rib.outer_radius = 0.036
+			rib.rings = 20
+			rib.ring_segments = 4
+			_mi(rib, shm, Vector3(0, 0.011, 0), Vector3.ZERO, m)
+		"metal_nugget":
+			# бесформенный блестящий самородок
+			var nm := Tex.color_mat(Color(0.82, 0.7, 0.58), {"metallic": 0.75, "roughness": 0.3})
+			var nb := _mi(deformed(sphere(0.035, 12, 8), 0.35, 71, Vector3(1.2, 0.75, 1.0)), nm, Vector3.ZERO, Vector3(0.3, 0.5, 0), m)
+			nb.scale = Vector3.ONE
+			_mi(deformed(sphere(0.018, 8, 6), 0.3, 72, Vector3.ONE), nm, Vector3(0.03, 0.01, 0.012), Vector3.ZERO, m)
+		"ancient_idol":
+			# сидящая фигурка из чёрного камня: большая голова, золотые глаза и узор
+			var ib := Tex.color_mat(Color(0.12, 0.11, 0.11), {"roughness": 0.45, "metallic": 0.15})
+			var ig := Tex.color_mat(Color(0.95, 0.72, 0.25), {"metallic": 0.8, "roughness": 0.3, "emission": Color(0.9, 0.6, 0.15), "emission_energy": 0.8})
+			_mi(cyl(0.03, 0.036, 0.018, 10), ib, Vector3(0, -0.04, 0), Vector3.ZERO, m)
+			var tb := _mi(sphere(0.03, 12, 8), ib, Vector3(0, -0.012, 0), Vector3.ZERO, m)
+			tb.scale = Vector3(1.0, 1.15, 0.85)
+			_mi(sphere(0.026, 12, 8), ib, Vector3(0, 0.038, 0), Vector3.ZERO, m)
+			for sx in [-1.0, 1.0]:
+				_mi(sphere(0.0055, 8, 6), ig, Vector3(sx * 0.01, 0.042, 0.022), Vector3.ZERO, m)
+				_mi(cyl(0.006, 0.007, 0.032, 6), ib, Vector3(sx * 0.024, -0.012, 0.012), Vector3(0.9, 0, sx * 0.3), m)
+			_mi(box(Vector3(0.04, 0.003, 0.003)), ig, Vector3(0, 0.0, 0.026), Vector3.ZERO, m)
+			_mi(box(Vector3(0.03, 0.003, 0.003)), ig, Vector3(0, -0.018, 0.025), Vector3.ZERO, m)
 		# 0.31: подводный мир
 		"pearl":
 			# жемчужина в половинке раковины, как на иконке
