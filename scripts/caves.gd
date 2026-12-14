@@ -16,6 +16,9 @@ const LIGHT_R := 6.5     # ближе этого к свету звери пещ
 const T_SLOPE := 0.36    # уклон открытого спуска
 const TUN_SLOPE := 0.42  # наибольший уклон штольни
 const ROOF := 2.4        # толща породы над сводом зала и штольни (не меньше)
+const TUN_MIN := [26.0, 13.0]   # штольня не короче (большая пещера, грот)
+const TUN_MAX := [60.0, 34.0]   # и не длиннее
+const TUN_DESC := 0.17   # на сколько штольня уходит вниз на метр длины (если порода над залом позволяет — глубже)
 const DIRS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
 
 static var _mats := {}
@@ -432,7 +435,7 @@ static func _find(w, r: RandomNumberGenerator, idx: Dictionary, type: String, a:
 			c["rot"] = atan2(-inward.y, -inward.x)
 			var pe := (Terrain.vert_xz(_tv(c, L, 0).x, _tv(c, L, 0).y) + Terrain.vert_xz(_tv(c, L, Wc).x, _tv(c, L, Wc).y)) * 0.5
 			# зал: насколько глубоко — по рельефу над ним; штольня — от конца спуска до зала
-			var Lt := 4.0 if big else 3.0
+			var Lt: float = TUN_MIN[0 if big else 1]
 			var fy := 0.0
 			var good := false
 			for it in 6:
@@ -449,13 +452,13 @@ static func _find(w, r: RandomNumberGenerator, idx: Dictionary, type: String, a:
 							continue
 						var wp := to_world(c, px * a, pz * b)
 						fmax = minf(fmax, float(w.h(wp.x, wp.y)) - ROOF - _dome_rel(c, minf(q, 1.0)))
-				fy = minf(fmax, F[L])
+				fy = minf(fmax, F[L] - TUN_DESC * Lt)
 				var need := (F[L] - fy) / TUN_SLOPE
 				if need <= Lt + 0.05:
 					good = true
 					break
 				Lt = need
-			if not good or fy < 1.6 or Lt > (34.0 if big else 22.0):
+			if not good or fy < 1.6 or Lt > float(TUN_MAX[0 if big else 1]):
 				continue
 			c["fy"] = fy
 			c["Lt"] = Lt
@@ -464,8 +467,9 @@ static func _find(w, r: RandomNumberGenerator, idx: Dictionary, type: String, a:
 			c["R"] = float(c["xE"]) + W + 2.0
 			# над штольнёй — толща породы
 			var bad := false
-			for s in 9:
-				var px2 := lerpf(a, float(c["xT"]), s / 8.0)
+			var ns := maxi(9, ceili(Lt / 2.5) + 1)
+			for s in ns:
+				var px2 := lerpf(a, float(c["xT"]), float(s) / float(ns - 1))
 				for pz2 in [-hw - 0.5, 0.0, hw + 0.5]:
 					var wp2 := to_world(c, px2, pz2)
 					if float(w.h(wp2.x, wp2.y)) < corr_floor(c, px2) + Hc + 1.2:
@@ -491,7 +495,7 @@ static func _find(w, r: RandomNumberGenerator, idx: Dictionary, type: String, a:
 				continue
 			if _trench_blocked(idx, c):
 				continue
-			var sc := -float(L) * 0.5 - Lt * 0.12 + r.randf() * 1.5 + (2.0 if bm == Terrain.B_MOUNT else 0.0)
+			var sc := -float(L) * 0.5 - maxf(0.0, Lt - float(TUN_MIN[0 if big else 1]) * 1.4) * 0.12 + r.randf() * 1.5 + (2.0 if bm == Terrain.B_MOUNT else 0.0)
 			if sc > best_s:
 				best_s = sc
 				var ent := to_world(c, float(c["xE"]), 0.0)
@@ -736,11 +740,19 @@ static func _tunnel(w, c: Dictionary, node: Node3D) -> void:
 	for i in range(ew - 1, -ew, -1):
 		loop.append(Vector2i(i, 0))
 	var P := loop.size()
+	var Hc0: float = c["Hc"]
+	var seed_k := float(int(c["idx"]) * 17 + 3)
 	var ring_at := func(px: float) -> PackedVector3Array:
 		var fl := corr_floor(c, px)
+		var taper := clampf((px - a - 0.5) / 2.5, 0.0, 1.0) * clampf((xT - px) / 2.5, 0.0, 1.0)
 		var out := PackedVector3Array()
 		for e in loop:
 			var pr := _prof(c, e.x, e.y)
+			if e.y >= 1 and taper > 0.0:
+				# камень: стены и свод то выпирают, то уходят вглубь
+				var hn := sin(px * 1.37 + float(e.x) * 2.1 + float(e.y) * 1.3 + seed_k) * 0.6 + sin(px * 0.53 - float(e.y) * 0.7 + seed_k * 0.3) * 0.4
+				var outw := Vector2(signf(pr.x) if absi(e.x) == int(c["ew"]) else pr.x / maxf(0.01, hw), (pr.y / Hc0) if e.y >= int(c["eh"]) else 0.0)
+				pr += outw * hn * 0.32 * taper
 			var q := to_world(c, px, pr.x)
 			out.append(Vector3(q.x, fl + pr.y, q.y))
 		return out
@@ -787,7 +799,7 @@ static func _tunnel(w, c: Dictionary, node: Node3D) -> void:
 		return _tp(c, m, n, F[m])
 	for m in L:
 		for n in Wc:
-			_quad(flo, fv.call(m, n), fv.call(m + 1, n), fv.call(m + 1, n + 1), fv.call(m, n + 1))
+			_quad(flo, fv.call(m, n), fv.call(m, n + 1), fv.call(m + 1, n + 1), fv.call(m + 1, n))
 	_solid(node, flo, _mat("floor"), false)
 	var walls := PackedVector3Array()
 	var dt: Vector2i = c["dt"]
@@ -925,21 +937,22 @@ static func _floor(w, c: Dictionary, node: Node3D) -> void:
 	for k in nr:
 		for i in na:
 			var i1 := (i + 1) % na
+			# лицевая сторона в Godot — обход по часовой стрелке, если смотреть сверху
 			if k == 0:
 				f.append(pts[0][0])
-				f.append(pts[1][i1])
 				f.append(pts[1][i])
+				f.append(pts[1][i1])
 				continue
 			var p0: Vector3 = pts[k][i]
 			var p1: Vector3 = pts[k][i1]
 			var p2: Vector3 = pts[k + 1][i1]
 			var p3: Vector3 = pts[k + 1][i]
 			f.append(p0)
-			f.append(p2)
 			f.append(p3)
-			f.append(p0)
-			f.append(p1)
 			f.append(p2)
+			f.append(p0)
+			f.append(p2)
+			f.append(p1)
 	_solid(node, f, _mat("floor"), false)
 
 ## Открытый спуск: трава в нём не растёт (в дыре рельефа её стебли висели бы в воздухе)

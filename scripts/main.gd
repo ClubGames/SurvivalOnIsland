@@ -7755,6 +7755,61 @@ func _test_v330() -> bool:
 	_log("V34: пешком от входа в зал за %.1f с — дошёл %s, в зале %s, ниже всего %.1f (пол зала %.1f), темнота %.2f" % [v34_time, v34_ok, v34_in, v34_ymin, float(cv["fy"]), Caves.darkness(world, player.position + Vector3(0, 1.6, 0))])
 	if v34_ok and (not v34_in or v34_ymin < float(cv["fy"]) - 1.0):
 		errs.append("путь в зал: в зале %s, провал до %.1f" % [v34_in, v34_ymin])
+	# 3б. 0.34.1: штольня длинная; пол зала и спуска виден сверху (нормали вверх); в своде и стенах нет дыр
+	for c in world.caves:
+		var v341_min: float = Caves.TUN_MIN[0 if String(c["type"]) == "cave" else 1]
+		if float(c["Lt"]) < v341_min - 0.1:
+			errs.append("%s: штольня %.1f м — короче %.0f" % [c["name"], float(c["Lt"]), v341_min])
+		var v341_node: Node3D = c["node"]
+		var v341_floors := 0
+		for v341_ch in v341_node.get_children():
+			if not (v341_ch is MeshInstance3D) or (v341_ch as MeshInstance3D).material_override != Caves._mat("floor"):
+				continue
+			v341_floors += 1
+			var v341_arr: Array = (v341_ch as MeshInstance3D).mesh.surface_get_arrays(0)
+			var v341_nrm: PackedVector3Array = v341_arr[Mesh.ARRAY_NORMAL]
+			var v341_up := 0
+			for v341_nn in v341_nrm:
+				if v341_nn.y > 0.3:
+					v341_up += 1
+			if v341_up < int(v341_nrm.size() * 0.9):
+				errs.append("%s: пол смотрит вниз (вверх %d из %d нормалей) — сверху его не видно" % [c["name"], v341_up, v341_nrm.size()])
+		if v341_floors < 2:
+			errs.append("%s: нет мешей пола (%d)" % [c["name"], v341_floors])
+		var v341_a: float = c["a"]
+		var v341_b: float = c["b"]
+		var v341_xT: float = c["xT"]
+		var v341_pts: Array = []
+		for v341_q in [Vector2(0, 0), Vector2(-0.5, 0), Vector2(0, 0.5), Vector2(0, -0.5), Vector2(0.45, 0.3), Vector2(-0.3, -0.4)]:
+			var v341_w := Caves.to_world(c, v341_q.x * v341_a, v341_q.y * v341_b)
+			v341_pts.append([Vector3(v341_w.x, Caves.floor_y(c, v341_w.x, v341_w.y) + 1.4, v341_w.y), 15.0])
+		for v341_f in [0.15, 0.4, 0.65, 0.85]:
+			var v341_px := lerpf(v341_a + 0.5, v341_xT, v341_f)
+			var v341_tw := Caves.to_world(c, v341_px, 0.0)
+			v341_pts.append([Vector3(v341_tw.x, Caves.corr_floor(c, v341_px) + 1.2, v341_tw.y), 60.0])
+		var v341_leaks := 0
+		var v341_first := ""
+		for v341_pp in v341_pts:
+			var v341_o: Vector3 = v341_pp[0]
+			for v341_el in [v341_pp[1], 45.0, 70.0, 88.0]:
+				for v341_az in 12:
+					var v341_ang := TAU * float(v341_az) / 12.0
+					var v341_d := Vector3(cos(v341_ang) * cos(deg_to_rad(v341_el)), sin(deg_to_rad(v341_el)), sin(v341_ang) * cos(deg_to_rad(v341_el)))
+					# из штольни к выходу (в открытый спуск) — небо видно честно
+					if float(v341_pp[1]) > 30.0 and v341_el < 80.0 and v341_d.x * cos(float(c["rot"])) + v341_d.z * sin(float(c["rot"])) > 0.15:
+						continue
+					var v341_hit := _ray(v341_o, v341_o + v341_d * 90.0, 1)
+					var v341_bad := v341_hit.is_empty()
+					if not v341_bad:
+						var v341_hp: Vector3 = v341_hit["position"]
+						v341_bad = v341_hp.y > world.h(v341_hp.x, v341_hp.z) - 0.25 and not Caves.in_hole(world, v341_hp.x, v341_hp.z)
+					if v341_bad:
+						v341_leaks += 1
+						if v341_first == "":
+							v341_first = "из %s по (%.2f, %.2f, %.2f) → %s" % [str(v341_o), v341_d.x, v341_d.y, v341_d.z, str(v341_hit.get("position", "небо"))]
+		_log("V341: %s — штольня %.1f м (пол %.1f → %.1f), спуск %d кл., лучей наружу %d%s" % [c["name"], float(c["Lt"]), float(c["fy"]), Caves.corr_floor(c, v341_xT), int(c["L"]), v341_leaks, (" — " + v341_first) if v341_first != "" else ""])
+		if v341_leaks > 0:
+			errs.append("%s: в своде или стенах дыры — %d лучей ушли наружу (%s)" % [c["name"], v341_leaks, v341_first])
 	# 3. темнота: снаружи светло, в глубине темно, под сводом нет дождя
 	var deep: Vector3 = cv["lair"]
 	var mouth: Vector3 = cv["mouth"]
