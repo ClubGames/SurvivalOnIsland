@@ -484,7 +484,10 @@ func tick_view(dt: float) -> void:
 	# камера: во весь рост ↔ лицо; персонаж — посередине свободной от панели части экрана
 	var hs: float = model.body.scale.y
 	var low := 0.84 if ps == "normal" else 0.6
-	var target := Vector3(0, lerpf(low, 1.6 * hs, zoom_t) + 0.14, 0)
+	var face_y := 1.6 * hs + 0.14
+	if model.head_pivot != null and model.head_pivot.is_inside_tree():
+		face_y = pivot.to_local(model.head_pivot.global_position).y + 0.14 + 0.12 * hs
+	var target := Vector3(0, lerpf(low + 0.14, face_y, zoom_t), 0)
 	var dist := lerpf(4.6, 1.05, zoom_t)
 	cam.position = target + Vector3(0, lerpf(0.3, 0.03, zoom_t), dist)
 	cam.look_at(target, Vector3.UP)
