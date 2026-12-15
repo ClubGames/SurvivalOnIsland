@@ -68,6 +68,8 @@ ORDER = [
     "crystal", "glow_mushroom", "cave_fish", "lens", "crystal_lamp", "map_cave", "map_grotto",
     # 0.35: редкие находки в глубине пещер
     "fossil", "metal_nugget", "ancient_idol",
+    # 0.36: редактор персонажа
+    "mirror",
 ]
 
 

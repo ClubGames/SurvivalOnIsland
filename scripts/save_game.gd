@@ -248,6 +248,7 @@ static func collect(g) -> Dictionary:
 			"main": Inv.copy(p.main), "belt": Inv.copy(p.belt), "wear": Inv.copy(p.wear), "sel": p.sel,
 			"known": p.known.duplicate(), "queue": p.queue.duplicate(true), "flash": p.flash_on,
 			"markers": (g.markers as Array).duplicate(true),
+			"look": (g.my_look() as Dictionary).duplicate(),
 			"quests": g.quests.to_dict() if g.quests != null else {},
 		},
 	}
@@ -501,6 +502,8 @@ static func apply(g, d: Dictionary) -> void:
 	p.nausea_t = float(pd.get("nausea_t", 0.0))
 	p.lamp_fuel = float(pd.get("lamp_fuel", 0.0))
 	g.markers = (pd.get("markers", []) as Array).duplicate(true)
+	if pd.has("look"):
+		g.set_look(Appearance.clean(pd["look"]), false)     # 0.36: у каждого сохранения — свой выживший
 	if g.quests != null:
 		g.quests.from_dict(pd.get("quests", {}))
 	if pd.has("main"):

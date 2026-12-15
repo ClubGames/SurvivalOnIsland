@@ -86,6 +86,7 @@ const RECIPES := {
 	# 0.33: пещеры — стекло из хрусталя, линза, хрустальный светильник
 	"glass_crystal": {"cat": "parts", "item": "glass", "out": 2, "time": 4.0, "wb": 0, "bp": 0, "fire": true, "cost": {"crystal": 1}},
 	"lens": {"cat": "parts", "out": 1, "time": 8.0, "wb": 1, "bp": 0, "cost": {"crystal": 2, "stones": 10}},
+	"mirror": {"cat": "deploy", "out": 1, "time": 10.0, "wb": 0, "bp": 0, "cost": {"planks": 4, "glass": 2, "metal_frag": 10}},
 	"crystal_lamp": {"cat": "deploy", "out": 1, "time": 12.0, "wb": 1, "bp": 0, "cost": {"crystal": 4, "glow_mushroom": 6, "metal_frag": 20, "lens": 1}},
 	"rope_seaweed": {"cat": "resources", "item": "rope", "out": 1, "time": 3.0, "wb": 0, "bp": 0, "cost": {"seaweed": 8}},
 	# 0.31: снаряжение ныряльщика и украшение из даров моря

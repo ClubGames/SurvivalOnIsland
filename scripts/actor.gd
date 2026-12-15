@@ -90,6 +90,8 @@ func setup(g, k: String, pos: Vector3, opts: Dictionary = {}) -> void:
 	add_child(cs)
 	col_shape = cs
 	model = _make_model()
+	if opts.has("look"):
+		model.app = opts["look"]     # 0.36: внешность другого игрока из его редактора персонажа
 	model.build("trader" if k == "trader" else k, opts.get("weapon", ""))
 	add_child(model)
 	game.actors_root.add_child(self)

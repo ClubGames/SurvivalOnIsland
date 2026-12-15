@@ -24,6 +24,7 @@ var gesture_t := 0.0
 var thumb: MeshInstance3D     # большой палец правой руки — виден только в жестах «класс» и «плохо»
 var hand_m: Material          # материал кистей (кожа или перчатки) — для пальца в жестах
 var look := {}                # 0.29: внешность (пол, причёска, рукава…) — для тестов и отладки
+var app := {}                 # 0.36: внешность из редактора персонажа (Appearance) — задаётся до build(); только для "player"
 
 var _acc := {}                # узел → детали [ключ формы, меш, Transform3D, материал], до слияния
 var _acc_order: Array = []
@@ -242,13 +243,16 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 		kind = "villager"
 	var pal: Dictionary = PALETTES[kind]
 	var zomb := kind == "zombie"
-	var fem := randf() < float(FEM.get(kind, 0.4))
+	var ap := Appearance.clean(app) if kind == "player" and not app.is_empty() else {}
+	var fem := bool(ap["fem"]) if not ap.is_empty() else randf() < float(FEM.get(kind, 0.4))
 	var skin_c: Color = (pal["skin"] as Color) * (0.9 + 0.06 * float(randi() % 4)) if zomb else _pick(SKINS)
+	if not ap.is_empty():
+		skin_c = Appearance.color(ap, "skin")
 	skin_c.a = 1.0
-	var hair_c: Color = _pick(HAIRS)
+	var hair_c: Color = _pick(HAIRS) if ap.is_empty() else Appearance.color(ap, "hair_c")
 	if zomb:
 		hair_c = hair_c.lerp(Color(0.3, 0.3, 0.28), 0.5)
-	var top_c: Color = _pick(pal["shirts"])
+	var top_c: Color = _pick(pal["shirts"]) if ap.is_empty() else Appearance.color(ap, "top_c")
 	var L := {
 		"kind": kind, "fem": fem, "zombie": zomb,
 		"sx": 0.205 if fem else 0.225,
@@ -262,6 +266,7 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 		"metal": Tex.mat("metal", Color(0.75, 0.73, 0.68), false, 4.0, {"roughness": 0.4, "metallic": 0.5}),
 		"sleeves": "long", "hairstyle": "short", "beard": false, "tall_boots": false,
 		"cargo": false, "buttons": true, "belt_on": true,
+		"app": ap, "hair_c": hair_c, "iris_c": null, "beard_s": "", "hat": "",
 	}
 	L["hands"] = L["skin"]
 	if fem:
@@ -287,6 +292,16 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 			L["cargo"] = true
 			L["buttons"] = false
 			L["boot"] = _leather(Color(0.22, 0.22, 0.22))
+			if not ap.is_empty():
+				# 0.36: всё — из редактора персонажа
+				L["pants"] = _cloth(Appearance.color(ap, "pants_c"))
+				L["boot"] = _leather(Appearance.color(ap, "boots_c"))
+				L["sleeves"] = String(ap["sleeves"])
+				L["hairstyle"] = String(ap["hair"])
+				L["beard_s"] = String(ap["beard"])
+				L["beard"] = L["beard_s"] != "none"
+				L["iris_c"] = Appearance.color(ap, "eyes")
+				L["hat"] = String(ap["head"])
 		"zombie":
 			L["sleeves"] = "short"
 			L["sleeve_l"] = L["skin"]     # один рукав оторван
@@ -305,14 +320,19 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 	for k in ["boot_l", "boot_r"]:
 		if L[k] == null:
 			L[k] = L["boot"]
+	if String(L["beard_s"]) == "":
+		L["beard_s"] = "full" if L["beard"] else "none"
 	look = {"kind": kind, "fem": fem, "hairstyle": L["hairstyle"], "beard": L["beard"], "sleeves": L["sleeves"]}
+	if not ap.is_empty():
+		for lk in ["beard", "head", "glasses", "scar", "paint", "tattoo", "freckles", "height", "build"]:
+			look[lk] = ap[lk]
 	hand_m = L["hands"]
 
 	body = Node3D.new(); add_child(body)
 	# телосложение: рост и ширина немного разные у каждого
 	var wk := (0.94 + 0.03 * float(randi() % 3)) if fem else (0.97 + 0.04 * float(randi() % 3))
 	var hk := (0.95 + 0.02 * float(randi() % 3)) if fem else (0.98 + 0.02 * float(randi() % 4))
-	body.scale = Vector3(wk, hk, wk)
+	body.scale = Vector3(wk, hk, wk) if ap.is_empty() else Appearance.body_scale(ap)
 	hips = Node3D.new(); hips.position.y = HIP_Y; body.add_child(hips)
 	head_pivot = Node3D.new(); head_pivot.position.y = 0.7; hips.add_child(head_pivot)
 	_torso(L)
@@ -322,6 +342,8 @@ func build(kind: String, weapon_id: String = "") -> Humanoid:
 	leg_l = _make_leg(1.0, L)
 	leg_r = _make_leg(-1.0, L)
 	_outfit(L)
+	if not ap.is_empty():
+		_extras(L)
 	_flush()
 	set_weapon(weapon_id)
 	return self
@@ -382,7 +404,7 @@ func _head(L: Dictionary) -> void:
 	if zomb:
 		iris = Tex.color_mat(Color(0.95, 0.85, 0.2), {"emission": Color(0.7, 0.55, 0.05), "emission_energy": 0.8})
 	else:
-		iris = Tex.color_mat(_pick(IRIS), {"roughness": 0.25})
+		iris = Tex.color_mat(_pick(IRIS) if L["iris_c"] == null else L["iris_c"], {"roughness": 0.25})
 	for s in [-1.0, 1.0]:
 		_sp(hp, white, Vector3(s * 0.036, 0.148, 0.086), Vector3(0.015, 0.014, 0.014))
 		_sp(hp, iris, Vector3(s * 0.036, 0.148, 0.097), Vector3(0.0085, 0.0085, 0.005))
@@ -398,30 +420,78 @@ func _head(L: Dictionary) -> void:
 		_bx(hp, Tex.color_mat(Color(0.82, 0.78, 0.6)), Vector3(0, 0.093, 0.1), Vector3(0.034, 0.006, 0.008))
 	else:
 		_bx(hp, lip, Vector3(0, 0.088, 0.101), Vector3(0.036, 0.009, 0.01))
-	match String(L["hairstyle"]):
-		"short", "long", "bun":
+	var hs := String(L["hairstyle"])
+	var hat := String(L["hat"])
+	match hs:
+		"short", "long", "bun", "ponytail", "curly":
 			_sp(hp, hair, Vector3(0, 0.17, -0.012), Vector3(sw + 0.009, 0.092, 0.118), Vector3.ZERO, true)
 			_sp(hp, hair, Vector3(0, 0.15, -0.03), Vector3(sw + 0.003, 0.1, 0.098))
-			if L["hairstyle"] == "long":
+			if hs == "long":
 				_sp(hp, hair, Vector3(0, 0.06, -0.06), Vector3(0.098, 0.15, 0.058))
 				for s in [-1.0, 1.0]:
 					_sp(hp, hair, Vector3(s * 0.08, 0.08, -0.025), Vector3(0.025, 0.11, 0.045))
-			elif L["hairstyle"] == "bun":
+			elif hs == "bun":
 				_sp(hp, hair, Vector3(0, 0.21, -0.11), Vector3(0.045, 0.042, 0.042))
-		"buzz":
+			elif hs == "ponytail":
+				# 0.36: хвост — резинка на затылке и пучок волос, спадающий назад
+				_sp(hp, hair, Vector3(0, 0.152, -0.118), Vector3(0.026, 0.024, 0.022))
+				_cap(hp, hair, Vector3(0, 0.072, -0.152), 0.026, 0.16, Vector3(0.25, 0, 0))
+			elif hs == "curly":
+				# 0.36: кудри — шапка мелких завитков поверх короткой стрижки
+				var rx := sw + 0.012
+				for ring in [[0.2, 4], [0.65, 8], [1.1, 11], [1.5, 9]]:
+					var pa: float = ring[0]
+					var cnt: int = ring[1]
+					for i in cnt:
+						var az := (float(i) + (0.5 if cnt % 2 == 0 else 0.0)) * TAU / float(cnt)
+						if pa > 1.3 and cos(az) > -0.1:
+							continue      # нижний ряд — только сзади, лоб и уши открыты
+						var cp := Vector3(sin(pa) * sin(az) * rx, cos(pa) * 0.095, sin(pa) * cos(az) * 0.12)
+						_sp(hp, hair, Vector3(0, 0.168 if pa < 1.3 else 0.13, -0.012) + cp, Vector3(0.027, 0.025, 0.027))
+		"buzz", "undercut":
 			_sp(hp, hair, Vector3(0, 0.175, -0.01), Vector3(sw + 0.004, 0.083, 0.112), Vector3.ZERO, true)
 			_sp(hp, hair, Vector3(0, 0.15, -0.03), Vector3(sw + 0.001, 0.095, 0.094))
+			if hs == "undercut":
+				# 0.36: виски выбриты, сверху — объём и зачёс вперёд
+				_sp(hp, hair, Vector3(0, 0.2, -0.004), Vector3(0.078, 0.064, 0.114), Vector3.ZERO, true)
+				_sp(hp, hair, Vector3(0.012, 0.238, 0.056), Vector3(0.062, 0.034, 0.058), Vector3(0.2, 0, -0.1))
+		"mohawk":
+			# 0.36: ирокез — бока выбриты, по темени гребень (под шапкой и банданой гребня не видно)
+			_sp(hp, hair, Vector3(0, 0.13, -0.04), Vector3(sw + 0.002, 0.06, 0.088))
+			if hat == "" or hat == "none" or hat == "band":
+				var crest := [[0.95, 0.045], [0.6, 0.06], [0.25, 0.068], [-0.1, 0.066], [-0.45, 0.06], [-0.8, 0.052], [-1.15, 0.04]]
+				for cr in crest:
+					var a: float = cr[0]
+					var hh: float = cr[1]
+					var nrm := Vector3(0, cos(a), sin(a))
+					var at := Vector3(0, 0.138, -0.008) + Vector3(0, 0.113 * cos(a), 0.108 * sin(a)) + nrm * (hh * 0.5 - 0.006)
+					_bx(hp, hair, at, Vector3(0.022, hh, 0.05), Vector3(a, 0, 0))
 		"patchy":
 			# клочья волос на облезлой голове
 			_sp(hp, hair, Vector3(0.03, 0.19, -0.03), Vector3(0.07, 0.065, 0.09), Vector3(0, 0, -0.3), true)
 			_sp(hp, hair, Vector3(-0.05, 0.13, -0.06), Vector3(0.05, 0.07, 0.06))
 		"bald":
 			_sp(hp, hair, Vector3(0, 0.13, -0.04), Vector3(sw + 0.002, 0.06, 0.088))
-	if L["beard"]:
-		_sp(hp, hair, Vector3(0, 0.071, 0.026), Vector3(0.082, 0.055, 0.08))
-		_bx(hp, hair, Vector3(0, 0.097, 0.104), Vector3(0.046, 0.011, 0.012))
-		for s in [-1.0, 1.0]:
-			_sp(hp, hair, Vector3(s * 0.082, 0.115, 0.005), Vector3(0.016, 0.045, 0.035))
+	var jaw := Vector3(0.068, 0.055, 0.074) if fem else Vector3(0.078, 0.062, 0.08)
+	match String(L["beard_s"]):
+		"full":
+			_sp(hp, hair, Vector3(0, 0.071, 0.026), Vector3(0.082, 0.055, 0.08))
+			_bx(hp, hair, Vector3(0, 0.097, 0.104), Vector3(0.046, 0.011, 0.012))
+			for s in [-1.0, 1.0]:
+				_sp(hp, hair, Vector3(s * 0.082, 0.115, 0.005), Vector3(0.016, 0.045, 0.035))
+		"stubble":
+			# щетина: тонкий тёмный слой по челюсти (цвет — между кожей и волосами)
+			var stb := Tex.color_mat((L["skin_c"] as Color).lerp(L["hair_c"] as Color, 0.5), {"roughness": 0.9})
+			_sp(hp, stb, Vector3(0, 0.077, 0.023), jaw + Vector3(0.0025, 0.0025, 0.0025))
+			_sp(hp, stb, Vector3(0, 0.061, 0.071), Vector3(0.033, 0.027, 0.026))
+			_bx(hp, stb, Vector3(0, 0.097, 0.103), Vector3(0.044, 0.01, 0.01))
+		"mustache", "goatee":
+			_bx(hp, hair, Vector3(0, 0.098, 0.105), Vector3(0.046, 0.012, 0.012))
+			for s in [-1.0, 1.0]:
+				_bx(hp, hair, Vector3(s * 0.025, 0.088, 0.1), Vector3(0.01, 0.022, 0.01), Vector3(0, 0, s * 0.15))
+			if String(L["beard_s"]) == "goatee":
+				_sp(hp, hair, Vector3(0, 0.058, 0.074), Vector3(0.03, 0.03, 0.026))
+				_bx(hp, hair, Vector3(0, 0.077, 0.099), Vector3(0.014, 0.014, 0.01))
 
 ## Рука от плеча: дельта, плечо, локоть, предплечье, манжета, кисть с четырьмя пальцами и большим
 func _make_arm(side: float, L: Dictionary) -> Node3D:
@@ -607,7 +677,7 @@ func _outfit(L: Dictionary) -> void:
 			for s in [-1.0, 1.0]:
 				_bx(h, cord, Vector3(s * 0.03, 0.53, _front_z(0.53, fem) + 0.016), Vector3(0.006, 0.09, 0.006))
 			var cap := _cloth(_pick([Color(0.18, 0.2, 0.22), Color(0.6, 0.15, 0.12), Color(0.85, 0.85, 0.82)]))
-			if randi() % 4 != 0:
+			if randi() % 4 != 0 and (L["app"] as Dictionary).is_empty():
 				_sp(hp, cap, Vector3(0, 0.178, -0.008), Vector3(sw + 0.01, 0.088, 0.117), Vector3.ZERO, true)
 				_cy(hp, cap, Vector3(0, 0.181, 0.1), 0.072, 0.072, 0.01, Vector3(-0.12, 0, 0), 0.85, 14)
 				_sp(hp, cap, Vector3(0, 0.266, -0.008), Vector3(0.012, 0.006, 0.012))
@@ -632,6 +702,156 @@ func _outfit(L: Dictionary) -> void:
 			_sp(hp, wound, Vector3(-0.06, 0.2, 0.06), Vector3(0.025, 0.02, 0.012), Vector3(0, -0.5, 0))
 			_sp(arm_r, blood, Vector3(0, -0.4, 0.042), Vector3(0.025, 0.05, 0.008))
 	# лук и прочее оружие вешает set_weapon
+
+# ---------------- 0.36: детали из редактора персонажа ----------------
+
+## Насколько вперёд выступает лицо в точке (x, y) головы: самая передняя из сфер черепа, челюсти и подбородка
+static func _face_z(x: float, y: float, fem: bool) -> float:
+	var sw := 0.092 if fem else 0.098
+	var ell := [[Vector3(0, 0.138, -0.008), Vector3(sw, 0.113, 0.108)],
+		[Vector3(0, 0.078, 0.022), Vector3(0.068, 0.055, 0.074) if fem else Vector3(0.078, 0.062, 0.08)],
+		[Vector3(0, 0.062, 0.07), Vector3(0.026, 0.022, 0.022) if fem else Vector3(0.03, 0.025, 0.024)]]
+	var best := -1.0
+	for e in ell:
+		var c: Vector3 = e[0]
+		var r: Vector3 = e[1]
+		var q := 1.0 - pow((x - c.x) / r.x, 2.0) - pow((y - c.y) / r.y, 2.0)
+		if q > 0.0:
+			best = maxf(best, c.z + r.z * sqrt(q))
+	return best
+
+## Плоская деталь на лице (шрам, краска, веснушка): тонкая пластинка, лежащая по поверхности
+func _decal(m: Material, fem: bool, x: float, y: float, w: float, h: float, roll: float = 0.0) -> void:
+	var z := _face_z(x, y, fem)
+	if z < -0.5:
+		return
+	var e := 0.003
+	var zx0 := _face_z(x - e, y, fem)
+	var zx1 := _face_z(x + e, y, fem)
+	var zy0 := _face_z(x, y - e, fem)
+	var zy1 := _face_z(x, y + e, fem)
+	var dx := clampf((zx1 - zx0) / (2.0 * e), -3.0, 3.0) if zx0 > -0.5 and zx1 > -0.5 else 0.0
+	var dy := clampf((zy1 - zy0) / (2.0 * e), -3.0, 3.0) if zy0 > -0.5 and zy1 > -0.5 else 0.0
+	var n := Vector3(-dx, -dy, 1.0).normalized()
+	var b := Basis.looking_at(-n, Vector3.UP) * Basis(Vector3(0, 0, 1), roll)
+	var sz := Vector3(w, h, 0.004)
+	var key := "b%s,%s,%s" % [_k(sz.x), _k(sz.y), _k(sz.z)]
+	var mesh: Mesh = _shapes.get(key)
+	if mesh == null:
+		var bm := BoxMesh.new()
+		bm.size = sz
+		mesh = bm
+		_shapes[key] = mesh
+	_put(head_pivot, key, mesh, m, Vector3(x, y, z) + n * 0.0006, b)
+
+func _extras(L: Dictionary) -> void:
+	var ap: Dictionary = L["app"]
+	var hp := head_pivot
+	var fem: bool = L["fem"]
+	var sw := 0.092 if fem else 0.098
+	var skin_c: Color = L["skin_c"]
+	var hat_m := _cloth(Appearance.color(ap, "hat_c"))
+	# головной убор
+	match String(ap["head"]):
+		"cap":
+			_sp(hp, hat_m, Vector3(0, 0.178, -0.008), Vector3(sw + 0.01, 0.088, 0.117), Vector3.ZERO, true)
+			_cy(hp, hat_m, Vector3(0, 0.181, 0.1), 0.072, 0.072, 0.01, Vector3(-0.12, 0, 0), 0.85, 14)
+			_sp(hp, hat_m, Vector3(0, 0.266, -0.008), Vector3(0.012, 0.006, 0.012))
+		"bandana":
+			_sp(hp, hat_m, Vector3(0, 0.168, -0.012), Vector3(sw + 0.012, 0.096, 0.121), Vector3.ZERO, true)
+			_sp(hp, hat_m, Vector3(0, 0.19, -0.122), Vector3(0.028, 0.024, 0.02))
+			_bx(hp, hat_m, Vector3(0.012, 0.15, -0.135), Vector3(0.03, 0.07, 0.006), Vector3(0.25, 0, 0.2))
+			_bx(hp, hat_m, Vector3(-0.014, 0.155, -0.132), Vector3(0.026, 0.06, 0.006), Vector3(0.3, 0, -0.25))
+		"beanie":
+			var knit := Tex.mat("fur", Appearance.color(ap, "hat_c"), false, 3.0, {"roughness": 0.95})
+			_sp(hp, knit, Vector3(0, 0.172, -0.012), Vector3(sw + 0.014, 0.112, 0.125), Vector3.ZERO, true)
+			_cy(hp, knit, Vector3(0, 0.186, -0.012), sw + 0.017, sw + 0.019, 0.042, Vector3.ZERO, 1.13, 16)
+			_sp(hp, knit, Vector3(0, 0.292, -0.016), Vector3(0.03, 0.028, 0.03))
+		"band":
+			_cy(hp, hat_m, Vector3(0, 0.19, -0.012), 0.108, 0.108, 0.026, Vector3.ZERO, 1.1, 16)
+			_sp(hp, hat_m, Vector3(0.0, 0.19, -0.133), Vector3(0.018, 0.016, 0.012))
+			for s in [-1.0, 1.0]:
+				_bx(hp, hat_m, Vector3(s * 0.014, 0.16, -0.136), Vector3(0.016, 0.055, 0.005), Vector3(0.2, 0, s * 0.3))
+	# очки
+	var gl := String(ap["glasses"])
+	if gl != "none":
+		var fr := Tex.color_mat(Color(0.1, 0.09, 0.085), {"roughness": 0.35, "metallic": 0.3})
+		var lens := Tex.color_mat(Color(0.04, 0.05, 0.06), {"roughness": 0.06, "metallic": 0.6})
+		for s in [-1.0, 1.0]:
+			var c := Vector3(s * 0.036, 0.148, 0.113)
+			match gl:
+				"round":
+					_tor(hp, fr, c, 0.0145, 0.0185, Vector3(PI / 2.0, 0, 0))
+				"square":
+					_bx(hp, fr, c + Vector3(0, 0.0135, 0), Vector3(0.04, 0.0045, 0.004))
+					_bx(hp, fr, c + Vector3(0, -0.0125, 0), Vector3(0.04, 0.0035, 0.004))
+					_bx(hp, fr, c + Vector3(0.019, 0, 0), Vector3(0.004, 0.027, 0.004))
+					_bx(hp, fr, c + Vector3(-0.019, 0, 0), Vector3(0.004, 0.027, 0.004))
+				"sun":
+					_sp(hp, lens, c + Vector3(0, -0.001, -0.001), Vector3(0.02, 0.0155, 0.004))
+					_bx(hp, fr, c + Vector3(0, 0.013, 0), Vector3(0.043, 0.005, 0.005))
+			# дужка до уха
+			_bx(hp, fr, Vector3(s * 0.08, 0.152, 0.052), Vector3(0.004, 0.004, 0.118), Vector3(0, -s * 0.33, 0))
+		_bx(hp, fr, Vector3(0, 0.153, 0.115), Vector3(0.018, 0.004, 0.004))
+	# шрам
+	var scar := Tex.color_mat(skin_c.lerp(Color(0.88, 0.62, 0.6), 0.6), {"roughness": 0.4})
+	match String(ap["scar"]):
+		"cheek":
+			_decal(scar, fem, 0.058, 0.118, 0.0065, 0.042, 0.45)
+		"brow":
+			_bx(hp, scar, Vector3(-0.043, 0.169, 0.1), Vector3(0.0055, 0.016, 0.006), Vector3(0, 0, -0.25))
+			_decal(scar, fem, -0.045, 0.184, 0.005, 0.02, -0.25)
+		"eye":
+			_bx(hp, scar, Vector3(0.039, 0.169, 0.1), Vector3(0.0055, 0.016, 0.006), Vector3(0, 0, 0.15))
+			_decal(scar, fem, 0.041, 0.186, 0.005, 0.022, 0.15)
+			_decal(scar, fem, 0.033, 0.124, 0.005, 0.028, 0.15)
+		"lip":
+			_decal(scar, fem, 0.02, 0.097, 0.0045, 0.017, 0.25)
+	# веснушки
+	if bool(ap["freckles"]):
+		var fk := Tex.color_mat(skin_c.darkened(0.28), {"roughness": 0.7})
+		for f in [[0.03, 0.126], [0.043, 0.119], [0.055, 0.128], [0.04, 0.132], [0.064, 0.117], [0.05, 0.111], [0.017, 0.131]]:
+			for s in [-1.0, 1.0]:
+				_decal(fk, fem, s * float(f[0]) + s * 0.002 * float(int(f[0] * 1000.0) % 3), float(f[1]), 0.0048, 0.0048, 0.785)
+	# раскраска
+	var pm := Tex.color_mat(Appearance.color(ap, "paint_c"), {"roughness": 0.65})
+	match String(ap["paint"]):
+		"stripes":
+			for s in [-1.0, 1.0]:
+				_decal(pm, fem, s * 0.06, 0.127, 0.03, 0.0065, -s * 0.12)
+				_decal(pm, fem, s * 0.06, 0.113, 0.03, 0.0065, -s * 0.12)
+		"mask":
+			_decal(pm, fem, 0.0, 0.152, 0.022, 0.026)
+			for s in [-1.0, 1.0]:
+				_decal(pm, fem, s * 0.071, 0.15, 0.028, 0.026)
+				_decal(pm, fem, s * 0.036, 0.135, 0.032, 0.009)
+				_decal(pm, fem, s * 0.036, 0.162, 0.03, 0.006)
+		"dots":
+			for s in [-1.0, 1.0]:
+				for f in [[0.03, 0.125], [0.045, 0.12], [0.06, 0.126]]:
+					_decal(pm, fem, s * float(f[0]), float(f[1]), 0.0085, 0.0085, 0.785)
+			_decal(pm, fem, 0.0, 0.205, 0.009, 0.009, 0.785)
+		"chin":
+			_decal(pm, fem, 0.0, 0.069, 0.009, 0.028)
+			for s in [-1.0, 1.0]:
+				_decal(pm, fem, s * 0.017, 0.071, 0.006, 0.022, -s * 0.3)
+	# татуировка
+	var ink := Tex.color_mat(Color(0.13, 0.19, 0.3), {"roughness": 0.6})
+	var k := 0.88 if fem else 1.0
+	match String(ap["tattoo"]):
+		"arm":
+			_cy(arm_l, ink, Vector3(0, -0.42, 0.002), 0.0455 * k, 0.0455 * k, 0.008, Vector3.ZERO, 0.98, 14)
+			_cy(arm_l, ink, Vector3(0, -0.455, 0.0), 0.0375 * k, 0.0375 * k, 0.008, Vector3.ZERO, 1.0, 14)
+			_bx(arm_l, ink, Vector3(0.042 * k, -0.4375, 0.0), Vector3(0.004, 0.017, 0.017), Vector3(PI / 4.0, 0, 0))
+		"hand":
+			_bx(arm_r, ink, Vector3(0.003 - 0.021 * k - 0.0005, -0.612, 0.002), Vector3(0.003, 0.017, 0.017), Vector3(PI / 4.0, 0, 0))
+		"neck":
+			for rx in [0.55, -0.55]:
+				_bx(hp, ink, Vector3(0.0478, 0.0, 0.008), Vector3(0.003, 0.034, 0.007), Vector3(rx, 0, 0))
+			_bx(hp, ink, Vector3(0.0478, 0.0, 0.008), Vector3(0.003, 0.007, 0.03))
+		"face":
+			for r in [0.0, 1.05, -1.05]:
+				_decal(ink, fem, 0.047, 0.121, 0.0038, 0.017, r)
 
 ## Предмет в правой руке (пустая строка — без оружия)
 func set_weapon(weapon_id: String) -> void:

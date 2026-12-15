@@ -96,6 +96,16 @@ func _make_arm(side: float, skin: Material, sleeve: Material, cuff: Material) ->
 	Models._mi(Models.box(Vector3(0.024, 0.024, 0.07)), skin, Vector3(-side * 0.018, 0.047, 0.004), Vector3(0, -side * 0.25, 0), hand)
 	return {"upper": upper, "fore": fore, "hand": hand}
 
+## 0.36: цвет кожи и рукавов — из редактора персонажа
+static var skin_c := Color(0.86, 0.66, 0.5)
+static var sleeve_c := Color(0.3, 0.36, 0.43)
+
+static func set_look(lk: Dictionary) -> void:
+	if lk.is_empty():
+		return
+	skin_c = Appearance.color(lk, "skin")
+	sleeve_c = Appearance.color(lk, "top_c")
+
 func build(wid: String, hid: String, att: Dictionary = {}) -> void:
 	for c in get_children():
 		c.queue_free()
@@ -107,9 +117,9 @@ func build(wid: String, hid: String, att: Dictionary = {}) -> void:
 	sight = null
 	laser = null
 	item = null
-	var skin := Tex.color_mat(Color(0.86, 0.66, 0.5), {"roughness": 0.7})
-	var sleeve := Tex.mat("cloth", Color(0.3, 0.36, 0.43), false, 3.0)
-	var cuff := Tex.mat("cloth", Color(0.22, 0.26, 0.31), false, 3.0)
+	var skin := Tex.color_mat(skin_c, {"roughness": 0.7})
+	var sleeve := Tex.mat("cloth", sleeve_c, false, 3.0)
+	var cuff := Tex.mat("cloth", sleeve_c.darkened(0.25), false, 3.0)
 	arm_r = _make_arm(1.0, skin, sleeve, cuff)
 	arm_l = _make_arm(-1.0, skin, sleeve, cuff)
 	if wid == "fists":

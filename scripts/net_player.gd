@@ -20,8 +20,11 @@ var bubble_t := 0.0
 var snd_t := 0.0
 var _lbl_key := ""
 
-func setup_net(g, pid: int, nm: String, pos: Vector3) -> void:
-	setup(g, "player", pos, {"hp": 100.0})
+func setup_net(g, pid: int, nm: String, pos: Vector3, lk: Dictionary = {}) -> void:
+	var opts := {"hp": 100.0}
+	if not lk.is_empty():
+		opts["look"] = lk
+	setup(g, "player", pos, opts)
 	peer_id = pid
 	faction = "player"
 	display_name = nm
@@ -85,6 +88,24 @@ func apply_state(p: Vector3, yw: float, spd: float, flags: int, wid: String) -> 
 			hp = max_hp
 			model.body.rotation.x = 0.0
 			model.body.position.y = 0.0
+
+## 0.36: игрок сменил внешность (редактор персонажа, зеркало) — модель собирается заново
+func set_look(lk: Dictionary) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	var old := model
+	var g := String(old.gesture)
+	var gt := float(old.gesture_t)
+	model = Humanoid.new()
+	model.app = lk
+	model.build("player", weapon_id)
+	add_child(model)
+	model.gesture = g
+	model.gesture_t = gt
+	if not alive:
+		model.animate(phase, 0.0, pose, 0.0, maxf(dead_t, 2.0), false)
+	remove_child(old)
+	old.queue_free()
 
 ## Урон по другому игроку считает его владелец (с учётом брони); здесь только кровь и отправка
 func take_damage(amount: float, source: Object, dir: Vector3) -> void:

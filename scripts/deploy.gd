@@ -3,13 +3,13 @@ extends RefCounted
 ## Размещаемые постройки: ящик, печь, верстаки, спальник, кровать и шкаф строителя. Модели, коллизия, работа печи и шкафа.
 
 const NAMES := {"box": "Деревянный ящик", "furnace": "Печь", "workbench1": "Верстак ур. 1", "workbench2": "Верстак ур. 2",
-	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник", "crystal_lamp": "Хрустальный светильник",
+	"sleeping_bag": "Спальник", "bed": "Кровать", "campfire": "Костёр", "cupboard": "Шкаф строителя", "wall_lamp": "Настенный светильник", "crystal_lamp": "Хрустальный светильник", "mirror": "Зеркало",
 	"raft": "Плот", "motor_boat": "Моторная лодка", "rain_barrel": "Бочка для дождя",
 	"planter": "Грядка", "composter": "Компостер",
 	"car": "Пикап", "motorbike": "Мотоцикл", "refinery": "Перегонный куб", "pumpjack": "Нефтекачалка"}
 const SIZES := {"box": Vector3(1.0, 0.7, 0.65), "furnace": Vector3(1.1, 1.5, 1.1), "workbench1": Vector3(1.8, 1.0, 0.85), "workbench2": Vector3(1.8, 1.0, 0.85),
 	"sleeping_bag": Vector3(1.9, 0.22, 0.85), "bed": Vector3(2.1, 0.62, 1.1), "campfire": Vector3(1.1, 0.35, 1.1),
-	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4), "crystal_lamp": Vector3(0.42, 0.5, 0.42),
+	"cupboard": Vector3(0.95, 1.8, 0.55), "wall_lamp": Vector3(0.3, 0.5, 0.4), "crystal_lamp": Vector3(0.42, 0.5, 0.42), "mirror": Vector3(0.8, 1.7, 0.4),
 	"raft": Vector3(2.0, 0.5, 3.0), "motor_boat": Vector3(1.7, 0.85, 4.4), "rain_barrel": Vector3(0.8, 1.0, 0.8),
 	"planter": Vector3(1.9, 0.36, 1.9), "composter": Vector3(1.0, 0.95, 1.0),
 	"car": Vector3(2.0, 1.6, 4.1), "motorbike": Vector3(0.8, 1.2, 2.1), "refinery": Vector3(1.4, 2.2, 1.1), "pumpjack": Vector3(1.2, 2.6, 3.2)}
@@ -173,6 +173,19 @@ static func model(kind: String) -> Node3D:
 	var metal := Tex.mat("metal", Color(0.62, 0.64, 0.66), false, 1.5, {"metallic": 0.6, "roughness": 0.45})
 	var rust := Tex.mat("rust", Color.WHITE, false, 1.5, {"metallic": 0.3, "roughness": 0.7})
 	match kind:
+		"mirror":
+			# 0.36: зеркало в полный рост на подставке — E открывает редактор персонажа
+			var glass := Tex.color_mat(Color(0.86, 0.9, 0.93), {"roughness": 0.04, "metallic": 1.0})
+			for s in [-1.0, 1.0]:
+				_mi(Models.box(Vector3(0.06, 1.18, 0.06)), dark_wood, Vector3(s * 0.36, 0.59, 0), g)
+				_mi(Models.box(Vector3(0.08, 0.06, 0.38)), dark_wood, Vector3(s * 0.36, 0.03, 0), g)
+				_mi(Models.box(Vector3(0.05, 1.32, 0.06)), dark_wood, Vector3(s * 0.305, 0.98, 0), g)
+				_mi(Models.cyl(0.028, 0.028, 0.05, 10), metal, Vector3(s * 0.4, 1.0, 0), g, Vector3(0, 0, PI / 2.0))
+			_mi(Models.box(Vector3(0.66, 1.3, 0.03)), planks, Vector3(0, 0.98, -0.014), g)
+			_mi(Models.box(Vector3(0.56, 1.22, 0.012)), glass, Vector3(0, 0.98, 0.008), g)
+			_mi(Models.box(Vector3(0.66, 0.05, 0.06)), dark_wood, Vector3(0, 1.62, 0), g)
+			_mi(Models.box(Vector3(0.66, 0.05, 0.06)), dark_wood, Vector3(0, 0.34, 0), g)
+			_mi(Models.box(Vector3(0.7, 0.045, 0.045)), dark_wood, Vector3(0, 0.16, 0), g)
 		"crystal_lamp":
 			# 0.33: друза хрусталя со светящимися грибами в железной оправе — светит всегда, без топлива
 			var iron2 := Tex.color_mat(Color(0.2, 0.2, 0.21), {"roughness": 0.5, "metallic": 0.55})

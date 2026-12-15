@@ -247,6 +247,7 @@ func setup(g) -> void:
 	camera.far = 3000.0
 	camera.position.y = EYE
 	add_child(camera)
+	ViewModel.set_look(g.my_look())
 	vm = ViewModel.new()
 	camera.add_child(vm)
 	fishing = Fishing.new(self)
@@ -1090,11 +1091,24 @@ func stop_gesture() -> void:
 	gesture_t = 0.0
 	game.net.send_gesture("")
 
+## 0.36: внешность сменилась — тело для вида со стороны и руки от первого лица собираются заново
+func refresh_look() -> void:
+	if self_body != null:
+		var was := self_body.visible
+		self_body.queue_free()
+		self_body = null
+		if was:
+			_ensure_self_body()
+			self_body.visible = true
+	ViewModel.set_look(game.my_look())
+	build_viewmodel()
+
 ## Своё тело для вида со стороны (жесты, 0.28: езда) — создаётся при первой надобности
 func _ensure_self_body() -> void:
 	if self_body != null:
 		return
 	self_body = Humanoid.new()
+	self_body.app = game.my_look()     # 0.36: как в редакторе персонажа
 	self_body.build("player", "")
 	self_body.top_level = true
 	self_body.visible = false

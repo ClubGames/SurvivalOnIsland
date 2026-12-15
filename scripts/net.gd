@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 22   # 22 — пещеры 0.35: жаровни и алтарь (c_brazier, печать и порядок в состоянии алтаря); 21 — машины и мотоциклы (езда, сигнал), нефть, перегонный куб, нефтекачалка; 20 — чат, быстрые фразы, команды, здоровье в состоянии игрока, жесты для зашедших позже; 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 23   # 23 — внешность игроков из редактора персонажа (p_look, looks в мире); 22 — пещеры 0.35: жаровни и алтарь (c_brazier, печать и порядок в состоянии алтаря); 21 — машины и мотоциклы (езда, сигнал), нефть, перегонный куб, нефтекачалка; 20 — чат, быстрые фразы, команды, здоровье в состоянии игрока, жесты для зашедших позже; 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -27,6 +27,7 @@ var host_ip := ""
 var ready_local := false  # клиент получил мир и играет
 var players := {}         # peer_id -> {"name": String, "ready": bool}
 var puppets := {}         # peer_id -> NetPlayer
+var looks := {}           # 0.36: peer_id -> внешность (Appearance) — для кукол и зашедших позже
 var known := {}           # хозяин: id NPC, о которых клиенты уже знают
 var client_actors := {}   # клиент: id NPC -> Actor
 var stash := {}           # хозяин: имя -> состояние игрока (вещи, позиция); пишется в сохранение
@@ -135,6 +136,7 @@ func host() -> bool:
 	mode = "host"
 	ready_local = true
 	players = {1: {"name": my_name, "ready": true}}
+	looks = {1: game.my_look()}
 	known.clear()
 	busy.clear()
 	if game.world != null:
@@ -176,6 +178,7 @@ func stop() -> void:
 	mode = ""
 	ready_local = false
 	players.clear()
+	looks.clear()
 	for p in puppet_list():
 		p.queue_free()
 	puppets.clear()
@@ -277,6 +280,7 @@ func _on_peer_disconnected(id: int) -> void:
 		var nm := String(players.get(id, {}).get("name", "Игрок"))
 		var was_ready: bool = players.get(id, {}).get("ready", false)
 		players.erase(id)
+		looks.erase(id)
 		_remove_puppet(id)
 		_clear_busy(id)
 		print("[net] отключился %s (%d)" % [nm, id])
@@ -306,10 +310,27 @@ func _add_puppet(pid: int, nm: String) -> void:
 		return
 	var np := NetPlayer.new()
 	var sp: Vector3 = game.player.position if game.player != null else Vector3.ZERO
-	np.setup_net(game, pid, nm, sp + Vector3(0, -50, 0))
+	np.setup_net(game, pid, nm, sp + Vector3(0, -50, 0), looks.get(pid, {}))
 	np.has_state = false
 	np.visible = false
 	puppets[pid] = np
+
+## 0.36: своя внешность — всем (после входа и после зеркала). Хозяин помнит внешность каждого для зашедших позже
+func send_look() -> void:
+	if mode == "" or not ready_local:
+		return
+	var lk: Dictionary = game.my_look()
+	looks[my_id()] = lk
+	rpc("p_look", lk)
+
+@rpc("any_peer", "call_remote", "reliable")
+func p_look(lk: Dictionary) -> void:
+	var sid := multiplayer.get_remote_sender_id()
+	var d := Appearance.clean(lk)
+	looks[sid] = d
+	var p = puppets.get(sid)
+	if p != null and is_instance_valid(p):
+		p.set_look(d)
 
 func _remove_puppet(pid: int) -> void:
 	if puppets.has(pid):
@@ -395,6 +416,7 @@ func c_loaded() -> void:
 	data["busy"] = busy.duplicate()
 	data["teams"] = teams.duplicate()
 	data["gest"] = _gesture_states(id)
+	data["looks"] = looks.duplicate(true)
 	rpc_id(id, "h_world", data)
 	var all: Array = []
 	for a in game.actors:
@@ -416,6 +438,10 @@ func h_world(data: Dictionary) -> void:
 	if game.weather != null:
 		game.weather.load_state(data.get("weather", {}))
 	players = {my_id(): {"name": my_name, "ready": true}}
+	looks = {}
+	var lks: Dictionary = data.get("looks", {})
+	for lp in lks:
+		looks[int(lp)] = Appearance.clean(lks[lp])
 	var roster: Dictionary = data["players"]
 	for pid in roster:
 		players[int(pid)] = {"name": String(roster[pid]), "ready": true}
@@ -430,6 +456,7 @@ func h_world(data: Dictionary) -> void:
 	if not you.is_empty() and bool(you.get("alive", true)):
 		apply_player_state(you)
 	ready_local = true
+	send_look()
 	_set_status("Подключено к %s" % host_name)
 	print("[net] мир получен: объектов %d, игроков %d" % [game.world.interactables.size(), players.size()])
 	game.hud.message("Вы в игре у %s. Игроков: %d из %d" % [host_name, players.size(), MAX_PLAYERS], "good")
@@ -442,6 +469,7 @@ func h_join(pid: int, nm: String) -> void:
 @rpc("authority", "call_remote", "reliable")
 func h_leave(pid: int) -> void:
 	players.erase(pid)
+	looks.erase(pid)
 	_remove_puppet(pid)
 	_clear_busy(pid)
 
@@ -1881,6 +1909,16 @@ func c_test(what: String, arg: int) -> void:
 			for it in game.world.interactables:
 				if String(it.get("type", "")) == "container" and String(it.get("kind", "")) == "altar":
 					res = "%s|%d" % [bool(it["sealed"]), Caves.puzzle_seq(it).size()]
+		"puppet_look":
+			# 0.36: как хозяин видит гостя: "причёска|очки|головной убор"
+			var pl = puppets.get(s)
+			res = "нет"
+			if pl != null and is_instance_valid(pl):
+				var lk: Dictionary = pl.model.look
+				res = "%s|%s|%s" % [String(lk.get("hairstyle", "")), String(lk.get("glasses", "")), String(lk.get("head", ""))]
+		"host_look":
+			var hl: Dictionary = game.my_look()
+			res = "%s|%s|%s" % [String(hl["hair"]), String(hl["glasses"]), String(hl["head"])]
 		"burning":
 			res = false
 			for a in game.actors:

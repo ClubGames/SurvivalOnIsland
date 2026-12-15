@@ -1,7 +1,8 @@
 extends Node
 ## Точка входа: меню, игровой цикл, директор событий (зомби, банды, жители), бой и взаимодействие
 
-var settings := {"sens": 1.0, "vol": 0.6, "quality": "med", "name": "", "last_ip": ""}
+var settings := {"sens": 1.0, "vol": 0.6, "quality": "med", "name": "", "last_ip": "", "look": {}}
+var look := {}               # 0.36: внешность своего выжившего (редактор персонажа, Appearance)
 var sfx: Sfx
 var hud: Hud
 var game3d: Node3D
@@ -180,6 +181,8 @@ func _load_settings() -> void:
 		settings["quality"] = cf.get_value("game", "quality", "med")
 		settings["name"] = cf.get_value("game", "name", "")
 		settings["last_ip"] = cf.get_value("game", "last_ip", "")
+		var lk = cf.get_value("game", "look", {})
+		settings["look"] = Appearance.clean(lk) if lk is Dictionary and not (lk as Dictionary).is_empty() else {}
 
 func save_settings() -> void:
 	settings["sens"] = hud.menu_sens.value
@@ -534,6 +537,36 @@ func start_game() -> void:
 	_menu_loading = false
 	hud.loading_lbl.text = ""
 
+# ---------------- 0.36: внешность (редактор персонажа) ----------------
+## Внешность из профиля игрока; в первый раз — случайный выживший
+func profile_look() -> Dictionary:
+	var d = settings.get("look", {})
+	if not (d is Dictionary) or (d as Dictionary).is_empty():
+		d = Appearance.random()
+		settings["look"] = d
+	return Appearance.clean(d)
+
+func my_look() -> Dictionary:
+	if look.is_empty():
+		look = profile_look()
+	return look
+
+## Новая внешность: своё тело и руки, профиль (live — из редактора: запомнить и показать другим игрокам)
+func set_look(lk: Dictionary, live: bool = true) -> void:
+	look = Appearance.clean(lk)
+	if player != null and is_instance_valid(player):
+		player.refresh_look()
+	if live:
+		settings["look"] = look.duplicate()
+		save_settings()
+		net.send_look()
+
+## «Начать» в карточке нового острова: сначала редактор персонажа, «На остров!» — генерация
+func new_game_flow() -> void:
+	if _menu_loading:
+		return
+	hud.open_char("new")
+
 # ---------------- сетевая игра ----------------
 func set_player_name(nm: String) -> void:
 	nm = nm.strip_edges().left(20)
@@ -645,6 +678,7 @@ func _init_game(sd: int, save: Dictionary = {}, tgen: int = -1) -> void:
 	spawn_cool.clear()
 	npc_doors.clear()
 	seed_v = sd
+	look = profile_look()     # 0.36: сохранение потом может вернуть своего выжившего (SaveGame.apply)
 	_apply_quality()
 	game3d = Node3D.new()
 	game3d.name = "Game3D"
@@ -1985,6 +2019,8 @@ func prompt_for(it) -> String:
 					return "[E] Компостер — компоста: %d" % Inv.count(it["items"], "compost")
 				"crystal_lamp":
 					return "[E] Забрать: хрустальный светильник (светит сам, без масла)"
+				"mirror":
+					return "[E] Зеркало — сменить внешность"
 				"sleeping_bag", "bed":
 					if not owns_spawn(it):
 						return "%s игрока %s" % [it["name"], it["owner"]]
@@ -2101,6 +2137,8 @@ func interact_with(it) -> void:
 					pickup_deploy(it)
 			elif String(it["kind"]) == "crystal_lamp":
 				pickup_deploy(it)
+			elif String(it["kind"]) == "mirror":
+				hud.open_char("mirror")
 			else:
 				if not _open_busy_check(it):
 					return
@@ -10573,6 +10611,29 @@ func _net_test_vehicle() -> void:
 	player.position = keep_p
 	player.velocity = Vector3.ZERO
 
+func _net_test_look() -> void:
+	var nl_host: Variant = await _nt_ask("host_look")
+	var nl_p = net.puppets.get(1)
+	var nl_seen := "нет"
+	if nl_p != null and is_instance_valid(nl_p):
+		var nl_lk: Dictionary = nl_p.model.look
+		nl_seen = "%s|%s|%s" % [String(nl_lk.get("hairstyle", "")), String(nl_lk.get("glasses", "")), String(nl_lk.get("head", ""))]
+	_nt_check(nl_host != null and String(nl_host) == nl_seen, "внешность хозяина на его кукле у гостя: %s (у хозяина %s)" % [nl_seen, str(nl_host)])
+	var nl_new := my_look().duplicate()
+	nl_new["hair"] = "mohawk"
+	nl_new["glasses"] = "round"
+	nl_new["head"] = "none"
+	set_look(nl_new, true)
+	var nl_ok := false
+	var nl_got: Variant = null
+	for i in 10:
+		await get_tree().create_timer(0.4).timeout
+		nl_got = await _nt_ask("puppet_look")
+		if String(nl_got) == "mohawk|round|none":
+			nl_ok = true
+			break
+	_nt_check(nl_ok, "новую внешность гостя (как после зеркала) видит хозяин: %s" % str(nl_got))
+
 func _net_test_altar() -> void:
 	var nt_pz := {}
 	for c in world.caves:
@@ -10609,6 +10670,201 @@ func _net_test_altar() -> void:
 		nt_all = nt_all and bool(b["lit"])
 	_nt_check(nt_all, "у гостя горят все три жаровни")
 	player.weapon = nt_keep_w
+
+# ---------------- 0.36: редактор персонажа ----------------
+## Подпись модели: число вершин и «сумма» их положений — разные детали дают разные подписи
+func _v36_sig(lk: Dictionary) -> String:
+	var h := Humanoid.new()
+	h.app = lk
+	h.build("player", "")
+	var n := 0
+	var acc := 0.0
+	for mi in h.meshes:
+		var am := mi.mesh as ArrayMesh
+		if am == null:
+			continue
+		for si in am.get_surface_count():
+			var vv: PackedVector3Array = am.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
+			n += vv.size()
+			for v in vv:
+				acc += v.x * 1.3 + v.y * 2.1 + v.z * 3.7
+	var sc: float = h.body.scale.y
+	h.free()
+	return "%d:%.4f:%.3f" % [n, acc, sc]
+
+func _test_v360() -> bool:
+	var errs: Array = []
+	_log("V36: редактор персонажа")
+	var v36_keep := my_look().duplicate()
+	var v36_keep_set: Dictionary = (settings.get("look", {}) as Dictionary).duplicate()
+	# 1. внешность из любого словаря — только допустимые значения; случайная — уже правильная; переживает JSON
+	var v36_bad := Appearance.clean({"hair": "кринж", "skin": 99, "height": -50, "fem": "да", "glasses": 5, "hat_c": 2.0})
+	if String(v36_bad["hair"]) != "short" or int(v36_bad["skin"]) != Appearance.SKINS.size() - 1 or int(v36_bad["height"]) != -3 \
+			or bool(v36_bad["fem"]) or String(v36_bad["glasses"]) != "none" or int(v36_bad["hat_c"]) != 2:
+		errs.append("clean пропустил мусор: %s" % str(v36_bad))
+	var v36_rng := RandomNumberGenerator.new()
+	v36_rng.seed = 36
+	var v36_var := {}
+	for i in 40:
+		var v36_r := Appearance.random(v36_rng)
+		if str(Appearance.clean(v36_r)) != str(v36_r):
+			errs.append("случайная внешность неправильная: %s" % str(v36_r))
+			break
+		var v36_js: Variant = JSON.parse_string(JSON.stringify(v36_r))
+		if str(Appearance.clean(v36_js)) != str(v36_r):
+			errs.append("внешность не пережила JSON: %s → %s" % [str(v36_r), str(Appearance.clean(v36_js))])
+			break
+		v36_var[String(v36_r["hair"])] = true
+	if v36_var.size() < 5:
+		errs.append("случайные причёски однообразны: %s" % str(v36_var.keys()))
+	# 2. каждый вариант каждой настройки меняет модель (и все варианты различимы)
+	var v36_base := Appearance.defaults()
+	v36_base["head"] = "none"
+	v36_base["sleeves"] = "short"
+	var v36_total := 0
+	for key in Appearance.OPTS:
+		var v36_sigs := {}
+		for id in Appearance.ids(key):
+			var v36_lk := v36_base.duplicate()
+			v36_lk[key] = id
+			var v36_s := _v36_sig(v36_lk)
+			if v36_sigs.has(v36_s):
+				errs.append("%s: «%s» выглядит так же, как «%s»" % [key, id, v36_sigs[v36_s]])
+			v36_sigs[v36_s] = id
+			v36_total += 1
+	for key in ["freckles", "fem"]:
+		var v36_a := v36_base.duplicate()
+		var v36_b := v36_base.duplicate()
+		v36_b[key] = true
+		if _v36_sig(v36_a) == _v36_sig(v36_b):
+			errs.append("%s: модель не меняется" % key)
+	var v36_lo := v36_base.duplicate()
+	v36_lo["height"] = -3
+	var v36_hi := v36_base.duplicate()
+	v36_hi["height"] = 3
+	var v36_hl := Humanoid.new()
+	v36_hl.app = v36_lo
+	v36_hl.build("player", "")
+	var v36_hh := Humanoid.new()
+	v36_hh.app = v36_hi
+	v36_hh.build("player", "")
+	_log("V36: вариантов проверено %d; рост %.3f…%.3f" % [v36_total, v36_hl.body.scale.y, v36_hh.body.scale.y])
+	if v36_hh.body.scale.y - v36_hl.body.scale.y < 0.1:
+		errs.append("рост почти не меняется: %.3f…%.3f" % [v36_hl.body.scale.y, v36_hh.body.scale.y])
+	v36_hl.free()
+	v36_hh.free()
+	# NPC без внешности — по-прежнему случайные
+	var v36_np := Humanoid.new()
+	v36_np.build("villager", "")
+	if v36_np.look.has("glasses"):
+		errs.append("у жителя появились детали из редактора")
+	v36_np.free()
+	# 3. редактор у зеркала: варианты, позы, эмоции, камера, «Готово»
+	var v36_md := spawn_deploy_local("mirror", player.position + Vector3(1.6, 0, 0), 0.0)
+	if not Items.ITEMS.has("mirror") or not Crafting.RECIPES.has("mirror") or not Icons.has("mirror"):
+		errs.append("зеркало: нет предмета, рецепта или иконки")
+	if not prompt_for(v36_md).contains("Зеркало"):
+		errs.append("у зеркала нет подсказки: «%s»" % prompt_for(v36_md))
+	interact_with(v36_md)
+	if hud.panel != "char" or hud.char_ui.mode != "mirror" or hud.char_ui.model == null:
+		errs.append("зеркало не открыло редактор (панель «%s»)" % hud.panel)
+	else:
+		var ce: CharEditor = hud.char_ui
+		ce.set_opt("hair", "mohawk")
+		ce.set_opt("glasses", "round")
+		ce.set_opt("head", "none")
+		ce.set_opt("paint", "stripes")
+		ce.set_opt("skin", 5)
+		var v36_rows := 0
+		for key in ce.rows:
+			v36_rows += (ce.rows[key] as Dictionary).size()
+		var v36_mlk: Dictionary = ce.model.look
+		_log("V36: в редакторе кнопок %d, ползунков %d; модель %s" % [v36_rows, ce.sliders.size(), str(v36_mlk)])
+		if String(v36_mlk["hairstyle"]) != "mohawk" or String(v36_mlk["glasses"]) != "round" or String(v36_mlk["paint"]) != "stripes":
+			errs.append("редактор не применил варианты: %s" % str(v36_mlk))
+		if not (ce.rows["hair"]["mohawk"] as Button).button_pressed or (ce.rows["hair"]["short"] as Button).button_pressed:
+			errs.append("кнопки не показывают выбор")
+		for ps in ["walk", "run", "crouch", "sit", "normal"]:
+			ce.set_pose(ps)
+			for i in 5:
+				ce.tick_view(0.1)
+		ce.play_emote("wave")
+		ce.tick_view(0.1)
+		if String(ce.model.gesture) != "wave":
+			errs.append("эмоция в редакторе не играет")
+		ce.set_zoom(1.0)
+		for i in 40:
+			ce.tick_view(0.05)
+		var v36_face_d := ce.cam.position.distance_to(Vector3(0, 1.75, 0))
+		if v36_face_d > 1.6:
+			errs.append("камера не приблизилась к лицу: %.2f м" % v36_face_d)
+		ce.set_zoom(0.0)
+		for i in 40:
+			ce.tick_view(0.05)
+		if shots_dir != "":
+			ce.yaw = 0.45
+			await _frames(8)
+			await _shot("36_editor", 800)
+			ce.set_zoom(1.0)
+			for i in 40:
+				ce.tick_view(0.05)
+			await _frames(8)
+			await _shot("36_face", 800)
+			ce.set_zoom(0.0)
+		ce.confirm()
+		if hud.panel != "" or String(my_look()["hair"]) != "mohawk" or String((settings["look"] as Dictionary).get("hair", "")) != "mohawk":
+			errs.append("«Готово» не сохранило внешность (панель «%s», %s)" % [hud.panel, str(my_look())])
+		player._ensure_self_body()
+		if String(player.self_body.look.get("hairstyle", "")) != "mohawk":
+			errs.append("своё тело не сменило внешность: %s" % str(player.self_body.look))
+		if not ViewModel.skin_c.is_equal_approx(Appearance.color(my_look(), "skin")):
+			errs.append("руки от первого лица не сменили цвет кожи")
+		var v36_sv: Dictionary = SaveGame.collect(self)
+		if String((v36_sv["player"] as Dictionary).get("look", {}).get("hair", "")) != "mohawk":
+			errs.append("внешность не попала в сохранение")
+		# «Отмена» ничего не меняет
+		hud.open_char("mirror")
+		hud.char_ui.set_opt("hair", "bald")
+		hud.char_ui.cancel()
+		if hud.panel != "" or String(my_look()["hair"]) != "mohawk":
+			errs.append("«Отмена» изменила внешность")
+	hud.close_panel(true)
+	if shots_dir != "":
+		# четверо случайных выживших и зеркало — как они выглядят в мире днём
+		var v36_hour := hour
+		hour = 11.0
+		sky.update(hour)
+		var v36_p := player.position
+		var v36_figs: Array = []
+		var v36_r2 := RandomNumberGenerator.new()
+		v36_r2.seed = 2036
+		for i in 4:
+			var fx_ := v36_p.x - 1.8 + float(i) * 1.2
+			var fz_ := v36_p.z - 3.6
+			var fh := Humanoid.new()
+			fh.app = Appearance.random(v36_r2)
+			fh.build("player", "")
+			game3d.add_child(fh)
+			fh.position = Vector3(fx_, world.h(fx_, fz_), fz_)
+			fh.rotation.y = 0.25 - 0.17 * float(i)
+			fh.animate(0.0, 0.0, "normal", 0.0, 0.0, false)
+			v36_figs.append(fh)
+		_look_at(Vector3(v36_p.x, world.h(v36_p.x, v36_p.z - 3.6) + 1.0, v36_p.z - 3.6))
+		await _frames(8)
+		await _shot("36_lineup", 800)
+		for fh in v36_figs:
+			fh.queue_free()
+		hour = v36_hour
+		sky.update(hour)
+	pickup_deploy(v36_md)
+	set_look(v36_keep, false)
+	settings["look"] = v36_keep_set
+	if errs.is_empty():
+		_log("V36 OK")
+		return true
+	for e in errs:
+		_log("V36 ОШИБКА: " + str(e))
+	return false
 
 ## Ответ хозяина на проверку (Net.ask)
 func _nt_ask(what: String, arg: int = 0) -> Variant:
@@ -10788,6 +11044,8 @@ func _net_test_client() -> void:
 		_nt_check(player.count(String(col["item"])) > c0, "подобран %s" % String(col["item"]))
 	# 0.35: алтарь в пещере — гость зажигает жаровни, решает хозяин, открытый алтарь видят оба
 	await _net_test_altar()
+	# 0.36: внешность игроков из редактора персонажа
+	await _net_test_look()
 	# постройка
 	var bp := player.position + Vector3(3.5, 0, 0)
 	bp.y = world.h(bp.x, bp.z)
@@ -12561,6 +12819,12 @@ func _run_autotest() -> void:
 		_log("V33 FAIL")
 		await _frames(2)
 		get_tree().quit(35)
+		return
+	var v360_ok: bool = await _test_v360()
+	if not v360_ok:
+		_log("V36 FAIL")
+		await _frames(2)
+		get_tree().quit(36)
 		return
 	# окна с иконками — для проверки скриншотами
 	if not player.alive:

@@ -82,6 +82,7 @@ var gesture_ui: GestureWheel      # колесо эмоций [B] (0.26)
 var phrase_ui: GestureWheel       # колесо быстрых фраз [T] (0.27)
 var chat_ui: ChatUI               # чат [Enter] (0.27)
 var console: DevConsole            # консоль разработчика [Ё] / [F1] (0.28.1)
+var char_ui: CharEditor            # 0.36: редактор персонажа (новая игра, меню «Персонаж», зеркало)
 var _hint_at := {}                # подсказка -> когда показывали (чтобы не сыпать одно и то же)
 var village_ui: VillageUI
 var farm_ui: FarmUI
@@ -180,6 +181,10 @@ func _ready() -> void:
 	phrase_ui.build(hud_root)
 	_build_menu()
 	_build_pause()
+	var cs := _screen("char", 0.0)
+	char_ui = CharEditor.new()
+	char_ui.setup(self)
+	cs.add_child(char_ui)
 	inv_ui = InvUI.new(self)
 	inv_ui.build()
 	build_ui = BuildUI.new(self)
@@ -1428,12 +1433,20 @@ func open_panel(name: String) -> void:
 		panels[k].visible = (k == name)
 	panel = name
 	if game.running:
-		hud_root.visible = name != "inventory" and name != "craft"
+		hud_root.visible = name != "inventory" and name != "craft" and name != "char"
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_prompt("")
 	crosshair.visible = false
 	if name != "menu" and is_instance_valid(game.player):
 		update_hud(0.0)
+
+## 0.36: редактор персонажа: "new" — перед новой игрой, "menu" — из меню, "mirror" — у зеркала
+func open_char(m: String) -> void:
+	var lk: Dictionary = game.my_look() if m == "mirror" else game.profile_look()
+	if panel == "menu":
+		game.net.stop_listen()
+	open_panel("char")
+	char_ui.begin(m, lk)
 
 func close_panel(force: bool = false) -> void:
 	if panel == "death" and not force:
@@ -1520,8 +1533,8 @@ void fragment(){
 	info_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left.add_child(info_pad)
 	menu_save_info.set_meta("pad", info_pad)
-	for e in [["load", "Загрузить"], ["new", "Новая игра"], ["net", "Сетевая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
-		var b := _button(e[1], _menu_card.bind(e[0]), 26, "MenuItem")
+	for e in [["load", "Загрузить"], ["new", "Новая игра"], ["char", "Персонаж"], ["net", "Сетевая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
+		var b := _button(e[1], _menu_card.bind(e[0]) if e[0] != "char" else open_char.bind("menu"), 26, "MenuItem")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		left.add_child(b)
 	var qb := _button("Выход", Callable(game.get_tree(), "quit"), 26, "MenuItem")
@@ -1572,7 +1585,7 @@ void fragment(){
 	menu_new_note = _label("Новая игра получит своё сохранение — старые останутся в списке «Загрузить».", 14, C_DIM)
 	menu_new_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cn.add_child(menu_new_note)
-	var start := _button("Начать", Callable(game, "start_game"), 22, "Primary")
+	var start := _button("Начать", Callable(game, "new_game_flow"), 22, "Primary")
 	cn.add_child(start)
 
 	var cl := _menu_card_panel(holder, "load", "Сохранения")
