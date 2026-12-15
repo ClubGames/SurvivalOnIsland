@@ -15,7 +15,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 112
     steps:
       - uses: actions/checkout@v4
 
@@ -94,7 +94,7 @@ jobs:
         run: |
           set +e
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools > /dev/null
-          timeout -k 10 600 xvfb-run -a -s "-screen 0 1600x900x24" stdbuf -oL -eL ~/godot/godot --rendering-driver vulkan --resolution 1600x900 -- --shots=/tmp/shots --seed=12345 2>&1 | tee /tmp/shots.log
+          timeout -k 10 4300 xvfb-run -a -s "-screen 0 1600x900x24" stdbuf -oL -eL ~/godot/godot --rendering-driver vulkan --resolution 1600x900 -- --shots=/tmp/shots --seed=12345 2>&1 | tee /tmp/shots.log
           python3 .github/scripts/annotate.py /tmp/shots.log "Скриншоты" 0
           ls -la /tmp/shots || true
 
@@ -114,7 +114,12 @@ jobs:
           print(json.dumps({"name": "shot-" + sys.argv[2], "head_sha": __import__('os').environ['GITHUB_SHA'], "status": "completed", "conclusion": "neutral",
                             "output": {"title": sys.argv[2], "summary": "jpeg base64 (%d chars)" % len(data), "text": data[:65000]}}))
           PY
-            gh api repos/${{ github.repository }}/check-runs --input /tmp/payload.json > /dev/null && echo "posted $name"
+            # GitHub ограничивает частоту создания check runs: пауза между снимками и повтор при отказе
+            for try in 1 2 3 4; do
+              if gh api repos/${{ github.repository }}/check-runs --input /tmp/payload.json > /dev/null; then echo "posted $name"; break; fi
+              sleep $((try * 20))
+            done
+            sleep 1
           done
 
       - name: Upload screenshots

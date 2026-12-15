@@ -31,9 +31,11 @@ var clock_lbl: Label
 var phase_icon: Control
 var phase_box: HBoxContainer
 var nightwarn_lbl: Label
+var down_lbl: Label          # «ВЫ РАНЕНЫ» и сколько осталось
+var down_sub: Label
+var hold_bar: ProgressBar    # удержание E: поднять товарища / аптечка / сдаться
 var save_box: HBoxContainer
 var bars := {}             # id -> {row, bar, val}
-var scrap_lbl: Label
 var ammo_box: VBoxContainer
 var ammo_mag: Label
 var ammo_res: Label
@@ -46,7 +48,9 @@ var hot_slots: Array = []  # [{panel, holder, num, ammo, count, shown}]
 var minimap: Control
 var compass: Control
 var crosshair: Control
+var scope: ColorRect          # оптический прицел винтовки (ПКМ)
 var vignette: ColorRect
+var under_fx: ColorRect      # 0.31: под водой — сине-зелёный оттенок и рамка маски
 var nearmiss: ColorRect
 var hit_t := 0.0
 var hit_head := false
@@ -55,6 +59,8 @@ var nearmiss_t := 0.0
 var pulse := 0.0
 var map_tex: Texture2D
 var _last_weapon := ""
+var effects_box: HBoxContainer   # плашки эффектов над полосками здоровья: температура, отравление, тошнота (0.18)
+var _eff_badges := {}            # id -> {panel, label}
 var _last_prompt := "-"
 
 # ---- меню
@@ -72,6 +78,16 @@ var menu_new_note: Label
 var inv_ui: InvUI
 var build_ui: BuildUI
 var markers_ui: MarkerUI
+var gesture_ui: GestureWheel      # колесо эмоций [B] (0.26)
+var phrase_ui: GestureWheel       # колесо быстрых фраз [T] (0.27)
+var chat_ui: ChatUI               # чат [Enter] (0.27)
+var console: DevConsole            # консоль разработчика [Ё] / [F1] (0.28.1)
+var char_ui: CharEditor            # 0.36: редактор персонажа (новая игра, меню «Персонаж», зеркало)
+var _hint_at := {}                # подсказка -> когда показывали (чтобы не сыпать одно и то же)
+var village_ui: VillageUI
+var farm_ui: FarmUI
+var quest_lbl: Label
+var _quest_lbl_t := 0.0
 var build_hint: Label
 var pickup_box: VBoxContainer
 var hud_queue: HBoxContainer
@@ -102,7 +118,12 @@ var menu_net_status: Label
 var pause_btns := {}
 var pause_net_lbl: Label
 var pause_host_btn: Button
+var pause_team_box: VBoxContainer     # 0.27: команда — кто в ней, позвать, принять, выйти
 var death_btns := {}
+var note_title: Label            # записка / журнал (сюжет 0.20)
+var note_text: Label
+var credits_stats: Label         # титры после спасения
+var credits_btns := {}
 var death_spawns: VBoxContainer   # кнопки «Очнуться: спальник / кровать»
 var _death_spawn_t := 0.0
 var net_lbl: Label
@@ -120,6 +141,8 @@ const C_SLOT := Color(0.11, 0.115, 0.12, 0.86)
 const C_SLOT_HI := Color(0.17, 0.165, 0.15, 0.95)
 
 const VITALS := [
+	# 0.31: воздух — виден только под водой и пока не восстановился (как выносливость)
+	["air", "Воздух", Color(0.55, 0.86, 1.0), "ui_air"],
 	["hp", "Здоровье", Color(0.9, 0.27, 0.25), "ui_health"],
 	["food", "Сытость", Color(0.93, 0.62, 0.24), "ui_food"],
 	["water", "Жажда", Color(0.3, 0.64, 0.96), "ui_thirst"],
@@ -127,9 +150,11 @@ const VITALS := [
 ]
 
 const MON_ICONS := {
+	"sunken": ["⚓", Color(0.45, 0.8, 1.0)],
 	"wreck": ["⚓", Color(0.9, 0.9, 0.9)], "village": ["⌂", Color(0.5, 1.0, 0.5)], "bandit_base": ["☠", Color(1.0, 0.35, 0.3)],
 	"lighthouse": ["♜", Color(1.0, 0.95, 0.6)], "radio": ["⚡", Color(1.0, 0.8, 0.4)], "military": ["✪", Color(0.7, 0.85, 0.5)],
-	"ruins": ["▙", Color(0.85, 0.75, 0.6)], "plane": ["✈", Color(0.8, 0.9, 1.0)],
+	"ruins": ["▙", Color(0.85, 0.75, 0.6)], "plane": ["✈", Color(0.8, 0.9, 1.0)], "islet": ["◆", Color(0.55, 0.9, 1.0)],
+	"cave": ["◗", Color(0.7, 0.85, 1.0)], "grotto": ["◗", Color(0.6, 0.75, 0.9)],
 }
 
 func _init(g) -> void:
@@ -148,16 +173,34 @@ func _ready() -> void:
 	root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(root)
 	_build_hud()
+	gesture_ui = GestureWheel.new(self)
+	gesture_ui.build(hud_root)
+	chat_ui = ChatUI.new(self)
+	chat_ui.build(hud_root)
+	phrase_ui = GestureWheel.new(self, ChatUI.PHRASES, "Быстрые фразы", "T")
+	phrase_ui.build(hud_root)
 	_build_menu()
 	_build_pause()
+	var cs := _screen("char", 0.0)
+	char_ui = CharEditor.new()
+	char_ui.setup(self)
+	cs.add_child(char_ui)
 	inv_ui = InvUI.new(self)
 	inv_ui.build()
 	build_ui = BuildUI.new(self)
 	build_ui.build()
 	_build_trade()
+	village_ui = VillageUI.new(self)
+	village_ui.build()
+	farm_ui = FarmUI.new(self)
+	farm_ui.build()
 	_build_map()
 	_build_death()
+	_build_note()
+	_build_credits()
 	_build_saves()
+	console = DevConsole.new(self)
+	console.build()
 	hud_root.visible = false
 
 static func _load_font(path: String, fallback: Array) -> Font:
@@ -415,11 +458,63 @@ func _build_hud() -> void:
 	vm.shader = vs
 	vignette.material = vm
 	hud_root.add_child(vignette)
+	under_fx = ColorRect.new()
+	under_fx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	under_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var us := Shader.new()
+	us.code = """shader_type canvas_item;
+uniform float mask = 0.0;
+uniform float t = 0.0;
+uniform vec2 res = vec2(1280.0, 720.0);
+void fragment() {
+	vec2 p = (UV - 0.5) * vec2(res.x / res.y, 1.0);
+	float d = length(UV - 0.5);
+	float caust = 0.5 + 0.5 * sin(p.x * 23.0 + t * 1.7) * sin(p.y * 19.0 - t * 1.3);
+	vec4 c = vec4(0.05, 0.32, 0.38, 0.16 + smoothstep(0.3, 0.8, d) * 0.4 - caust * 0.04);
+	// маска: одно широкое стекло со скруглёнными углами и выемкой под нос
+	vec2 q = abs(vec2(p.x, p.y + 0.03)) / vec2(0.8, 0.44);
+	float lens = pow(pow(q.x, 4.0) + pow(q.y, 4.0), 0.25);
+	float nose = 1.0 - smoothstep(0.0, 0.16, length((p - vec2(0.0, 0.5)) / vec2(0.75, 1.0)) - 0.02);
+	float frame = max(smoothstep(0.97, 1.03, lens), nose) * mask;
+	c = mix(c, vec4(0.02, 0.03, 0.035, 0.97), frame);
+	COLOR = c;
+}"""
+	var um := ShaderMaterial.new()
+	um.shader = us
+	under_fx.material = um
+	under_fx.visible = false
+	hud_root.add_child(under_fx)
 	nearmiss = ColorRect.new()
 	nearmiss.set_anchors_preset(Control.PRESET_FULL_RECT)
 	nearmiss.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	nearmiss.color = Color(1, 1, 1, 0)
 	hud_root.add_child(nearmiss)
+
+	# оптика винтовки: чёрное поле вокруг круглого окуляра, тонкое перекрестие с утолщениями
+	scope = ColorRect.new()
+	scope.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scope.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ss := Shader.new()
+	ss.code = """shader_type canvas_item;
+uniform vec2 res = vec2(1920.0, 1080.0);
+void fragment(){
+	vec2 p = (UV - vec2(0.5)) * res / res.y;
+	float r = length(p);
+	float ring = smoothstep(0.43, 0.45, r);
+	float edge = smoothstep(0.36, 0.45, r) * 0.55;
+	float lw = 0.0016;
+	float thick = 0.0045;
+	float cx = (abs(p.x) < lw || (abs(p.x) < thick && abs(p.y) > 0.16)) ? 1.0 : 0.0;
+	float cy = (abs(p.y) < lw || (abs(p.y) < thick && abs(p.x) > 0.16)) ? 1.0 : 0.0;
+	float cross = max(cx, cy) * (1.0 - ring);
+	float a = max(max(ring, edge), cross * 0.9);
+	COLOR = vec4(0.0, 0.0, 0.0, a);
+}"""
+	var sm := ShaderMaterial.new()
+	sm.shader = ss
+	scope.material = sm
+	scope.visible = false
+	hud_root.add_child(scope)
 
 	crosshair = Control.new()
 	crosshair.set_anchors_preset(Control.PRESET_CENTER)
@@ -446,6 +541,30 @@ func _build_hud() -> void:
 	prompt_box.add_child(prompt_key)
 	prompt_lbl = _label("", 19, C_TEXT, f_bold, true)
 	prompt_box.add_child(prompt_lbl)
+	hold_bar = ProgressBar.new()
+	hold_bar.show_percentage = false
+	hold_bar.set_anchors_preset(Control.PRESET_CENTER)
+	hold_bar.position = Vector2(-110, 96)
+	hold_bar.size = Vector2(220, 8)
+	hold_bar.add_theme_stylebox_override("background", _sb(Color(0, 0, 0, 0.45), 3, Color.TRANSPARENT, 0, 0))
+	hold_bar.add_theme_stylebox_override("fill", _sb(C_GOOD, 3, Color.TRANSPARENT, 0, 0))
+	hold_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hold_bar.visible = false
+	hud_root.add_child(hold_bar)
+	down_lbl = _label("", 40, Color(0.95, 0.32, 0.27), f_title, true)
+	down_lbl.set_anchors_preset(Control.PRESET_CENTER)
+	down_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down_lbl.position = Vector2(-400, -190)
+	down_lbl.size = Vector2(800, 50)
+	down_lbl.visible = false
+	hud_root.add_child(down_lbl)
+	down_sub = _label("", 17, C_TEXT, f_bold, true)
+	down_sub.set_anchors_preset(Control.PRESET_CENTER)
+	down_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down_sub.position = Vector2(-400, -138)
+	down_sub.size = Vector2(800, 50)
+	down_sub.visible = false
+	hud_root.add_child(down_sub)
 
 	# компас
 	compass = Control.new()
@@ -499,18 +618,7 @@ func _build_hud() -> void:
 	chips.add_child(save_box)
 	save_box.add_child(Icons.rect("ui_save", 22))
 	save_box.add_child(_label("Сохранено", 14, C_DIM, f_bold, true))
-	var sc := PanelContainer.new()
-	sc.theme_type_variation = "Chip"
-	sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sc.tooltip_text = "Ржавые компоненты"
-	chips.add_child(sc)
-	var srow := HBoxContainer.new()
-	srow.add_theme_constant_override("separation", 6)
-	sc.add_child(srow)
-	srow.add_child(Icons.rect("scrap", 26, C_ACC))
-	scrap_lbl = _label("0", 18, C_ACC, f_title)
-	scrap_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	srow.add_child(scrap_lbl)
+	# счётчик ржавых компонентов на главном экране убран: их видно в инвентаре и у торговца
 	# сетевая игра: кто в игре
 	net_lbl = _label("", 14, C_DIM, f_bold, true)
 	net_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -518,11 +626,18 @@ func _build_hud() -> void:
 	net_lbl.custom_minimum_size = Vector2(210, 0)
 	net_lbl.visible = false
 	topr.add_child(net_lbl)
+	# задания и стражник (0.16)
+	quest_lbl = _label("", 14, C_TEXT, f_bold, true)
+	quest_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	quest_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quest_lbl.custom_minimum_size = Vector2(210, 0)
+	quest_lbl.visible = false
+	topr.add_child(quest_lbl)
 
 	# левый низ: сообщения над показателями
 	msg_box = VBoxContainer.new()
 	msg_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	msg_box.position = Vector2(20, -420)
+	msg_box.position = Vector2(20, -452)
 	msg_box.size = Vector2(560, 250)
 	msg_box.alignment = BoxContainer.ALIGNMENT_END
 	msg_box.add_theme_constant_override("separation", 4)
@@ -564,6 +679,28 @@ func _build_hud() -> void:
 		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		row.add_child(val)
 		bars[def[0]] = {"row": row, "bar": pb, "val": val, "icon": ic, "color": def[2]}
+	# уголок эффектов: над полосками, слева
+	effects_box = HBoxContainer.new()
+	effects_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	effects_box.position = Vector2(20, -186)
+	effects_box.size = Vector2(760, 28)
+	effects_box.add_theme_constant_override("separation", 6)
+	effects_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_root.add_child(effects_box)
+	for e in [["temp", Color(0.55, 0.8, 1.0)], ["poison", Color(0.6, 0.85, 0.3)], ["nausea", Color(0.75, 0.9, 0.35)], ["wet", Color(0.45, 0.7, 1.0)], ["weather", Color(0.8, 0.85, 0.95)], ["boat", Color(0.95, 0.8, 0.45)]]:
+		var pc := PanelContainer.new()
+		var sb := _sb(Color(0, 0, 0, 0.55), 6, (e[1] as Color) * Color(1, 1, 1, 0.7), 1, 0)
+		sb.content_margin_left = 8
+		sb.content_margin_right = 8
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 2
+		pc.add_theme_stylebox_override("panel", sb)
+		pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pc.visible = false
+		var lb := _label("", 14, e[1], f_bold, true)
+		pc.add_child(lb)
+		effects_box.add_child(pc)
+		_eff_badges[e[0]] = {"panel": pc, "label": lb, "sb": sb}
 
 	# низ по центру: хотбар
 	wname_lbl = _label("", 18, C_TEXT, f_title, true)
@@ -606,7 +743,23 @@ func _build_hud() -> void:
 		cnt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		cnt.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		pc.add_child(cnt)
-		hot_slots.append({"panel": pc, "holder": holder, "num": num, "ammo": am, "count": cnt, "shown": "-"})
+		# полоска прочности внизу ячейки
+		var durh := Control.new()
+		durh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pc.add_child(durh)
+		var dbg := ColorRect.new()
+		dbg.color = Color(0, 0, 0, 0.55)
+		dbg.position = Vector2(5, 62)
+		dbg.size = Vector2(62, 5)
+		dbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		durh.add_child(dbg)
+		var dbar := ColorRect.new()
+		dbar.position = Vector2(6, 63)
+		dbar.size = Vector2(60, 3)
+		dbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		durh.add_child(dbar)
+		durh.visible = false
+		hot_slots.append({"panel": pc, "holder": holder, "num": num, "ammo": am, "count": cnt, "shown": "-", "dur": durh, "dbar": dbar})
 
 	# правый низ: лента подобранного и очередь крафта
 	pickup_box = VBoxContainer.new()
@@ -719,6 +872,11 @@ func _draw_crosshair() -> void:
 		spread = clampf(float(p.speed_now) / 7.0, 0.0, 1.0) * 6.0
 	var c := Color(1, 1, 1, 0.9)
 	var sh := Color(0, 0, 0, 0.45)
+	# в прицеле перекрестия нет: целятся мушкой, коллиматором или оптикой
+	var aiming: bool = p != null and float(p.ads_k) > 0.5
+	if aiming:
+		c.a = 0.0
+		sh.a = 0.0
 	crosshair.draw_circle(Vector2.ZERO, 2.6, sh)
 	crosshair.draw_circle(Vector2.ZERO, 1.6, c)
 	var g := 7.0 + spread
@@ -741,13 +899,13 @@ func _draw_minimap() -> void:
 		return
 	var pp: Vector3 = game.player.position
 	var mp := _w2map(pp)
-	var span := 110.0
+	var span := 110.0 * 1100.0 / Terrain.WORLD_SIZE   # миникарта показывает ~240 м вокруг игрока
 	var src := Rect2(mp - Vector2(span, span) / 2.0, Vector2(span, span))
 	var inner := Rect2(Vector2(3, 3), sz - Vector2(6, 6))
 	minimap.draw_texture_rect_region(map_tex, inner, src, Color(1, 1, 1, 0.95))
 	var k := inner.size.x / span
-	for m in game.world.monuments:
-		var q := inner.position + (_w2map(Vector3(m["x"], 0, m["z"])) - src.position) * k
+	for m in game.world.monuments + game.world.islets + game.world.sunken + game.world.caves:
+		var q := inner.position + (_w2map(Vector3(m.get("ex", m["x"]), 0, m.get("ez", m["z"]))) - src.position) * k
 		if q.x < -10 or q.y < -10 or q.x > sz.x + 10 or q.y > sz.y + 10:
 			continue
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
@@ -756,6 +914,13 @@ func _draw_minimap() -> void:
 			minimap.draw_string(font, q + Vector2(-7, 6), ic[0], HORIZONTAL_ALIGNMENT_CENTER, 14, 15, ic[1])
 	markers_ui.draw_on_minimap(minimap, inner, src, k)
 	_draw_arrow(minimap, sz / 2.0, game.player.yaw, 8.0)
+	# биом под ногами (и холод в снегах)
+	var pb: int = game.player.biome
+	if pb >= 0:
+		var bt := Terrain.biome_name(pb)
+		var bc: Color = Terrain.BIOME_COLORS[pb]
+		minimap.draw_string_outline(f_bold, Vector2(0, sz.y - 10), bt, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 13, 4, Color(0, 0, 0, 0.8))
+		minimap.draw_string(f_bold, Vector2(0, sz.y - 10), bt, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 13, bc)
 	# рамка со скруглением поверх (углы закрываются цветом рамки)
 	minimap.draw_style_box(_sb(Color.TRANSPARENT, 12, Color(0.05, 0.055, 0.06, 0.95), 4, 0), Rect2(Vector2(-1, -1), sz + Vector2(2, 2)))
 	minimap.draw_style_box(_sb(Color.TRANSPARENT, 12, Color(1, 1, 1, 0.1), 1, 0), Rect2(Vector2(2, 2), sz - Vector2(4, 4)))
@@ -792,9 +957,9 @@ func _draw_compass() -> void:
 			compass.draw_line(Vector2(x, cy - 3), Vector2(x, cy + 4), Color(1, 1, 1, 0.45 * a), 1.5)
 	# монументы на компасе (в пределах 300 м)
 	var pp: Vector3 = game.player.position
-	for m in game.world.monuments:
-		var dx: float = float(m["x"]) - pp.x
-		var dz: float = float(m["z"]) - pp.z
+	for m in game.world.monuments + game.world.islets + game.world.sunken + game.world.caves:
+		var dx: float = float(m.get("ex", m["x"])) - pp.x
+		var dz: float = float(m.get("ez", m["z"])) - pp.z
 		var dist := sqrt(dx * dx + dz * dz)
 		if dist > 300.0 or dist < 25.0:
 			continue
@@ -856,6 +1021,21 @@ func message(text: String, kind: String = "info") -> void:
 		msg_box.remove_child(c)
 		c.queue_free()
 
+## Сообщение, которое не повторяется чаще раза в 4 секунды (бьёте товарища, Tab в чате без команды…)
+# подсказка один раз за сессию (а не раз в 4 с, как hint_once)
+func hint_first(key: String, text: String, kind: String = "info") -> void:
+	if _hint_at.has("first:" + key):
+		return
+	_hint_at["first:" + key] = Time.get_ticks_msec()
+	message(text, kind)
+
+func hint_once(key: String, text: String, kind: String = "info") -> void:
+	var now := Time.get_ticks_msec()
+	if now - int(_hint_at.get(key, -100000)) < 4000:
+		return
+	_hint_at[key] = now
+	message(text, kind)
+
 func hurt(amount: float, _dir: Vector3) -> void:
 	hurt_v = minf(1.0, hurt_v + amount / 35.0 + 0.2)
 
@@ -903,11 +1083,25 @@ func update_hotbar() -> void:
 			(hs["num"] as Label).add_theme_color_override("font_color", C_ACC if active else (C_DIM if id != "" else Color(1, 1, 1, 0.18)))
 		(hs["count"] as Label).text = ("×%d" % int(st["n"])) if st != null and int(st["n"]) > 1 else ""
 		(hs["ammo"] as Label).text = str(int(st["mag"])) if st != null and st.has("mag") else ""
+		var fr := Items.dur_frac(st)
+		(hs["dur"] as Control).visible = fr >= 0.0
+		if fr >= 0.0:
+			var db: ColorRect = hs["dbar"]
+			db.size.x = maxf(1.0, 60.0 * fr)
+			db.color = dur_color(fr)
 	var label_id: String = p.held_id if p.held_id != "" else "fists"
 	if label_id != _last_weapon:
 		_last_weapon = label_id
 		wname_lbl.text = Items.item_name(label_id) if label_id != "fists" else "Пустые руки"
 		wname_t = 2.0
+
+## Цвет полоски прочности: зелёный → жёлтый → красный
+static func dur_color(fr: float) -> Color:
+	if fr > 0.5:
+		return Color(0.45, 0.85, 0.4)
+	if fr > 0.2:
+		return Color(0.95, 0.78, 0.25)
+	return Color(0.95, 0.3, 0.22)
 
 ## Лента «+12 Дерево» справа внизу; одинаковые предметы складываются
 func pickup(id: String, n: int) -> void:
@@ -966,7 +1160,7 @@ func _update_hud_queue() -> void:
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 4)
 			vb.add_child(row)
-			row.add_child(Icons.rect(e["rid"], 30))
+			row.add_child(Icons.rect(Crafting.out_id(String(e["rid"])), 30))
 			var l := _label("×%d" % int(e["left"]), 13, C_TEXT, f_bold)
 			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			row.add_child(l)
@@ -985,15 +1179,100 @@ func _update_hud_queue() -> void:
 		_hud_queue_bar.value = 100.0 * (1.0 - float(q[0]["t"]) / tot)
 		_hud_queue_lbl.text = "×%d · %dс" % [int(q[0]["left"]), int(ceil(float(q[0]["t"])))]
 
+## Есть ли у игрока часы (обычные или золотые) — только тогда видно точное время
+static func has_watch(p) -> bool:
+	return p != null and (p.count("wristwatch") > 0 or p.count("watch") > 0)
+
+## Подпись часов: с часами — точное время, без них — только день и время суток на глаз
+static func clock_text(p, day: int, hr: float) -> String:
+	if has_watch(p):
+		return "День %d · %02d:%02d" % [day, int(hr), int(fmod(hr, 1.0) * 60.0)]
+	var part := "ночь"
+	if hr >= 5.0 and hr < 11.0:
+		part = "утро"
+	elif hr >= 11.0 and hr < 17.0:
+		part = "день"
+	elif hr >= 17.0 and hr < 21.0:
+		part = "вечер"
+	return "День %d · %s" % [day, part]
+
+## Плашки эффектов: температура (от 5 °C и ниже или от 30 °C и выше), отравление n/3, тошнота
+func _update_effects(p) -> void:
+	if effects_box == null:
+		return
+	var alive: bool = p.alive
+	var t: float = float(p.temp)
+	var tb: Dictionary = _eff_badges["temp"]
+	var hot := t >= Player.TEMP_HOT_BADGE
+	var cold := t <= Player.TEMP_COLD_BADGE
+	(tb["panel"] as Control).visible = alive and (hot or cold)
+	if hot or cold:
+		var danger := t < Player.TEMP_FREEZE or t > Player.TEMP_HEAT
+		var c := Color(1.0, 0.55, 0.25) if hot else Color(0.55, 0.8, 1.0)
+		var lb: Label = tb["label"]
+		lb.text = "%s %d °C" % ["Жара" if hot else ("Мороз" if t < Player.TEMP_FREEZE else "Холод"), roundi(t)]
+		lb.add_theme_color_override("font_color", c)
+		(tb["sb"] as StyleBoxFlat).border_color = c * Color(1, 1, 1, 0.7)
+		# опасная температура (идёт урон) — плашка мигает
+		(tb["panel"] as Control).modulate.a = (0.6 + 0.4 * absf(sin(pulse * 4.0))) if danger else 1.0
+	var pz: Dictionary = _eff_badges["poison"]
+	(pz["panel"] as Control).visible = alive and int(p.poison) > 0 and float(p.nausea_t) <= 0.0
+	if (pz["panel"] as Control).visible:
+		(pz["label"] as Label).text = "Отравление %d/%d · %d с" % [int(p.poison), Player.POISON_MAX, ceili(float(p.poison_t))]
+	var nz: Dictionary = _eff_badges["nausea"]
+	(nz["panel"] as Control).visible = alive and float(p.nausea_t) > 0.0
+	if (nz["panel"] as Control).visible:
+		(nz["label"] as Label).text = "Тошнота · %d с" % ceili(float(p.nausea_t))
+		(nz["panel"] as Control).modulate.a = 0.7 + 0.3 * absf(sin(pulse * 2.0))
+	# 0.20: промок, погода вокруг, лодка (топливо и прочность)
+	var wz: Dictionary = _eff_badges["wet"]
+	var wt: float = float(p.wet)
+	(wz["panel"] as Control).visible = alive and wt > 0.15
+	if (wz["panel"] as Control).visible:
+		(wz["label"] as Label).text = "Промок до нитки" if wt > 0.8 else ("Промок %d%%" % roundi(wt * 100.0))
+	var wthz: Dictionary = _eff_badges["weather"]
+	var wth = game.get("weather") if game != null else null
+	var wshow: bool = alive and wth != null and String(wth.kind) != "clear" and float(wth.k) > 0.3
+	(wthz["panel"] as Control).visible = wshow
+	if wshow:
+		(wthz["label"] as Label).text = String(wth.local_name)
+	var bz: Dictionary = _eff_badges["boat"]
+	var btxt: String = String(p.boat_status()) if alive else ""
+	(bz["panel"] as Control).visible = btxt != ""
+	if btxt != "":
+		(bz["label"] as Label).text = btxt
+
+## Текст плашки эффекта (для тестов): "" — не показана
+func effect_text(id: String) -> String:
+	var b: Dictionary = _eff_badges.get(id, {})
+	if b.is_empty() or not (b["panel"] as Control).visible:
+		return ""
+	return (b["label"] as Label).text
+
 func update_hud(dt: float) -> void:
 	var p = game.player
 	pulse += dt
+	if gesture_ui.open:
+		if panel != "" or p == null or not p.alive or p.downed:
+			gesture_ui.close()
+		else:
+			gesture_ui.tick(dt)
+	if phrase_ui.open:
+		if panel != "" or p == null or not p.alive:
+			phrase_ui.close()
+		else:
+			phrase_ui.tick(dt)
+	if chat_ui.open and panel != "":
+		chat_ui.close()
+	chat_ui.tick(dt)
+	if panel == "farm":
+		farm_ui.tick(dt)
 	if panel == "death":
 		_death_spawn_t -= dt
 		if _death_spawn_t <= 0.0:
 			_death_spawn_t = 0.25
 			_tick_death_spawns()
-	var vals := {"hp": float(p.hp), "food": float(p.food), "water": float(p.water), "stamina": float(p.stamina)}
+	var vals := {"hp": float(p.hp), "food": float(p.food), "water": float(p.water), "stamina": float(p.stamina), "air": float(p.air)}
 	for k in bars:
 		var b: Dictionary = bars[k]
 		var v: float = vals[k]
@@ -1001,14 +1280,17 @@ func update_hud(dt: float) -> void:
 		(b["val"] as Label).text = str(int(ceil(v)))
 		var low: float = 30.0 if k == "hp" else 20.0
 		var row: Control = b["row"]
-		if k == "stamina":
-			row.modulate.a = move_toward(row.modulate.a, 1.0 if v < 98.0 else 0.0, dt * 3.0)
+		if k == "air" and v < 25.0 and bool(p.head_under):
+			row.modulate = Color(1, 1, 1, 0.55 + 0.45 * absf(sin(pulse * 7.0)))
+		elif k == "stamina" or k == "air":
+			row.modulate.a = move_toward(row.modulate.a, 1.0 if v < 98.0 or (k == "air" and bool(p.head_under)) else 0.0, dt * 3.0)
 		elif v < low:
 			row.modulate = Color(1, 1, 1, 0.55 + 0.45 * absf(sin(pulse * 5.0)))
 		else:
 			row.modulate = Color.WHITE
+	_update_effects(p)
 	var hr: float = game.hour
-	clock_lbl.text = "День %d · %02d:%02d" % [game.day, int(hr), int(fmod(hr, 1.0) * 60.0)]
+	clock_lbl.text = clock_text(p, game.day, hr)
 	_net_lbl_t -= dt
 	if _net_lbl_t <= 0.0:
 		_net_lbl_t = 1.0
@@ -1019,6 +1301,21 @@ func update_hud(dt: float) -> void:
 			for id in net.players:
 				names.append(String(net.players[id]["name"]))
 			net_lbl.text = "%s · %d/%d\n%s" % ["Сервер" if net.mode == "host" else "Сеть", names.size(), Net.MAX_PLAYERS, ", ".join(names)]
+	_quest_lbl_t -= dt
+	if _quest_lbl_t <= 0.0:
+		_quest_lbl_t = 0.5
+		var qt := ""
+		if game.story != null:
+			qt = game.story.tracker_text()
+		if game.quests != null:
+			var qq: String = game.quests.tracker_text()
+			if qq != "":
+				qt += ("\n" if qt != "" else "") + qq
+		var mc = game.my_companion()
+		if mc != null:
+			qt += ("\n" if qt != "" else "") + "%s · %d/%d · %s" % [mc.title, ceili(mc.hp), int(mc.max_hp), "стоит" if mc.mode == "stay" else "рядом"]
+		quest_lbl.text = qt
+		quest_lbl.visible = qt != ""
 	var night: bool = game.is_night()
 	var pid := "ui_night" if night else "ui_day"
 	if phase_icon == null or phase_icon.get_meta("id", "") != pid:
@@ -1062,7 +1359,6 @@ func update_hud(dt: float) -> void:
 			c.queue_free()
 	if panel == "craft":
 		inv_ui.tick_ui()
-	scrap_lbl.text = str(p.count("scrap"))
 	var st: float = game.save_msg_t
 	save_box.visible = st > 0.0
 	save_box.modulate.a = clampf(st, 0.0, 1.0)
@@ -1078,11 +1374,41 @@ func update_hud(dt: float) -> void:
 	hit_t = maxf(0.0, hit_t - dt)
 	hurt_v = maxf(0.0, hurt_v - dt * 0.8)
 	var low_hp := clampf((35.0 - float(p.hp)) / 35.0, 0.0, 1.0) * (0.45 + 0.15 * sin(pulse * 4.0))
+	var dn: bool = p.alive and p.downed
+	down_lbl.visible = dn
+	down_sub.visible = dn
+	if dn:
+		var left: float = maxf(0.0, float(p.bleed_t))
+		low_hp = 0.75 + 0.2 * sin(pulse * (3.0 + 6.0 * (1.0 - left / maxf(1.0, float(p.bleed_max)))))
+		down_lbl.text = "ВЫ ТЯЖЕЛО РАНЕНЫ · %d с" % ceili(left)
+		var tips := PackedStringArray()
+		if game.has_rescuer():
+			tips.append("ждите, пока товарищ поднимет вас")
+		tips.append("убейте врага — второе дыхание")
+		if p.count("medkit") > 0:
+			tips.append("[E] удерживать — аптечка")
+		else:
+			tips.append("[E] удерживать — сдаться")
+		var tt := " · ".join(tips)
+		down_sub.text = tt.substr(0, 1).to_upper() + tt.substr(1)
+		down_lbl.modulate.a = 0.75 + 0.25 * absf(sin(pulse * 2.5))
+	var hpg: float = game.hold_progress() if game.running else -1.0
+	hold_bar.visible = hpg >= 0.0 and panel == ""
+	if hold_bar.visible:
+		hold_bar.value = clampf(hpg, 0.0, 1.0) * 100.0
 	var vmat := vignette.material as ShaderMaterial
 	vmat.set_shader_parameter("amount", maxf(hurt_v, low_hp))
 	vmat.set_shader_parameter("base", 0.35)
+	if under_fx.visible:
+		var um2 := under_fx.material as ShaderMaterial
+		um2.set_shader_parameter("mask", 1.0 if p.has_worn("diving_mask") else 0.0)
+		um2.set_shader_parameter("t", Time.get_ticks_msec() / 1000.0)
+		um2.set_shader_parameter("res", under_fx.size)
 	nearmiss_t = maxf(0.0, nearmiss_t - dt)
 	nearmiss.color = Color(1, 1, 1, nearmiss_t * 0.6)
+	scope.visible = bool(p.scoped) and p.alive
+	if scope.visible:
+		(scope.material as ShaderMaterial).set_shader_parameter("res", scope.size)
 	crosshair.queue_redraw()
 	minimap.queue_redraw()
 	compass.queue_redraw()
@@ -1107,12 +1433,20 @@ func open_panel(name: String) -> void:
 		panels[k].visible = (k == name)
 	panel = name
 	if game.running:
-		hud_root.visible = name != "inventory" and name != "craft"
+		hud_root.visible = name != "inventory" and name != "craft" and name != "char"
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	set_prompt("")
 	crosshair.visible = false
 	if name != "menu" and is_instance_valid(game.player):
 		update_hud(0.0)
+
+## 0.36: редактор персонажа: "new" — перед новой игрой, "menu" — из меню, "mirror" — у зеркала
+func open_char(m: String) -> void:
+	var lk: Dictionary = game.my_look() if m == "mirror" else game.profile_look()
+	if panel == "menu":
+		game.net.stop_listen()
+	open_panel("char")
+	char_ui.begin(m, lk)
 
 func close_panel(force: bool = false) -> void:
 	if panel == "death" and not force:
@@ -1199,8 +1533,8 @@ void fragment(){
 	info_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left.add_child(info_pad)
 	menu_save_info.set_meta("pad", info_pad)
-	for e in [["load", "Загрузить"], ["new", "Новая игра"], ["net", "Сетевая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
-		var b := _button(e[1], _menu_card.bind(e[0]), 26, "MenuItem")
+	for e in [["load", "Загрузить"], ["new", "Новая игра"], ["char", "Персонаж"], ["net", "Сетевая игра"], ["settings", "Настройки"], ["controls", "Управление"]]:
+		var b := _button(e[1], _menu_card.bind(e[0]) if e[0] != "char" else open_char.bind("menu"), 26, "MenuItem")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		left.add_child(b)
 	var qb := _button("Выход", Callable(game.get_tree(), "quit"), 26, "MenuItem")
@@ -1251,7 +1585,7 @@ void fragment(){
 	menu_new_note = _label("Новая игра получит своё сохранение — старые останутся в списке «Загрузить».", 14, C_DIM)
 	menu_new_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cn.add_child(menu_new_note)
-	var start := _button("Начать", Callable(game, "start_game"), 22, "Primary")
+	var start := _button("Начать", Callable(game, "new_game_flow"), 22, "Primary")
 	cn.add_child(start)
 
 	var cl := _menu_card_panel(holder, "load", "Сохранения")
@@ -1306,9 +1640,9 @@ void fragment(){
 	kg.add_theme_constant_override("h_separation", 18)
 	kg.add_theme_constant_override("v_separation", 7)
 	cc.add_child(kg)
-	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть"], ["Пробел", "прыжок"], ["ЛКМ", "удар, добыча, выстрел"], ["R", "перезарядка / поворот"],
-			["E", "действие"], ["F", "фонарик"], ["1–6, колесо", "пояс"], ["H / G / V", "лечение / еда / вода"],
-			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
+	for kv in [["W A S D", "ходьба"], ["Shift", "бег"], ["Ctrl / C", "присесть (в воде — нырнуть)"], ["Пробел", "прыжок (в воде — всплыть)"], ["ЛКМ", "удар, добыча, выстрел"], ["ПКМ", "прицелиться (с оружием)"], ["R", "перезарядка / поворот"],
+			["E", "действие"], ["F", "фонарик (если есть)"], ["1–6, колесо", "пояс"], ["H / G / V", "лечение / еда / вода"],
+			["Tab / I", "инвентарь"], ["Q", "крафт"], ["M", "карта"], ["B (держать)", "эмоции"], ["T (держать)", "быстрые фразы"], ["Enter", "чат"], ["F5 / F9", "сохранить / загрузить"], ["Esc", "пауза"]]:
 		kg.add_child(_keycap(kv[0]))
 		kg.add_child(_label(kv[1], 16, C_DIM))
 	_menu_card("new")
@@ -1492,6 +1826,9 @@ func _build_pause() -> void:
 	pause_net_lbl = _label("", 14, C_DIM)
 	pause_net_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(pause_net_lbl)
+	pause_team_box = VBoxContainer.new()
+	pause_team_box.add_theme_constant_override("separation", 4)
+	vb.add_child(pause_team_box)
 	vb.add_child(_sep())
 	pause_btns["menu"] = _button("Сохранить и выйти в меню", Callable(game, "back_to_menu"), 16)
 	vb.add_child(pause_btns["menu"])
@@ -1522,6 +1859,39 @@ func refresh_pause() -> void:
 	else:
 		head = "Вы в игре у %s. Игра не ставится на паузу." % net.host_name
 	pause_net_lbl.text = "%s\nИгроки (%d/%d): %s" % [head, names.size(), Net.MAX_PLAYERS, ", ".join(PackedStringArray(names))]
+	refresh_team_box()
+
+## 0.27: команда в меню паузы. В команде общие двери, спальники и снос построек, нет урона друг по другу,
+## товарищи видны на карте и компасе со здоровьем
+func refresh_team_box() -> void:
+	for c in pause_team_box.get_children():
+		pause_team_box.remove_child(c)
+		c.queue_free()
+	var net: Net = game.net
+	pause_team_box.visible = net.mode != ""
+	if net.mode == "":
+		return
+	var t := net.team_of(net.my_name)
+	var head := _label("Команда: %s" % (", ".join(PackedStringArray(net.team_members(t))) if t != 0 else "вы пока одни"), 15, C_GOOD if t != 0 else C_TEXT, f_bold)
+	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pause_team_box.add_child(head)
+	if net.has_invite():
+		pause_team_box.add_child(_button("Вступить в команду %s" % net.invite_from, _team_btn.bind("accept", net.invite_from), 15, "Primary"))
+	for pid in net.players:
+		var nm := String(net.players[pid]["name"])
+		if nm == net.my_name or not net.players[pid]["ready"] or net.allies(nm, net.my_name):
+			continue
+		var b := _button("Позвать в команду: %s" % nm, _team_btn.bind("invite", nm), 15)
+		b.disabled = net.team_of(nm) != 0
+		b.tooltip_text = "%s уже в другой команде" % nm if b.disabled else "Свои двери, спальники и постройки станут общими, урона друг по другу не будет"
+		pause_team_box.add_child(b)
+	if t != 0:
+		pause_team_box.add_child(_button("Выйти из команды", _team_btn.bind("leave", ""), 15))
+
+func _team_btn(op: String, arg: String) -> void:
+	game.net.team_request(op, arg)
+	if op == "accept":
+		game.net.invite_from = ""
 
 func _pause_action(a: String) -> void:
 	match a:
@@ -1609,11 +1979,32 @@ func _build_trade() -> void:
 	tsr.add_child(trade_scrap)
 	tsr.add_child(_label("ржавых компонентов", 15, C_DIM))
 
+## Деревня торговца — от неё зависят скидка и надбавка (репутация, 0.16)
+func trade_village() -> String:
+	if trade_npc == null or not is_instance_valid(trade_npc):
+		return ""
+	var v: Dictionary = game.village_at(trade_npc.home, 90.0)
+	return "" if v.is_empty() else game.village_name(v)
+
+func trade_buy_price(id: String, n: int) -> int:
+	var vn := trade_village()
+	var k: float = game.quests.buy_k(vn) if game.quests != null and vn != "" else 1.0
+	return maxi(1, roundi(Items.price_of(id, n) * k))
+
+func trade_sell_price(id: String, lot: int) -> int:
+	var vn := trade_village()
+	var k: float = game.quests.sell_k(vn) if game.quests != null and vn != "" else 1.0
+	return maxi(1, roundi(Items.sell_price_of(id, lot) * k))
+
 func open_trade(npc) -> void:
 	trade_npc = npc
 	var shop: Dictionary = Items.SHOPS[npc.shop]
 	trade_title.text = shop["title"]
 	trade_greet.text = "«%s»" % shop["greet"]
+	var vn := trade_village()
+	if vn != "" and game.quests != null and game.quests.level(vn) > 0:
+		var lv: int = game.quests.level(vn)
+		trade_greet.text += "  Для «%s» деревни: скидка %d%%, продажа +%d%%" % [Quests.level_name(lv), roundi(Quests.BUY_DISCOUNT[lv] * 100.0), roundi(Quests.SELL_BONUS[lv] * 100.0)]
 	refresh_trade()
 	open_panel("trade")
 
@@ -1658,7 +2049,7 @@ func refresh_trade() -> void:
 		var id: String = entry[0]
 		var n: int = entry[1]
 		var it: Dictionary = Items.ITEMS[id]
-		var price := Items.price_of(id, n)
+		var price := trade_buy_price(id, n)
 		var b: Button = _price_button(str(price), buy.bind(id, n, price), true)
 		b.disabled = p.count("scrap") < price
 		var title: String = it["name"] + ((" ×%d" % n) if n > 1 else "")
@@ -1675,7 +2066,7 @@ func refresh_trade() -> void:
 		var it: Dictionary = Items.ITEMS[id]
 		var lot := Items.sell_lot(id)
 		var have_n: int = p.count(id)
-		var b := _price_button("+%d" % Items.sell_price_of(id, lot), sell.bind(id), false)
+		var b := _price_button("+%d" % trade_sell_price(id, lot), sell.bind(id), false)
 		b.disabled = have_n < lot
 		var sub := ("За %d шт · " % lot if lot > 1 else "") + "в наличии: %d" % have_n
 		var row := _trade_row(id, it["name"], sub, b)
@@ -1700,10 +2091,21 @@ func sell(id: String) -> void:
 	var lot := Items.sell_lot(id)
 	if p.count(id) < lot or not p.take(id, lot):
 		return
-	var pr := Items.sell_price_of(id, lot)
+	var pr := trade_sell_price(id, lot)
 	p.give("scrap", pr)
 	game.sfx.play("coin")
 	refresh_trade()
+
+func open_village(v: Dictionary, who: String) -> void:
+	village_ui.open(v, who)
+
+## Окно грядки (0.22)
+func open_farm(d: Dictionary) -> void:
+	farm_ui.open(d)
+
+func farm_changed(d: Dictionary) -> void:
+	if panel == "farm" and is_same(farm_ui.d, d):
+		farm_ui.refresh()
 
 # ---------------- карта ----------------
 func _build_map() -> void:
@@ -1731,8 +2133,17 @@ func _draw_bigmap() -> void:
 	var sz := bigmap.size
 	bigmap.draw_texture_rect(map_tex, Rect2(Vector2.ZERO, sz), false)
 	var k := sz.x / 512.0
-	for m in game.world.monuments:
-		var q := _w2map(Vector3(m["x"], 0, m["z"])) * k
+	# названия биомов — крупно и полупрозрачно, под значками монументов
+	var cen: Array = game.world.terrain.centers
+	for i in cen.size():
+		var c2: Vector2 = cen[i]
+		var bq := _w2map(Vector3(c2.x, 0, c2.y)) * k
+		var bn := Terrain.biome_name(i + 1).to_upper()
+		var bcol: Color = Terrain.BIOME_COLORS[i + 1]
+		bigmap.draw_string_outline(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, 5, Color(0, 0, 0, 0.45))
+		bigmap.draw_string(f_bold, bq + Vector2(-120, 6), bn, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, Color(bcol, 0.75))
+	for m in game.world.monuments + game.world.islets + game.world.sunken + game.world.caves:
+		var q := _w2map(Vector3(m.get("ex", m["x"]), 0, m.get("ez", m["z"]))) * k
 		var ic: Array = MON_ICONS.get(m["type"], ["•", Color.WHITE])
 		bigmap.draw_circle(q, 21, Color(0, 0, 0, 0.45))
 		if not Icons.draw_at(bigmap, "map_" + String(m["type"]), q, 40.0):
@@ -1782,6 +2193,75 @@ func _build_death() -> void:
 	vb.add_child(death_btns["new"])
 	death_btns["menu"] = _button("В главное меню", Callable(game, "back_to_menu"), 18)
 	vb.add_child(death_btns["menu"])
+
+## Записка, журнал: окно с текстом (сюжет)
+func _build_note() -> void:
+	var s := _screen("note", 0.6)
+	var vb := _window(s, "Записка", Vector2(640, 0))
+	note_title = vb.get_node("Head/Title")
+	note_text = _label("", 17, C_TEXT)
+	note_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note_text.custom_minimum_size = Vector2(600, 0)
+	vb.add_child(note_text)
+	vb.add_child(_button("Закрыть", close_panel.bind(false), 18, "Primary"))
+
+func show_note(title: String, text: String) -> void:
+	note_title.text = title
+	note_text.text = text
+	open_panel("note")
+
+## Титры: спасение, итоги, «остаться» или «Новая игра+»
+func _build_credits() -> void:
+	var s := _screen("credits", 0.0)
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = "shader_type canvas_item;\nvoid fragment(){ float d = distance(UV, vec2(0.5, 0.4)); COLOR = vec4(mix(vec3(0.05, 0.12, 0.18), vec3(0.01, 0.02, 0.04), d * 1.3), 0.8 + d * 0.2); }"
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	bg.material = mat
+	s.add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	s.add_child(center)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	vb.custom_minimum_size = Vector2(560, 0)
+	center.add_child(vb)
+	var t := _label("СПАСЕНИЕ", 64, Color(0.55, 0.9, 1.0), f_title, true)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(t)
+	var sub := _label("Катер береговой охраны уходит от острова. Позади — обломки, мертвецы и долгие ночи у костра.", 18, C_TEXT)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.custom_minimum_size = Vector2(540, 0)
+	vb.add_child(sub)
+	credits_stats = _label("", 17, C_TEXT)
+	credits_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(credits_stats)
+	var cr := _label("Выживание на острове · ClubGames", 14, C_DIM)
+	cr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(cr)
+	vb.add_child(_gap(12))
+	credits_btns["ng"] = _button("Новая игра+ (новый остров, рецепты остаются)", Callable(game, "new_game_plus"), 19, "Primary")
+	vb.add_child(credits_btns["ng"])
+	credits_btns["stay"] = _button("Остаться на острове", Callable(game, "story_stay"), 18)
+	vb.add_child(credits_btns["stay"])
+	credits_btns["menu"] = _button("В главное меню", Callable(game, "back_to_menu"), 18)
+	vb.add_child(credits_btns["menu"])
+
+func open_credits(st: Dictionary) -> void:
+	var lines := PackedStringArray()
+	lines.append("Дней на острове: %d" % int(st.get("days", 1)))
+	lines.append("Мертвецов упокоено: %d · бандитов: %d · зверей: %d" % [int(st.get("zombies", 0)), int(st.get("bandits", 0)), int(st.get("animals", 0))])
+	if int(st.get("rescued", 0)) > 0:
+		lines.append("Спасено пленников: %d" % int(st["rescued"]))
+	if int(st.get("ng", 0)) > 0:
+		lines.append("Новая игра+ · круг %d" % (int(st["ng"]) + 1))
+	credits_stats.text = "\n".join(lines)
+	(credits_btns["ng"] as Control).visible = game.net.mode == ""
+	open_panel("credits")
 
 ## Экран смерти: в сетевой игре — возрождение вместо загрузки
 func refresh_death() -> void:

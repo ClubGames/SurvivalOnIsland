@@ -7,3 +7,6 @@ export_credentials.cfg
 *.log
 .DS_Store
 .arena/
+# импорт Godot создаёт сам при открытии проекта
+*.import
+__pycache__/

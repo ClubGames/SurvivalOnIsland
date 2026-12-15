@@ -7,7 +7,7 @@ const DIR := "res://assets/icons/"
 
 ## Символы-заглушки для иконок интерфейса и карты (для предметов — поле icon в Items.ITEMS)
 const GLYPHS := {
-	"fists": "✊", "ui_health": "♥", "ui_food": "🍖", "ui_thirst": "💧", "ui_stamina": "⚡",
+	"fists": "✊", "ui_health": "♥", "ui_food": "🍖", "ui_thirst": "💧", "ui_stamina": "⚡", "ui_air": "○",
 	"ui_day": "☀", "ui_night": "☾", "ui_save": "💾", "ui_close": "✕", "ui_dice": "🎲",
 	"map_wreck": "⚓", "map_village": "⌂", "map_bandit_base": "☠", "map_lighthouse": "♜", "map_radio": "⚡",
 	"map_military": "✪", "map_ruins": "▙", "map_plane": "✈", "map_player": "▲", "chest": "▣",

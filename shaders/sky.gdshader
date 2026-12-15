@@ -5,6 +5,7 @@ uniform vec3 horizon_color : source_color = vec3(0.72, 0.86, 0.95);
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.9, 0.7);
 uniform float stars = 0.0;
+uniform vec3 moon_color : source_color = vec3(0.85, 0.9, 1.0);
 // облака: покрытие 0..1, цвет освещённой и теневой стороны (задаются из sky.gd по времени суток)
 uniform float cloud_cover = 0.45;
 uniform vec3 cloud_light : source_color = vec3(1.0, 0.98, 0.95);
@@ -48,7 +49,7 @@ void sky() {
 	float sd = max(dot(d, sd3), 0.0);
 	col += sun_color * (smoothstep(0.9994, 0.9997, sd) * 3.0 + pow(sd, 10.0) * 0.25 + pow(sd, 200.0) * 0.4);
 	float md = max(dot(d, -sd3), 0.0);
-	col += vec3(0.85, 0.9, 1.0) * (smoothstep(0.9993, 0.9996, md) * 1.2 + pow(md, 60.0) * 0.08) * stars;
+	col += moon_color * (smoothstep(0.9993, 0.9996, md) * 1.2 + pow(md, 60.0) * 0.08) * stars;
 	// дымка у горизонта
 	col = mix(col, horizon_color * 1.08, pow(1.0 - clamp(h, 0.0, 1.0), 10.0) * 0.35);
 	// облака: проекция на плоскость неба, освещение — по сдвигу шума к солнцу
