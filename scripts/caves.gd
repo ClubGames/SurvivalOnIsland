@@ -2245,15 +2245,15 @@ static func apply_puzzle(g, alt: Dictionary, sealed: bool, seq: Array, fx: bool)
 	var pz := _puzzle_of(g.world, alt)
 	if pz.is_empty():
 		return
-	if not sealed:
-		if not bool(pz["solved"]):
-			unseal(g, alt, fx)
-		return
 	var cur: Array = pz["seq"]
 	var was := cur.size()
 	cur.clear()
 	for v in seq:
-		cur.append(int(v))
+		cur.append(int(v))     # из JSON числа приходят дробными — храним целыми, как у хозяина
+	if not sealed:
+		if not bool(pz["solved"]):
+			unseal(g, alt, fx)
+		return
 	for b in pz["braz"]:
 		_set_lit(b, cur.has(int(b["sym"])))
 	if fx:
