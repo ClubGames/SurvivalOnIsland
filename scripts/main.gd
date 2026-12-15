@@ -6368,7 +6368,7 @@ func _test_v210() -> bool:
 			var nn := T.normal(x, z)
 			if nn.y > 0.8 and nn.y < 0.93 and T.height(x, z) > 2.0 and world.near_monument(x, z, 8.0).is_empty() \
 					and absf(T.normal(x + 1.2, z).y - nn.y) < 0.03 and absf(T.normal(x, z + 1.2).y - nn.y) < 0.03 \
-					and Building.cell_at(self, Vector3(x, T.height(x, z), z), 0.75).is_empty() and builds.all(func(bd): return (bd["pos"] as Vector3).distance_to(Vector3(x, T.height(x, z), z)) > 8.0) \
+					and Building.cell_at(self, Vector3(x, T.height(x, z), z), 0.75).is_empty() and builds.all(func(bd): return Vector3(bd.get("base", Vector3(1e6, 0, 0))).distance_to(Vector3(x, T.height(x, z), z)) > 8.0) \
 					and not Caves.in_hole(world, x, z):
 				spot = Vector3(x, T.height(x, z), z)
 				break
