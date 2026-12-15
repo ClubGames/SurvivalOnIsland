@@ -9,7 +9,7 @@ extends Node
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const MAX_PLAYERS := 4
-const PROTO := 21   # 21 — машины и мотоциклы (езда, сигнал), нефть, перегонный куб, нефтекачалка; 20 — чат, быстрые фразы, команды, здоровье в состоянии игрока, жесты для зашедших позже; 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
+const PROTO := 22   # 22 — пещеры 0.35: жаровни и алтарь (c_brazier, печать и порядок в состоянии алтаря); 21 — машины и мотоциклы (езда, сигнал), нефть, перегонный куб, нефтекачалка; 20 — чат, быстрые фразы, команды, здоровье в состоянии игрока, жесты для зашедших позже; 19 — эмоции игроков (p_gesture); 18 — фермерство: грядки, компостер, поля деревень; 17 — версия рельефа в приветствии, наклон предметов по склону; 16 — погода, сюжет, лодки, акулы, островки; 15 — NPC приседают (поза crouch), уворачиваются; 14 — бананы на растениях, плоды на кактусах, смола на стволах, кокосы с пальм; 13 — настоящие стрелы, тела с инвентарём, разделка, светильники; 12 — большой остров с биомами; 11 — задания жителей, репутация, стражник-компаньон; 10 — шкаф строителя, дым перед налётом; 9 — ранение и подъём товарища, сброс груза, кровавая луна, налёт на базу; 8 — исчезающие ящики (ящики в глуши переезжают), модули на оружии; 7 — двери с ключ-картами, рубильники и взлом на монументах; 6 — колючки на земле, поджог факелом от гостя, сцены монументов; 5 — колючки на стенах, сундуки
 const SNAP_DT := 0.05
 const STATE_DT := 0.05
 const STASH_DT := 10.0
@@ -1056,6 +1056,9 @@ static func obj_state(it: Dictionary) -> Dictionary:
 			if it.has("hack"):
 				st["hs"] = int(it["hack_state"])
 				st["ht"] = float(it["hack_t"])
+			if it.has("sealed"):
+				st["sealed"] = bool(it["sealed"])
+				st["seq"] = Caves.puzzle_seq(it)
 		"mondoor":
 			st = {"open": bool(it.get("open", false)), "timer": float(it.get("timer", 0.0))}
 		"switch":
@@ -1123,6 +1126,8 @@ func h_objs(states: Array) -> void:
 				if it.has("hack") and st.has("hs"):
 					it["hack_state"] = int(st["hs"])
 					it["hack_t"] = float(st["ht"])
+				if it.has("sealed") and st.has("sealed"):
+					Caves.apply_puzzle(game, it, bool(st["sealed"]), st.get("seq", []), true)
 				if st.has("at") and it.get("loose", false) and str(st["at"]) != str(it.get("at", [])):
 					var at: Array = st["at"]
 					game.world.place_loose(it, float(at[0]), float(at[1]), float(at[2]), String(st["model"]))
@@ -1397,6 +1402,22 @@ func c_take(key: int) -> void:
 	var got: Dictionary = game.take_obj(it)
 	rpc_id(s, "h_got", got, "pickup")
 
+## 0.35: гость зажигает жаровню у алтаря в пещере — решает хозяин, сообщение — гостю, состояние алтаря — всем
+func send_brazier(it: Dictionary) -> void:
+	rpc_id(1, "c_brazier", key_of(it))
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_brazier(key: int) -> void:
+	if mode != "host":
+		return
+	var s := multiplayer.get_remote_sender_id()
+	var it := find_it(key)
+	if it.is_empty() or String(it.get("type", "")) != "cave_brazier":
+		return
+	var res := Caves.light_brazier(game, it)
+	if String(res.get("msg", "")) != "":
+		rpc_id(s, "h_msg", String(res["msg"]), String(res["kind"]))
+
 ## Монументы: дверь с картой, рубильник, взлом ящика. card — гость уже отдал карту (вернём, если не вышло)
 func send_monop(it: Dictionary, card: String) -> void:
 	rpc_id(1, "c_monop", key_of(it), card)
@@ -1442,6 +1463,10 @@ func c_cont(key: int, items: Array) -> void:
 		return
 	var it := find_it(key)
 	if it.is_empty() or not it.has("items"):
+		return
+	if bool(it.get("sealed", false)):
+		# 0.35: запечатанный алтарь у хозяина — гость со старым состоянием его не опустошит
+		game.world.mark(it)
 		return
 	it["items"] = Inv.copy(items)
 	if String(it.get("butcher", "")) != "" and not Inv.is_empty(it["items"]):
@@ -1850,6 +1875,12 @@ func c_test(what: String, arg: int) -> void:
 			for dv in game.deploys:
 				if Deploy.is_vehicle(String(dv["kind"])):
 					res = [String(dv.get("rider", "")), dv.get("net_to", dv["base"]), pv != null and is_instance_valid(pv) and bool(pv.sitting)]
+		"altar":
+			# 0.35: состояние алтаря в пещере у хозяина: "запечатан|сколько жаровен горит по порядку"
+			res = "нет"
+			for it in game.world.interactables:
+				if String(it.get("type", "")) == "container" and String(it.get("kind", "")) == "altar":
+					res = "%s|%d" % [bool(it["sealed"]), Caves.puzzle_seq(it).size()]
 		"burning":
 			res = false
 			for a in game.actors:

@@ -10573,6 +10573,43 @@ func _net_test_vehicle() -> void:
 	player.position = keep_p
 	player.velocity = Vector3.ZERO
 
+func _net_test_altar() -> void:
+	var nt_pz := {}
+	for c in world.caves:
+		if c.has("puzzle"):
+			nt_pz = c["puzzle"]
+	_nt_check(not nt_pz.is_empty(), "у гостя есть алтарь с жаровнями")
+	if nt_pz.is_empty():
+		return
+	var nt_alt: Dictionary = nt_pz["alt"]
+	var nt_order: Array = nt_pz["order"]
+	var nt_by := {}
+	for b in nt_pz["braz"]:
+		nt_by[int(b["sym"])] = b
+	var nt_keep_w: String = player.weapon
+	player.weapon = "torch"
+	# сначала ошибка: жаровня не по порядку — у хозяина всё гаснет
+	Caves.use_brazier(self, nt_by[int(nt_order[1])])
+	await get_tree().create_timer(0.8).timeout
+	var nt_a0: Variant = await _nt_ask("altar")
+	_nt_check(String(nt_a0) == "true|0", "ошибка в порядке жаровен у хозяина всё погасила (%s)" % str(nt_a0))
+	# первая верная — горит у хозяина и у гостя
+	Caves.use_brazier(self, nt_by[int(nt_order[0])])
+	var nt_lit: bool = await _nt_wait(func(): return bool(nt_by[int(nt_order[0])]["lit"]), 4.0)
+	var nt_a1: Variant = await _nt_ask("altar")
+	_nt_check(nt_lit and String(nt_a1) == "true|1", "первая жаровня горит у гостя (%s) и у хозяина (%s)" % [nt_lit, str(nt_a1)])
+	Caves.use_brazier(self, nt_by[int(nt_order[1])])
+	await get_tree().create_timer(0.4).timeout
+	Caves.use_brazier(self, nt_by[int(nt_order[2])])
+	var nt_open: bool = await _nt_wait(func(): return not bool(nt_alt["sealed"]), 5.0)
+	var nt_a2: Variant = await _nt_ask("altar")
+	_nt_check(nt_open and String(nt_a2).begins_with("false"), "алтарь открылся у гостя (%s) и у хозяина (%s)" % [nt_open, str(nt_a2)])
+	var nt_all := true
+	for b in nt_pz["braz"]:
+		nt_all = nt_all and bool(b["lit"])
+	_nt_check(nt_all, "у гостя горят все три жаровни")
+	player.weapon = nt_keep_w
+
 ## Ответ хозяина на проверку (Net.ask)
 func _nt_ask(what: String, arg: int = 0) -> Variant:
 	net.test_replies.erase(what)
@@ -10749,6 +10786,8 @@ func _net_test_client() -> void:
 		_take_or_request(col)
 		await get_tree().create_timer(1.0).timeout
 		_nt_check(player.count(String(col["item"])) > c0, "подобран %s" % String(col["item"]))
+	# 0.35: алтарь в пещере — гость зажигает жаровни, решает хозяин, открытый алтарь видят оба
+	await _net_test_altar()
 	# постройка
 	var bp := player.position + Vector3(3.5, 0, 0)
 	bp.y = world.h(bp.x, bp.z)

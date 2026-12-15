@@ -2014,7 +2014,9 @@ static func _deep_hall(w, c: Dictionary, rd: Dictionary, mb, r: RandomNumberGene
 		braz.append(_brazier(w, c, rd, mb, bp, int(syms[k])))
 	var phrase := "Первым — огонь под %s, вторым — под %s, последним — под %s. Тогда камень отдаст хранимое." % [
 		ORDER_WORDS[int(order[0])][1], ORDER_WORDS[int(order[1])][1], ORDER_WORDS[int(order[2])][1]]
-	c["puzzle"] = {"order": order, "seq": [], "braz": braz, "alt": alt, "lid": lid, "lid0": lid.position, "phrase": phrase, "solved": false}
+	var seq0: Array = []
+	alt["seq"] = seq0     # тот же массив, что в загадке: по нему сеть и сохранение знают, какие жаровни горят
+	c["puzzle"] = {"order": order, "seq": seq0, "braz": braz, "alt": alt, "lid": lid, "lid0": lid.position, "phrase": phrase, "solved": false}
 	# лагерь экспедиции у стены напротив пруда
 	var cpx := aR * 0.05
 	var cpz := -side * bR * 0.5
@@ -2185,7 +2187,7 @@ static func _set_lit(it: Dictionary, on: bool) -> void:
 	if fl != null and is_instance_valid(fl):
 		(fl as Node3D).visible = on
 
-## Зажечь жаровню: по порядку из дневника — алтарь открывается, ошибка — гаснут все
+## Игрок зажигает жаровню (E). В сетевой игре решает хозяин: гость только просит (Net.send_brazier)
 static func use_brazier(g, it: Dictionary) -> void:
 	var pz := _puzzle_of(g.world, it)
 	if pz.is_empty() or bool(it["lit"]):
@@ -2193,27 +2195,75 @@ static func use_brazier(g, it: Dictionary) -> void:
 	if String(g.player.weapon) != "torch":
 		g.hud.message("Нужен живой огонь: возьми в руки факел.", "info")
 		return
-	_set_lit(it, true)
-	g.sfx.play("torch_on", 0.8)
-	if bool(pz["solved"]):
+	if String(g.net.mode) == "client":
+		g.net.send_brazier(it)
 		return
+	var res := light_brazier(g, it)
+	if String(res.get("msg", "")) != "":
+		g.hud.message(String(res["msg"]), String(res["kind"]))
+
+## Хозяин или одиночная игра: зажечь жаровню. По порядку из дневника — алтарь открывается, ошибка — гаснут все.
+## Возвращает сообщение для того, кто зажигал; остальным состояние уходит как состояние алтаря (World.mark)
+static func light_brazier(g, it: Dictionary) -> Dictionary:
+	var pz := _puzzle_of(g.world, it)
+	if pz.is_empty() or bool(it["lit"]):
+		return {}
+	var alt: Dictionary = pz["alt"]
+	var pos: Vector3 = it["pos"]
+	_set_lit(it, true)
+	_snd(g, "torch_on", pos, 0.8)
+	if bool(pz["solved"]):
+		return {}
 	var seq: Array = pz["seq"]
 	seq.append(int(it["sym"]))
+	g.world.mark(alt)
 	var order: Array = pz["order"]
 	for k in seq.size():
 		if int(seq[k]) != int(order[k]):
 			for b in pz["braz"]:
 				_set_lit(b, false)
 			seq.clear()
-			g.sfx.play("burn", 0.7)
-			g.hud.message("Пламя вспыхнуло и погасло во всех жаровнях — порядок не тот.", "bad")
-			return
+			_snd(g, "burn", pos, 0.7)
+			return {"msg": "Пламя вспыхнуло и погасло во всех жаровнях — порядок не тот.", "kind": "bad"}
 	if seq.size() == order.size():
-		unseal(g, pz["alt"], true)
-	else:
-		g.hud.message("Огонь в жаровне со знаком «%s» разгорелся ровно." % String(SYMS[int(it["sym"])]), "info")
+		unseal(g, alt, true)
+		return {}
+	return {"msg": "Огонь в жаровне со знаком «%s» разгорелся ровно." % String(SYMS[int(it["sym"])]), "kind": "info"}
 
-## Алтарь открыт: крышка отъезжает, все жаровни горят (fx — со звуком и сообщением; при загрузке — тихо)
+## Звук у себя — с расстояния до своего игрока (каждый в сетевой игре играет его сам, по изменению состояния)
+static func _snd(g, nm: String, pos: Vector3, gain: float) -> void:
+	if g.player != null:
+		g.sfx.at(nm, pos.distance_to(g.player.position), 0.04, gain)
+
+## Последовательность зажжённых знаков (для сети и сохранения)
+static func puzzle_seq(alt: Dictionary) -> Array:
+	var sq = alt.get("seq")
+	return (sq as Array).duplicate() if sq is Array else []
+
+## Применить состояние загадки от хозяина или из сохранения: какие жаровни горят, открыт ли алтарь (fx — со звуком)
+static func apply_puzzle(g, alt: Dictionary, sealed: bool, seq: Array, fx: bool) -> void:
+	var pz := _puzzle_of(g.world, alt)
+	if pz.is_empty():
+		return
+	if not sealed:
+		if not bool(pz["solved"]):
+			unseal(g, alt, fx)
+		return
+	var cur: Array = pz["seq"]
+	var was := cur.size()
+	cur.clear()
+	for v in seq:
+		cur.append(int(v))
+	for b in pz["braz"]:
+		_set_lit(b, cur.has(int(b["sym"])))
+	if fx:
+		var bp: Vector3 = alt["pos"]
+		if cur.size() > was:
+			_snd(g, "torch_on", bp, 0.8)
+		elif cur.size() < was:
+			_snd(g, "burn", bp, 0.7)
+
+## Алтарь открыт: крышка отъезжает, все жаровни горят (fx — со звуком и сообщением тем, кто рядом; при загрузке — тихо)
 static func unseal(g, alt: Dictionary, fx: bool) -> void:
 	alt["sealed"] = false
 	var pz := _puzzle_of(g.world, alt)
@@ -2222,6 +2272,7 @@ static func unseal(g, alt: Dictionary, fx: bool) -> void:
 	pz["solved"] = true
 	for b in pz["braz"]:
 		_set_lit(b, true)
+	g.world.mark(alt)
 	var lid = pz.get("lid")
 	if lid != null and is_instance_valid(lid):
 		var ln := lid as Node3D
@@ -2236,9 +2287,11 @@ static func unseal(g, alt: Dictionary, fx: bool) -> void:
 			ln.position = p0 + off
 			ln.rotation.x = 0.35
 	if fx:
-		g.sfx.play("groan", 0.9)
-		g.sfx.play("bell", 0.5)
-		g.hud.message("Каменная крышка алтаря со скрежетом сдвинулась — внутри что-то блестит!", "good")
+		var ap: Vector3 = alt["pos"]
+		_snd(g, "groan", ap, 0.9)
+		_snd(g, "bell", ap, 0.5)
+		if g.player != null and g.player.position.distance_to(ap) < 30.0:
+			g.hud.message("Каменная крышка алтаря со скрежетом сдвинулась — внутри что-то блестит!", "good")
 
 # ---------------- жизнь пещер (у каждого игрока своя: мыши, рыбы, капель) ----------------
 static func tick(g, dt: float) -> void:
